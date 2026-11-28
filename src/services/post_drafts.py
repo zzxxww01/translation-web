@@ -7,7 +7,7 @@
 - rev 每存一次 +1，前端带着自己读到的 rev 来存，对不上（别处改过）就拒绝，避免互相覆盖。
 - sent_at / sent_digest：「已发送」（在 Slack 等系统外发出去后手动标的），和 status（草稿 / 已完成）分开；
   只有 set_sent 能改，前端存稿、后台重翻都原样保留，也不动 rev（不算内容改动，不让正在编辑的页面冲突）。
-  没标过的稿子建了超过两周（SENT_AUTO_AFTER）就当已发送（2026-11-23 用户要求，「未发送」只看两周内的）；
+  没标过的稿子建了超过 7 天（SENT_AUTO_AFTER）就当已发送（2026-11-23 定两周，2026-11-29 用户要求和 Slack「未发送」统一成 7 天）；
   对这种稿子手动「撤销已发送」会记 sent_cleared，之后按未发送算。
 """
 
@@ -28,7 +28,7 @@ FILE_ID_RE = re.compile(r"^F[A-Z0-9]{6,20}$")
 MAX_STATE_BYTES = 2_000_000
 MAX_IMAGES = 30
 STATUSES = ("draft", "done")
-SENT_AUTO_AFTER = 14 * 86400
+SENT_AUTO_AFTER = 7 * 86400
 
 
 class DraftError(Exception):
@@ -74,7 +74,7 @@ def _digest(text: str) -> str:
 
 
 def sent_view(doc: Dict[str, Any], now: Optional[float] = None) -> Dict[str, Any]:
-    """sent：算不算已发送；sent_at：手动标的时间（没标过 None）；sent_auto：没标过、超过两周默认已发送；
+    """sent：算不算已发送；sent_at：手动标的时间（没标过 None）；sent_auto：没标过、超过 7 天默认已发送；
     sent_changed：标了之后当前译文又变了。"""
     sent_at = doc.get("sent_at")
     if not isinstance(sent_at, (int, float)):
@@ -216,7 +216,7 @@ class PostDraftStore:
                 doc["sent_at"] = _now()
                 doc["sent_digest"] = _digest(current_translation(doc.get("state") or {}))
             else:
-                doc["sent_cleared"] = True  # 超过两周的稿子撤销后也按未发送算
+                doc["sent_cleared"] = True  # 超过 7 天的稿子撤销后也按未发送算
             self._write(doc)
             return doc
 
@@ -242,7 +242,7 @@ class PostDraftStore:
 
     def list(self, query: str = "", source: str = "", limit: int = 300, sent: str = "") -> List[Dict[str, Any]]:
         """翻译记录：按最近修改从新到旧；query 在标题、原文、译文里找（每个词都要出现）；
-        sent：yes 只要已发送（含超两周默认的），no 只要未发送。"""
+        sent：yes 只要已发送（含超 7 天默认的），no 只要未发送。"""
         words = [w.lower() for w in (query or "").split() if w]
         now = _now()
         out = []

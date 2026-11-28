@@ -76,7 +76,7 @@ it('lists everything by time with the original first line, who is talking and th
   expect(first.textContent).toContain('Reyk Knuhtsen 发起 · 17 条回复');
   expect(first.textContent).toContain('@我');
   expect(first.getAttribute('title')).toContain('自动翻好');      // 后台自动翻好的帖子：只是底色变一点，没有彩色标签
-  expect(first.textContent).toContain('翻译草稿');
+  expect(first.textContent).toContain('已翻译 · 未发送');
   expect(first.textContent).toContain('建议 11/29 23:00 发');      // 建议发送时间（上海时间）
   expect(dm.textContent).toContain('Michelle Shen');
   expect(dm.textContent).toContain('私信');
@@ -85,13 +85,12 @@ it('lists everything by time with the original first line, who is talking and th
 });
 
 it('one row of filters with unread counts, remembered; unread view has mark-all', async () => {
-  // 「现在」是第一条 thread 最后动静的一天后；只有「未发送」限 7 天
-  const now = vi.spyOn(Date, 'now').mockReturnValue((1794963980 + 86_400) * 1000);
   items.push(
     thread({ root: message({ text: 'Fresh post to translate', user_name: 'Doug O' }), reply_count: 0, has_unreads: true }, 10),
     thread({ root: message({ text: 'My own thread', user_name: 'felix' }), following: true }, 11),
     thread({ root: message({ text: 'Old unsent translation', user_name: 'Sam H' }), latest_ts: '1794100000.000001',
-      draft: { id: 's_old', status: 'draft', auto: false, seen: true, versions: 1, no_post: false } }, 12),
+      // 翻了超过 7 天没标：后端算成已发送（sent_auto）
+      draft: { id: 's_old', status: 'draft', auto: false, seen: true, versions: 1, no_post: false, sent: true, sent_auto: true } }, 12),
   );
   await render();
   expect(Array.from(host.querySelectorAll('[role="tab"]')).map(t => t.textContent))
@@ -117,7 +116,6 @@ it('one row of filters with unread counts, remembered; unread view has mark-all'
   await act(async () => tab(/^未发送/).click());
   expect(rows().filter(r => !r.textContent?.includes('全部翻译记录')).map(r => r.textContent?.includes('Elon'))).toEqual([true]);
   expect(host.textContent).toContain('这里是最近 7 天的');
-  now.mockRestore();
 });
 
 it('the todo button shows the same count as my todos and goes back to them', async () => {
