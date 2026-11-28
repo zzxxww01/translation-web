@@ -152,6 +152,8 @@ export interface SlackThreadSummary {
 export interface SlackDraftBadge {
   id: string;
   status: 'draft' | 'done';
+  /** 第一次翻译的时间（秒）；旧后端没有 */
+  created_at?: number | null;
   auto: boolean;
   seen: boolean;
   versions: number;

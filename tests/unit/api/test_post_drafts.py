@@ -52,6 +52,7 @@ def test_store_saves_with_rev_check_lists_and_indexes(tmp_path):
     assert [i["id"] for i in store.list(source="slack")] == [slack["id"]]
     index = store.slack_index()
     assert index[f"{CID}:{TS}"]["auto"] and index[f"{CID}:1794780000.000001"]["no_post"]
+    assert isinstance(index[f"{CID}:{TS}"]["created_at"], (int, float))
     assert chat["rev"] == 1 and store.delete("m_0123456789ab") and store.get("m_0123456789ab") is None
     with pytest.raises(DraftError):
         store.get("../../etc/passwd")

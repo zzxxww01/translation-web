@@ -15,12 +15,17 @@ export interface ActivitySelection {
 
 /**
  * 筛选（2026-11-22 用户要求：一行筛选自己选，「全部」按时间排）。各筛选可以重叠，比如 @我 的私信两边都有。
- * 数字是这一类一共几条（2026-11-29 用户要求，原来是未读条数，看着像总数容易误会）；「全部」不标。
+ * 数字（2026-11-29 用户定）：未读、未发送是这一类一共几条；我翻译的是最近 7 天翻了几条（列表本身不限天数）。
+ * 其他筛选不限天数，总数只增不减，不标。
  */
 type Filter = 'all' | 'unread' | 'mentions' | 'dm' | 'following' | 'translated' | 'unsent';
 
 const isTranslated = (i: SlackActivityItem) => !!i.draft && !i.draft.no_post;
 const isSent = (draft: NonNullable<SlackActivityItem['draft']>) => draft.sent ?? !!draft.sent_at;
+
+const WEEK_S = 7 * 86_400;
+const translatedThisWeek = (i: SlackActivityItem) =>
+  isTranslated(i) && !!i.draft?.created_at && Date.now() / 1000 - i.draft.created_at <= WEEK_S;
 
 const isPost = (i: SlackActivityItem) => i.type === 'thread' && !i.reply_count && !i.root?.is_me;
 
@@ -94,7 +99,10 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
   const all = activity.data ?? [];
   const current = FILTERS.find(f => f.id === filter) ?? FILTERS[0];
   const items = all.filter(current.match);
-  const countIn = (f: (typeof FILTERS)[number]) => all.filter(f.match).length;
+  const countIn = (f: (typeof FILTERS)[number]) =>
+    f.id === 'unread' || f.id === 'unsent' ? all.filter(f.match).length
+      : f.id === 'translated' ? all.filter(translatedThisWeek).length
+        : 0;
   const unreadTotal = all.filter(i => i.has_unreads).length;
   // 待办数直接用「我的待办」的结果，两边口径一致
   const todoCount = todos.data?.items.length ?? 0;
@@ -145,7 +153,7 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
         {/* 分段选择：浅灰底，选中项白底 + 深色字；不用和顶部导航同一个梅红色，免得抢眼（2026-11-22 用户反馈） */}
         <div className="flex items-center gap-px overflow-x-auto rounded-lg bg-bg-tertiary p-0.5" role="tablist" aria-label="筛选">
           {FILTERS.map(f => {
-            const n = f.id === 'all' ? 0 : countIn(f);
+            const n = countIn(f);
             const on = filter === f.id;
             return (
               <button
@@ -161,7 +169,9 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
                 )}
               >
                 {f.label}
-                {n > 0 && <span className="text-[11px] tabular-nums text-text-muted">{n}</span>}
+                {n > 0 && (
+                  <span className="text-[11px] tabular-nums text-text-muted" title={f.id === 'translated' ? '最近 7 天翻了几条' : undefined}>{n}</span>
+                )}
               </button>
             );
           })}
