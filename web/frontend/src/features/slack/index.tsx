@@ -139,7 +139,6 @@ export function SlackFeature() {
             onClose={closeThread}
             onOpenChannel={() => selectConversation(openThread.channelId)}
             onTranslatePost={() => translate(openThread.channelId, openThread.threadTs)}
-            appLink={slackAppLink(status.data.team_id, openThread.channelId)}
           />
         ) : selected ? (
           <ConversationView

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, Circle, Copy, Download, ImageOff, Loader2, RotateCcw, Send, X } from 'lucide-react';
+import { ArrowLeft, Copy, Download, ImageOff, Loader2, RotateCcw, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { ModelSelector } from '@/components/ModelSelector';
 import { ResizablePanes } from '@/components/layout/ResizablePanes';
@@ -53,9 +53,10 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
   const remoteRunning = !!draftQuery.data?.running;
   const [doc, setDoc] = useState<DraftDoc | null>(null);
   const [images, setImages] = useState<DraftImage[]>([]);
+  // 2026-11-29 去掉「标记完成」按钮，只留「已发送」；status 只原样读写，旧稿子的值不丢
   const [status, setStatus] = useState<'draft' | 'done'>('draft');
   const [sentAt, setSentAt] = useState<number | null>(null);
-  /** 没标过但建了超过两周：默认已发送 */
+  /** 没标过但建了超过 7 天：默认已发送 */
   const [sentAuto, setSentAuto] = useState(false);
   const isSent = !!sentAt || sentAuto;
   const [sentBusy, setSentBusy] = useState(false);
@@ -182,13 +183,7 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
     sync.schedule();
   };
 
-  const toggleDone = () => {
-    setStatus(s => (s === 'done' ? 'draft' : 'done'));
-    sync.schedule();
-    toast.success(status === 'done' ? '已改回草稿' : '已标记完成');
-  };
-
-  /** 已发送和「标记完成」分开：发出去之后点；先把正在改的存好，后端记下的译文才是发出去的那版 */
+  /** 发出去之后点；先把正在改的存好，后端记下的译文才是发出去的那版 */
   const setSent = async (sent: boolean) => {
     if (!draftId || sentBusy) return;
     setSentBusy(true);
@@ -401,12 +396,6 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
         )}
         <span className="shrink-0 whitespace-nowrap"><SaveState saving={sync.saving} savedAt={sync.savedAt} hasDraft={!!draftId} /></span>
         <PendingChip ws={ws} />
-        {draftId && (
-          <Button variant={status === 'done' ? 'secondary' : 'ghost'} size="sm" className="h-7 shrink-0" onClick={toggleDone}>
-            {status === 'done' ? <CheckCircle2 className="h-4 w-4 text-success" /> : <Circle className="h-4 w-4" />}
-            {status === 'done' ? '已完成' : '标记完成'}
-          </Button>
-        )}
         {draftId && (
           <Button variant={isSent ? 'secondary' : 'ghost'} size="sm" className="h-7 shrink-0" disabled={sentBusy}
             onClick={() => void setSent(!isSent)} title={sentTitle(isSent, sentAt)}>

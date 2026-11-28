@@ -22,21 +22,17 @@ type Filter = 'all' | 'unread' | 'mentions' | 'dm' | 'following' | 'translated' 
 const isTranslated = (i: SlackActivityItem) => !!i.draft && !i.draft.no_post;
 const isSent = (draft: NonNullable<SlackActivityItem['draft']>) => draft.sent ?? !!draft.sent_at;
 
-// 只有「未发送」限最近 7 天（2026-11-29 用户要求），其他筛选不限天数
-const WEEK_S = 7 * 86_400;
-const isThisWeek = (i: SlackActivityItem) => Date.now() / 1000 - parseFloat(i.latest_ts) <= WEEK_S;
-
 const isPost = (i: SlackActivityItem) => i.type === 'thread' && !i.reply_count && !i.root?.is_me;
 
 // 2026-11-28 用户要求去掉「新帖」筛选；以前存的 posts 回到「全部」
 const FILTERS: { id: Filter; label: string; hint: string; match: (i: SlackActivityItem) => boolean }[] = [
   { id: 'all', label: '全部', hint: 'thread、新帖和私信，按时间排', match: () => true },
-  { id: 'unread', label: '未读', hint: '还没看过的', match: i => i.has_unreads },
+  { id: 'unread', label: '未读', hint: '还没看过的（只在这个网站里算已读，Slack 里不变）', match: i => i.has_unreads },
   { id: 'mentions', label: '@我', hint: '有人 @ 了你', match: i => i.mentions_me },
   { id: 'dm', label: '私信', hint: '私信和群聊私信', match: i => i.type === 'dm' },
   { id: 'following', label: '我参与的', hint: '你发起、回复过或被 @ 的 thread', match: i => i.type === 'thread' && !!i.following },
   { id: 'translated', label: '我翻译的', hint: '在 Slack 页翻过的帖子；帖子翻译页翻的在「全部翻译记录」', match: isTranslated },
-  { id: 'unsent', label: '未发送', hint: '最近 7 天翻过、还没标已发送的帖子；全部的在「全部翻译记录」里筛', match: i => isTranslated(i) && !isSent(i.draft!) && isThisWeek(i) },
+  { id: 'unsent', label: '未发送', hint: '7 天内翻过、还没标已发送的帖子（超过 7 天自动算已发送）', match: i => isTranslated(i) && !isSent(i.draft!) },
 ];
 
 const FILTER_KEY = 'slack-activity-filter';
@@ -203,7 +199,7 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
               onClick={() => markAll.mutate(undefined)}
               disabled={markAll.isPending || unreadTotal === 0}
               className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-primary-700 hover:bg-primary-50"
-              title="只在这里标为已读，Slack 里的未读不变"
+              title="只在这个网站里算已读，Slack 里不变"
             >
               <CheckCheck className="h-3.5 w-3.5" /> 全部标为已读
             </button>
@@ -228,7 +224,7 @@ function draftNote(draft: SlackActivityItem['draft']): string {
   if (!draft || draft.no_post) return '';
   if (isSent(draft)) return ' · 已发送';
   const when = draft.send_time ? ` · 建议 ${sendTimeShort(draft.send_time)} 发` : '';
-  return (draft.status === 'done' ? ' · 已翻译 · 未发送' : ' · 翻译草稿 · 未发送') + when;
+  return ' · 已翻译 · 未发送' + when;
 }
 
 function Row({ item, active, manyChannels, onOpen }: {
