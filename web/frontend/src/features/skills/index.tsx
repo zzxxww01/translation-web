@@ -109,9 +109,6 @@ function SkillsWorkspace({ maxUploadMb }: { maxUploadMb: number }) {
           <Button variant="ghost" size="sm" onClick={() => setUpdatesOpen(true)}>
             <Settings /> 工具与更新
           </Button>
-          <Button variant="ghost" size="sm" onClick={logout}>
-            <LogOut /> 退出登录
-          </Button>
         </div>
       </div>
       <div className={cn('min-w-0 flex-1 flex-col overflow-hidden', showDetail ? 'flex' : 'hidden md:flex')}>
@@ -170,6 +167,20 @@ function SkillsWorkspace({ maxUploadMb }: { maxUploadMb: number }) {
             <DialogDescription>查看和更新 Agent 使用的服务器程序。</DialogDescription>
           </DialogHeader>
           {updatesOpen && <RuntimeUpdatesPanel />}
+          {/* 登录是全站共用的，退出很少用：2026-11-29 从底栏挪到这里最下面，免得被当成 Agent 的功能 */}
+          <div className="mt-2 border-t border-border-subtle pt-3 text-xs text-text-muted">
+            <button
+              type="button"
+              onClick={() => {
+                setUpdatesOpen(false);
+                void logout();
+              }}
+              className="inline-flex items-center gap-1 hover:text-text-primary hover:underline"
+            >
+              <LogOut className="h-3 w-3" /> 退出这台设备的登录
+            </button>
+            <span> · 整个网站都要重新输口令</span>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
