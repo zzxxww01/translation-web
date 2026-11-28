@@ -12,6 +12,9 @@ const queryClient = new QueryClient({
       refetchOnWindowFocus: false,
       retry: 1,
       staleTime: 5 * 60 * 1000, // 5 分钟
+      // 切走的页面数据留 30 分钟（默认 5 分钟）：在 Slack 待久了再切回文章，先显示上次的内容、后台再刷新，
+      // 不用干等接口（2026-11-29 用户反馈来回切 tab 要等一两秒）
+      gcTime: 30 * 60 * 1000,
     },
   },
 });
