@@ -297,14 +297,19 @@ def test_activity_lists_new_posts_without_replies(inbox):
                  "thread_ts": THREAD_TS},
                 {"ts": f"{NOW - 40:.6f}", "user": "UBBBBBBBB2", "text": "joined", "subtype": "channel_join"},
                 {"ts": f"{NOW - 50:.6f}", "user": "UBBBBBBBB2", "text": "*New post* to translate"},
-                {"ts": f"{NOW - 8 * DAY:.6f}", "user": "UBBBBBBBB2", "text": "too old"},
+                {"ts": f"{NOW - 8 * DAY:.6f}", "user": "UBBBBBBBB2", "text": f"<@{ME}> older than a week"},
             ] + out["messages"])
         return out
 
     inbox.fake.call = call
     items = [i for i in inbox.activity()["items"] if i["channel_id"] == "C000000001"]
     posts = [i for i in items if i["reply_count"] == 0]
-    assert [p["thread_ts"] for p in posts] == [f"{NOW - 50:.6f}"]
+    # 动态不限天数（2026-11-29）：一周前的新帖也在
+    assert [p["thread_ts"] for p in posts] == [f"{NOW - 50:.6f}", f"{NOW - 8 * DAY:.6f}"]
+    assert posts[1]["mentions_me"] is True
+    # 但 @我 自动翻译和待办仍只看最近 7 天，旧帖不送模型
+    assert (("C000000001", f"{NOW - 8 * DAY:.6f}")) not in inbox.direct_mention_threads()
+    assert all(m["latest_ts"] != f"{NOW - 8 * DAY:.6f}" for m in inbox.todo_material())
     post = posts[0]
     assert post["type"] == "thread" and post["root"]["user_name"] == "Bob B" and post["last"] is None
     assert post["has_unreads"] is True  # 比频道已读位置新

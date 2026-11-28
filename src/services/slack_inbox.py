@@ -1025,7 +1025,7 @@ class SlackInbox:
             "last_read": self._thread_read(channel_id, thread_ts, followed),
         }
 
-    def _recent_raw(self, channel_id: str, limit: int) -> List[Dict[str, Any]]:
+    def _recent_raw(self, channel_id: str, limit: Optional[int]) -> List[Dict[str, Any]]:
         self.sync_conversation(channel_id, self._latest_hint(channel_id))
         return self.db.history(channel_id, limit=limit)
 
@@ -1091,13 +1091,14 @@ class SlackInbox:
         items.sort(key=lambda t: (not t["has_unreads"], -float(t["latest_reply"] or t["thread_ts"])))
         return {"threads": items}
 
-    def channel_threads(self, channel_id: str) -> Dict[str, Any]:
-        """侧栏展开频道：最近 THREAD_RECENT_DAYS 天有回复的 thread（最新一页消息里找 + 我参与的）。"""
+    def channel_threads(self, channel_id: str, everything: bool = False) -> Dict[str, Any]:
+        """侧栏展开频道：最近 THREAD_RECENT_DAYS 天有回复的 thread（最新一页消息里找 + 我参与的），最多 30 个。
+        everything=True（「动态」列表用）：不限天数和个数，本地副本里有的 thread 全给。"""
         self._require_conversation(channel_id)
         followed = self._followed_threads()
-        cutoff = self._now() - THREAD_RECENT_DAYS * 86400
+        cutoff = 0.0 if everything else self._now() - THREAD_RECENT_DAYS * 86400
         roots: Dict[str, Dict[str, Any]] = {}
-        for m in self._recent_raw(channel_id, 200):
+        for m in self._recent_raw(channel_id, None if everything else 200):
             ts = str(m.get("ts") or "")
             if m.get("reply_count") and m.get("thread_ts") == ts:
                 roots[ts] = m
@@ -1110,27 +1111,27 @@ class SlackInbox:
                 continue
             items.append(self._thread_entry(channel_id, root, followed.get((channel_id, ts))))
         items.sort(key=lambda t: -float(t["latest_reply"] or t["thread_ts"]))
-        return {"threads": items[:30]}
+        return {"threads": items if everything else items[:30]}
 
     def activity(self) -> Dict[str, Any]:
-        """「动态」列表：频道里最近 THREAD_RECENT_DAYS 天的 thread（含还没人回复的新帖）和私信，各占一行，按最近活动从新到旧。
+        """「动态」列表：频道里的 thread（含还没人回复的新帖）和私信，各占一行，按最近活动从新到旧。
+        不限天数（2026-11-29 用户要求，只有前端「未发送」筛选限 7 天）：本地副本里有的都给，更早的往上翻频道补进本地后也会出现。
 
         thread 行带根消息、最后一条回复和参与的人（来自本地副本；没参与的 thread 打开时才整个拉下来）。
         新帖（2026-11-21 起）也是一行 thread，reply_count 为 0：帖子翻译最常处理的就是刚发、还没人回的帖子。
         """
         me = self.auth().get("user_id", "")
-        cutoff = self._now() - THREAD_RECENT_DAYS * 86400
         local_reads = self.db.read_positions()
         items: List[Dict[str, Any]] = []
         for conv in self.conversations():
             cid = conv["id"]
             if conv["kind"] in {"channel", "private"}:
-                threads = self.channel_threads(cid)["threads"]
+                threads = self.channel_threads(cid, everything=True)["threads"]
                 listed = {t["thread_ts"] for t in threads}
                 # channel_threads 已经同步过这个频道，这里直接读本地副本
-                for m in self.db.history(cid, limit=200):
+                for m in self.db.history(cid, limit=None):
                     ts = str(m.get("ts") or "")
-                    if not TS_RE.match(ts) or ts in listed or float(ts) < cutoff or m.get("reply_count"):
+                    if not TS_RE.match(ts) or ts in listed or m.get("reply_count"):
                         continue
                     if m.get("subtype") in _SILENT_SUBTYPES or (m.get("thread_ts") and m.get("thread_ts") != ts):
                         continue  # 系统消息、「同时发到频道」的 thread 回复
@@ -1191,6 +1192,11 @@ class SlackInbox:
                 })
         items.sort(key=lambda item: -float(item["latest_ts"]))
         return {"items": items}
+
+    def _recent_activity(self) -> List[Dict[str, Any]]:
+        """动态里最近 THREAD_RECENT_DAYS 天有动静的：待办和 @我 自动翻译仍只看这段，免得把旧 thread 全送去模型。"""
+        cutoff = self._now() - THREAD_RECENT_DAYS * 86400
+        return [item for item in self.activity()["items"] if float(item["latest_ts"] or 0) >= cutoff]
 
     # -- 已读：只记在翻译服务本地，从不改 Slack
 
@@ -1389,7 +1395,7 @@ class SlackInbox:
         convs = {c["id"]: c for c in self.conversations()}
         followed = self._followed_threads()
         out: List[Dict[str, Any]] = []
-        for item in self.activity()["items"]:
+        for item in self._recent_activity():
             conv = convs.get(item["channel_id"])
             if not item["has_unreads"] or not conv:
                 continue
@@ -1430,7 +1436,7 @@ class SlackInbox:
     def direct_mention_threads(self) -> List[Tuple[str, str]]:
         """最近 7 天里有别人直接 @我 的 thread（含新帖），给「@我 的 thread 自动翻译」用。"""
         out: List[Tuple[str, str]] = []
-        for item in self.activity()["items"]:
+        for item in self._recent_activity():
             if item["type"] != "thread" or not item["mentions_me"]:
                 continue
             cid, ts = item["channel_id"], item["thread_ts"]

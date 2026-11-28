@@ -22,17 +22,21 @@ type Filter = 'all' | 'unread' | 'mentions' | 'dm' | 'following' | 'translated' 
 const isTranslated = (i: SlackActivityItem) => !!i.draft && !i.draft.no_post;
 const isSent = (draft: NonNullable<SlackActivityItem['draft']>) => draft.sent ?? !!draft.sent_at;
 
+// 只有「未发送」限最近 7 天（2026-11-29 用户要求），其他筛选不限天数
+const WEEK_S = 7 * 86_400;
+const isThisWeek = (i: SlackActivityItem) => Date.now() / 1000 - parseFloat(i.latest_ts) <= WEEK_S;
+
 const isPost = (i: SlackActivityItem) => i.type === 'thread' && !i.reply_count && !i.root?.is_me;
 
 // 2026-11-28 用户要求去掉「新帖」筛选；以前存的 posts 回到「全部」
 const FILTERS: { id: Filter; label: string; hint: string; match: (i: SlackActivityItem) => boolean }[] = [
-  { id: 'all', label: '全部', hint: '最近 7 天的 thread、新帖和私信，按时间排', match: () => true },
+  { id: 'all', label: '全部', hint: 'thread、新帖和私信，按时间排', match: () => true },
   { id: 'unread', label: '未读', hint: '还没看过的', match: i => i.has_unreads },
   { id: 'mentions', label: '@我', hint: '有人 @ 了你', match: i => i.mentions_me },
   { id: 'dm', label: '私信', hint: '私信和群聊私信', match: i => i.type === 'dm' },
   { id: 'following', label: '我参与的', hint: '你发起、回复过或被 @ 的 thread', match: i => i.type === 'thread' && !!i.following },
-  { id: 'translated', label: '我翻译的', hint: '最近 7 天翻过的帖子；更早的和帖子翻译页的在「全部翻译记录」', match: isTranslated },
-  { id: 'unsent', label: '未发送', hint: '最近 7 天翻过、还没标已发送的帖子；全部的在「全部翻译记录」里筛', match: i => isTranslated(i) && !isSent(i.draft!) },
+  { id: 'translated', label: '我翻译的', hint: '在 Slack 页翻过的帖子；帖子翻译页翻的在「全部翻译记录」', match: isTranslated },
+  { id: 'unsent', label: '未发送', hint: '最近 7 天翻过、还没标已发送的帖子；全部的在「全部翻译记录」里筛', match: i => isTranslated(i) && !isSent(i.draft!) && isThisWeek(i) },
 ];
 
 const FILTER_KEY = 'slack-activity-filter';
@@ -178,7 +182,7 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
         )}
         {activity.data && items.length === 0 && (
           <div className="p-6 text-center text-sm text-text-muted">
-            {filter === 'unread' ? '都看完了' : filter === 'all' ? '最近 7 天没有动态' : `最近 7 天没有「${current.label}」`}
+            {filter === 'unread' ? '都看完了' : filter === 'all' ? '还没有动态' : filter === 'unsent' ? '最近 7 天没有「未发送」' : `没有「${current.label}」`}
           </div>
         )}
         {(filter === 'translated' || filter === 'unsent') && (
@@ -187,7 +191,7 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
             onClick={onShowHistory}
             className="flex w-full items-center justify-between border-b border-border-subtle bg-bg-tertiary/50 px-4 py-2 text-left text-xs text-text-secondary hover:bg-bg-hover"
           >
-            <span>这里是最近 7 天的。更早的、帖子翻译页翻的，都在全部翻译记录里</span>
+            <span>{filter === 'unsent' ? '这里是最近 7 天的。更早的、帖子翻译页翻的，都在全部翻译记录里' : '帖子翻译页翻的，在全部翻译记录里'}</span>
             <span className="shrink-0 font-medium text-primary-700">全部翻译记录 ›</span>
           </button>
         )}

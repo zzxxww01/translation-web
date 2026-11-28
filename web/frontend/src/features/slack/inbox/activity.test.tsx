@@ -85,9 +85,13 @@ it('lists everything by time with the original first line, who is talking and th
 });
 
 it('one row of filters with unread counts, remembered; unread view has mark-all', async () => {
+  // 「现在」是第一条 thread 最后动静的一天后；只有「未发送」限 7 天
+  const now = vi.spyOn(Date, 'now').mockReturnValue((1794963980 + 86_400) * 1000);
   items.push(
     thread({ root: message({ text: 'Fresh post to translate', user_name: 'Doug O' }), reply_count: 0, has_unreads: true }, 10),
     thread({ root: message({ text: 'My own thread', user_name: 'felix' }), following: true }, 11),
+    thread({ root: message({ text: 'Old unsent translation', user_name: 'Sam H' }), latest_ts: '1794100000.000001',
+      draft: { id: 's_old', status: 'draft', auto: false, seen: true, versions: 1, no_post: false } }, 12),
   );
   await render();
   expect(Array.from(host.querySelectorAll('[role="tab"]')).map(t => t.textContent))
@@ -105,12 +109,15 @@ it('one row of filters with unread counts, remembered; unread view has mark-all'
   // 我翻译的：有翻译稿的帖子，顶上有入口进全部翻译记录
   await act(async () => tab(/^我翻译的/).click());
   const postRows = rows().filter(r => !r.textContent?.includes('全部翻译记录'));
-  expect(postRows.map(r => r.textContent?.includes('Elon'))).toEqual([true]);
+  // 我翻译的不限天数：10 天前翻的也在
+  expect(postRows.map(r => r.textContent?.includes('Elon') || r.textContent?.includes('Old unsent'))).toEqual([true, true]);
   expect(host.textContent).toContain('全部翻译记录 ›');
   expect(postRows[0].textContent).toContain('未发送');
-  // 未发送：翻过但没标已发送的
+  // 未发送：最近 7 天翻过但没标已发送的
   await act(async () => tab(/^未发送/).click());
   expect(rows().filter(r => !r.textContent?.includes('全部翻译记录')).map(r => r.textContent?.includes('Elon'))).toEqual([true]);
+  expect(host.textContent).toContain('这里是最近 7 天的');
+  now.mockRestore();
 });
 
 it('the todo button shows the same count as my todos and goes back to them', async () => {
