@@ -94,7 +94,7 @@ it('one row of filters with unread counts, remembered; unread view has mark-all'
   );
   await render();
   expect(Array.from(host.querySelectorAll('[role="tab"]')).map(t => t.textContent))
-    .toEqual(['全部', '未读2', '@我1', '私信', '我参与的', '我翻译的1', '未发送1']);
+    .toEqual(['全部', '未读2', '@我1', '私信1', '我参与的1', '我翻译的2', '未发送1']);  // 每类一共几条
   await act(async () => tab(/^未读/).click());
   expect(rows().map(r => r.textContent?.includes('Elon') || r.textContent?.includes('Fresh'))).toEqual([true, true]);
   const markButton = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('全部标为已读'))!;

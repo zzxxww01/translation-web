@@ -15,7 +15,7 @@ export interface ActivitySelection {
 
 /**
  * 筛选（2026-11-22 用户要求：一行筛选自己选，「全部」按时间排）。各筛选可以重叠，比如 @我 的私信两边都有。
- * 数字是这一类里的未读条数。
+ * 数字是这一类一共几条（2026-11-29 用户要求，原来是未读条数，看着像总数容易误会）；「全部」不标。
  */
 type Filter = 'all' | 'unread' | 'mentions' | 'dm' | 'following' | 'translated' | 'unsent';
 
@@ -94,7 +94,7 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
   const all = activity.data ?? [];
   const current = FILTERS.find(f => f.id === filter) ?? FILTERS[0];
   const items = all.filter(current.match);
-  const unreadIn = (f: (typeof FILTERS)[number]) => all.filter(i => f.match(i) && i.has_unreads).length;
+  const countIn = (f: (typeof FILTERS)[number]) => all.filter(f.match).length;
   const unreadTotal = all.filter(i => i.has_unreads).length;
   // 待办数直接用「我的待办」的结果，两边口径一致
   const todoCount = todos.data?.items.length ?? 0;
@@ -145,7 +145,7 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
         {/* 分段选择：浅灰底，选中项白底 + 深色字；不用和顶部导航同一个梅红色，免得抢眼（2026-11-22 用户反馈） */}
         <div className="flex items-center gap-px overflow-x-auto rounded-lg bg-bg-tertiary p-0.5" role="tablist" aria-label="筛选">
           {FILTERS.map(f => {
-            const n = f.id === 'all' ? 0 : unreadIn(f);
+            const n = f.id === 'all' ? 0 : countIn(f);
             const on = filter === f.id;
             return (
               <button
