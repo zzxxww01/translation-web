@@ -187,7 +187,7 @@ export function ActivityList({ selection, onOpen, onShowTodos, onShowHistory, to
             onClick={onShowHistory}
             className="flex w-full items-center justify-between border-b border-border-subtle bg-bg-tertiary/50 px-4 py-2 text-left text-xs text-text-secondary hover:bg-bg-hover"
           >
-            <span>{filter === 'unsent' ? '这里是最近 7 天的。更早的、帖子翻译页翻的，都在全部翻译记录里' : '帖子翻译页翻的，在全部翻译记录里'}</span>
+            <span>{filter === 'unsent' ? '这里只有 Slack 里 7 天内翻的。所有翻译（含帖子翻译页的）点右边看' : '这里只有 Slack 里翻的。所有翻译（含帖子翻译页的）点右边看'}</span>
             <span className="shrink-0 font-medium text-primary-700">全部翻译记录 ›</span>
           </button>
         )}
