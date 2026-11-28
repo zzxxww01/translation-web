@@ -277,6 +277,8 @@ class PostDraftStore:
                 out[f"{slack['channel_id']}:{slack['thread_ts']}"] = {
                     "id": doc["id"],
                     "status": doc.get("status", "draft"),
+                    # 第一次翻译的时间：左栏「我翻译的」数字只数最近 7 天的
+                    "created_at": doc.get("created_at"),
                     **{k: v for k, v in sent_view(doc).items() if k in ("sent", "sent_at", "sent_auto")},
                     "auto": bool(doc.get("auto")),
                     "seen": bool(doc.get("seen", True)),

@@ -85,16 +85,20 @@ it('lists everything by time with the original first line, who is talking and th
 });
 
 it('one row of filters with unread counts, remembered; unread view has mark-all', async () => {
+  // 「现在」是第一条翻译稿建好的一天后；我翻译的数字只数 7 天内翻的
+  const now = vi.spyOn(Date, 'now').mockReturnValue((1794963980 + 86_400) * 1000);
+  items[0] = { ...items[0], draft: { ...items[0].draft!, created_at: 1794963980 } };
   items.push(
     thread({ root: message({ text: 'Fresh post to translate', user_name: 'Doug O' }), reply_count: 0, has_unreads: true }, 10),
     thread({ root: message({ text: 'My own thread', user_name: 'felix' }), following: true }, 11),
     thread({ root: message({ text: 'Old unsent translation', user_name: 'Sam H' }), latest_ts: '1794100000.000001',
       // 翻了超过 7 天没标：后端算成已发送（sent_auto）
-      draft: { id: 's_old', status: 'draft', auto: false, seen: true, versions: 1, no_post: false, sent: true, sent_auto: true } }, 12),
+      draft: { id: 's_old', status: 'draft', auto: false, seen: true, versions: 1, no_post: false, sent: true, sent_auto: true,
+        created_at: 1794100000 } }, 12),
   );
   await render();
   expect(Array.from(host.querySelectorAll('[role="tab"]')).map(t => t.textContent))
-    .toEqual(['全部', '未读2', '@我1', '私信1', '我参与的1', '我翻译的2', '未发送1']);  // 每类一共几条
+    .toEqual(['全部', '未读2', '@我', '私信', '我参与的', '我翻译的1', '未发送1']);  // 我翻译的只数 7 天内翻的
   await act(async () => tab(/^未读/).click());
   expect(rows().map(r => r.textContent?.includes('Elon') || r.textContent?.includes('Fresh'))).toEqual([true, true]);
   const markButton = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('全部标为已读'))!;
@@ -116,6 +120,7 @@ it('one row of filters with unread counts, remembered; unread view has mark-all'
   await act(async () => tab(/^未发送/).click());
   expect(rows().filter(r => !r.textContent?.includes('全部翻译记录')).map(r => r.textContent?.includes('Elon'))).toEqual([true]);
   expect(host.textContent).toContain('这里只有 Slack 里 7 天内翻的');
+  now.mockRestore();
 });
 
 it('the todo button shows the same count as my todos and goes back to them', async () => {
