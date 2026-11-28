@@ -115,7 +115,7 @@ it('one row of filters with unread counts, remembered; unread view has mark-all'
   // 未发送：最近 7 天翻过但没标已发送的
   await act(async () => tab(/^未发送/).click());
   expect(rows().filter(r => !r.textContent?.includes('全部翻译记录')).map(r => r.textContent?.includes('Elon'))).toEqual([true]);
-  expect(host.textContent).toContain('这里是最近 7 天的');
+  expect(host.textContent).toContain('这里只有 Slack 里 7 天内翻的');
 });
 
 it('the todo button shows the same count as my todos and goes back to them', async () => {
