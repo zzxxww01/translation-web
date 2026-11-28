@@ -124,15 +124,17 @@ class SlackStore:
             )
             return cur.rowcount
 
-    def history(self, channel_id: str, before: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
-        """主消息流，新→旧；before 不含本身。"""
+    def history(self, channel_id: str, before: Optional[str] = None, limit: Optional[int] = 50) -> List[Dict[str, Any]]:
+        """主消息流，新→旧；before 不含本身。limit=None 表示本地有多少给多少。"""
         sql = "SELECT raw FROM messages WHERE channel_id = ? AND in_history = 1 AND deleted = 0"
         args: List[Any] = [channel_id]
         if before:
             sql += " AND ts_num < ?"
             args.append(_num(before))
-        sql += " ORDER BY ts_num DESC LIMIT ?"
-        args.append(limit)
+        sql += " ORDER BY ts_num DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
         with self._lock:
             return [json.loads(r["raw"]) for r in self._db.execute(sql, args)]
 

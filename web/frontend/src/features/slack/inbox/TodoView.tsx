@@ -140,7 +140,7 @@ export function TodoView({ onOpen, onTranslate }: {
             <div className="rounded-xl border border-dashed border-border px-4 py-10 text-center">
               <CheckCheck className="mx-auto h-7 w-7 text-success" />
               <p className="mt-2 text-sm text-text-primary">没有待办</p>
-              <p className="mt-0.5 text-xs text-text-muted">没有未读的 @我 和私信。左边是最近 7 天的全部动态。</p>
+              <p className="mt-0.5 text-xs text-text-muted">没有未读的 @我 和私信。左边是全部动态。</p>
             </div>
           )}
           {items.map(item => (
