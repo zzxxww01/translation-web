@@ -53,10 +53,10 @@ prompt_manager = get_prompt_manager()
 # 而被放弃的线程还会继续占着线程池跑到预算耗尽。
 _TIMEOUT_BUDGETS: dict[str, tuple[int, int]] = {
     # task_type: (单次尝试超时, 整体预算)
-    # 帖子是短文本，60s 单次足够；170s 预算刚好容纳两次完整尝试 + 余量，
-    # 且严格早于前端 180s 超时。
+    # 精修使用 Neon，实测可能超过 60 秒；给单次请求更长时间，
+    # 整体预算仍须严格早于前端 180 秒超时。
     "post": (60, 170),
-    "post_optimize": (60, 170),
+    "post_optimize": (120, 170),
     # Reasoning models can need more than 45s for eight constrained titles.
     # Keep enough total budget for a semantic rewrite, below the browser's 180s.
     "title_generate": (80, 170),
