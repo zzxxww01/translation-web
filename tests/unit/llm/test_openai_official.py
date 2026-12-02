@@ -35,7 +35,7 @@ def test_catalog_and_defaults(loader):
     assert config.task_defaults == {
         'longform': 'gemini-4-hydrogen', 'post': 'gemini-4-neon',
         'post_optimize': 'gemini-4-neon', 'analysis': 'gemini-4-hydrogen',
-        'title': 'gemini-4-neon', 'metadata': 'gemini-4-hydrogen',
+        'title': 'gemini-4-hydrogen', 'metadata': 'gemini-4-hydrogen',
         'slack': 'gemini-4-neon', 'chat': 'gemini-4-neon',
     }
     official = config.providers['openai-official']

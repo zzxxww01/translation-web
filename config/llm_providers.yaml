@@ -285,7 +285,7 @@ task_defaults:
   post: gemini-4-neon
   post_optimize: gemini-4-neon
   analysis: gemini-4-hydrogen
-  title: gemini-4-neon
+  title: gemini-4-hydrogen
   metadata: gemini-4-hydrogen
   slack: gemini-4-neon
   chat: gemini-4-neon

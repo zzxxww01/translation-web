@@ -31,7 +31,7 @@ def task_route(monkeypatch, task):
 @pytest.mark.parametrize("task,model", [
     ("longform", "gemini-4-hydrogen"), ("analysis", "gemini-4-hydrogen"),
     ("metadata", "gemini-4-hydrogen"), ("post", "gemini-4-neon"),
-    ("post_optimize", "gemini-4-neon"), ("title", "gemini-4-neon"),
+    ("post_optimize", "gemini-4-neon"), ("title", "gemini-4-hydrogen"),
     ("slack", "gemini-4-neon"), ("chat", "gemini-4-neon"),
 ])
 def test_default_tasks_use_only_selected_official_model(monkeypatch, task, model):

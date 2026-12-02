@@ -145,8 +145,8 @@ printf '%s\n' 'First line.' 'Second line.' | ./translation-agent-cli translate-p
 
 模型入口配置在 `config/llm_providers.yaml`，长文阶段分工在
 `config/translation_models.yaml`。模型选择提供 Google 官方 `gemini-4-neon` 和
-`gemini-4-hydrogen`：长文预扫描、初译、分析和元数据默认使用 Hydrogen；精修、质量报告、
-帖子翻译、优化、标题、Slack 和聊天默认使用 Neon。旧模型别名保留以支持历史译稿续译。
+`gemini-4-hydrogen`：长文预扫描、初译、分析、元数据和标题默认使用 Hydrogen；精修、质量报告、
+帖子翻译、优化、Slack 和聊天默认使用 Neon。旧模型别名保留以支持历史译稿续译。
 
 官方模型仅重试所选模型，不自动切换模型或通道。模型列表可见不代表配额或生成请求可用。
 运行中的服务会缓存配置，修改后须按生产发版流程安全切换。
