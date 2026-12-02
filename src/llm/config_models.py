@@ -34,6 +34,7 @@ class ModelConfig:
     supports_thinking: bool
     config: Dict[str, Any]
     enabled: bool = True
+    visible: bool = True  # 是否在模型选择列表中展示
     fallback: bool = True  # False：只在被直接指定时使用，不作为其他模型的兜底
 
 

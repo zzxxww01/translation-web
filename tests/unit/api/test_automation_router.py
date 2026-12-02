@@ -350,7 +350,7 @@ async def test_translate_slack_translates_once_and_caches(slack_env):
     assert first["project_id"] == second["project_id"] == "slack-C0123456789-1763424000.000100"
     assert first["translation"] == "译文：Hello world"
     (body,) = calls
-    assert body.model == "gpt-6.2-sol" and body.include_hashtags is False
+    assert body.model == "gemini-4-neon" and body.include_hashtags is False
 
     status = await automation.project_status(first["project_id"])
     assert status["status"] == "done" and status["result"] == "译文：Hello world"

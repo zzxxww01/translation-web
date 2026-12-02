@@ -105,7 +105,7 @@ def _list_models_sync() -> ModelListResponse:
 
             models = []
             for model in provider.models:
-                if not model.enabled:
+                if not model.enabled or not model.visible:
                     continue
 
                 # Check if there's at least one valid API key
