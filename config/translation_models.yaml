@@ -1,67 +1,15 @@
-# Translation Model Configuration
-# 翻译模型配置 - 支持按阶段配置不同模型
-
-# 默认配置：按阶段使用不同模型（基于测试结果优化）
+# 长文分阶段默认模型；历史模型覆盖仍可续译已有项目。
 default:
-  # Phase 0: 预扫描和术语提取
-  phase0_prescan:
-    model: "grok-4-1-fast-non-reasoning"
-    temperature: 0.3
-    description: "术语提取，Grok结构化任务表现好"
-
-  # Phase 1: 初稿翻译
-  phase1_draft:
-    model: "gemini-flash"
-    temperature: 0.3
-    description: "初稿翻译，Gemini 3.8 Flash（2026-10-24 盲评 4.35，远好于兜底的 2.5 Flash）"
-
-  # Phase 2: 精修和润色
-  phase2_refine:
-    model: "gemini-official-argon"
-    temperature: 0.3
-    description: "审校、定点修订与复查用官方 argon：3.8 Flash 审校几乎不报问题，argon 能抓术语/程度问题且不产生思考 token，成本相当"
-
-  # Phase 3: 质量报告生成
-  phase3_review:
-    model: "gemini-preview"
-    temperature: 0.3
-    description: "质量报告生成，Gemini Preview 审阅能力强"
-
-# 用户可选的模型覆盖（全流程使用同一模型）
+  phase0_prescan: {model: gemini-4-hydrogen, temperature: 0.3, description: 术语预扫描}
+  phase1_draft: {model: gemini-4-hydrogen, temperature: 0.3, description: 初稿翻译}
+  phase2_refine: {model: gemini-4-neon, temperature: 0.3, description: 精修和审校}
+  phase3_review: {model: gemini-4-neon, temperature: 0.3, description: 质量报告}
 model_overrides:
-  gpt-6.1-sol:
-    all_phases:
-      model: "gpt-6.1-sol"
-      description: "OpenAI 官方；保留官方采样设置"
-
-  deepseek-v3:
-    all_phases:
-      model: "deepseek-v3"
-      temperature: 0.3
-
-  grok-4-1-fast-non-reasoning:
-    all_phases:
-      model: "grok-4-1-fast-non-reasoning"
-      temperature: 0.3
-
-  gemini-pro:
-    all_phases:
-      model: "gemini-pro"
-      temperature: 0.3
-
-  gemini-flash-fallback:
-    all_phases:
-      model: "gemini-flash-fallback"
-      temperature: 0.3
-
-# 快速模式（牺牲质量换速度）
+  gemini-4-neon:
+    all_phases: {model: gemini-4-neon, temperature: 0.3}
+  gemini-4-hydrogen:
+    all_phases: {model: gemini-4-hydrogen, temperature: 0.3}
 fast:
-  all_phases:
-    model: "gemini-flash"
-    temperature: 0.5
-
-# 高质量模式（所有阶段用最好的模型）
+  all_phases: {model: gemini-4-hydrogen, temperature: 0.5}
 premium:
-  all_phases:
-    model: "deepseek-v3"
-    temperature: 0.3
+  all_phases: {model: gemini-4-neon, temperature: 0.3}

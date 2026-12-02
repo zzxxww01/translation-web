@@ -144,22 +144,12 @@ printf '%s\n' 'First line.' 'Second line.' | ./translation-agent-cli translate-p
 ### 模型与通道配置
 
 模型入口配置在 `config/llm_providers.yaml`，长文阶段分工在
-`config/translation_models.yaml`。常规模型选择优先使用 VectorEngine，
-同组候选失败后才尝试 Google 官方兜底；带 `-official` 的显式选择仍表示官方通道。
+`config/translation_models.yaml`。模型选择提供 Google 官方 `gemini-4-neon` 和
+`gemini-4-hydrogen`：长文预扫描、初译、分析和元数据默认使用 Hydrogen；精修、质量报告、
+帖子翻译、优化、标题、Slack 和聊天默认使用 Neon。旧模型别名保留以支持历史译稿续译。
 
-- 默认任务模型（`task_defaults`）：长文与帖子翻译 `gemini-flash`（中转，实际 `gemini-3.8-flash`）；
-  帖子优化与标题 `gemini-official-argon`（官方，实际 `gemini-4-argon`）；分析与元数据 `deepseek-v3`
-  （中转，实际 `deepseek-v4.1-flash`）；Slack `gemini-pro`（中转，当前同样指向 `gemini-3.8-flash`）。
-- 长文分阶段（`translation_models.yaml` 的 `default`）：Phase 0 预扫描 `grok-4-1-fast-non-reasoning`
-  （实际 `grok-4.7`）、Phase 1 初译 `gemini-flash`、Phase 2 精修 `gemini-official-argon`、Phase 3 质量报告
-  `gemini-preview`（当前指向 `gemini-3.8-flash`）。
-- `deepseek-v3`、`grok-4-1-fast-non-reasoning`、`gemini-pro`、`gemini-preview` 是为兼容历史选择保留的配置别名，
-  实际版本以各条目的 `real_model` 为准。
-- `gpt-6.1-sol` 走 OpenAI 官方直连，只在显式选择时使用、不参与兜底，见 [docs/openai-official.md](docs/openai-official.md)。
-
-配置只提交环境变量引用，不提交 `.env` 或 API Key。模型目录可见不代表当前通道可用，
-更换版本前应实测；短句成功也不代表长文稳定。运行中的服务会缓存配置，修改后应先安全暂停任务，
-重启服务加载配置，再从已有检查点续译。
+官方模型仅重试所选模型，不自动切换模型或通道。模型列表可见不代表配额或生成请求可用。
+运行中的服务会缓存配置，修改后须按生产发版流程安全切换。
 
 ### 4. 术语库管理
 

@@ -98,7 +98,7 @@ router = APIRouter(prefix="/internal/automation", dependencies=[Depends(require_
 _translate_lock = asyncio.Lock()
 _slack_lock = asyncio.Lock()
 # Slack 这边的模型调用一律走官方 GPT Sol（docs/Slack收件箱.md「模型」）
-SLACK_MODEL = "gpt-6.2-sol"
+SLACK_MODEL = "gemini-4-neon"
 SLACK_PREFIX = "slack-"
 
 

@@ -20,7 +20,31 @@ providers:
       max_concurrent: 2
       requests_per_minute: 60
     models:
+    - alias: gemini-4-neon
+      real_model: gemini-4-neon
+      name: Gemini 4 Neon
+      description: 高级模型
+      priority: 1
+      supports_thinking: false
+      fallback: false
+      config:
+        temperature: 0.7
+        max_tokens: 32768
+        timeout: 120
+    - alias: gemini-4-hydrogen
+      real_model: gemini-4-hydrogen
+      name: Gemini 4 Hydrogen
+      description: 轻量模型
+      priority: 2
+      supports_thinking: false
+      fallback: false
+      config:
+        temperature: 0.7
+        max_tokens: 32768
+        timeout: 120
     - alias: gemini-flash-fallback
+      visible: false
+      fallback: false
       real_model: gemini-3.8-flash
       name: Gemini 3.8 Flash
       description: 快速低成本
@@ -31,6 +55,8 @@ providers:
         max_tokens: 32768
         timeout: 120
     - alias: gemini-pro-fallback
+      visible: false
+      fallback: false
       real_model: gemini-3.1-pro-preview
       name: Gemini 3.1 Pro Preview
       description: 平衡质量与成本
@@ -41,6 +67,8 @@ providers:
         max_tokens: 32768
         timeout: 120
     - alias: gemini-preview-fallback
+      visible: false
+      fallback: false
       real_model: gemini-3.1-pro-preview
       name: Gemini 3.1 Pro Preview
       description: 预览版更强能力
@@ -51,6 +79,7 @@ providers:
         max_tokens: 32768
         timeout: 120
     - alias: gemini-official-argon
+      visible: false
       real_model: gemini-4-argon
       name: Gemini 4 Argon
       description: 预览版，质量最好；用于帖子优化、标题与话题标签
@@ -87,6 +116,7 @@ providers:
       requests_per_minute: 1000
     models:
     - alias: deepseek-v3
+      visible: false
       real_model: deepseek-v4.1-flash
       name: DeepSeek V4.1 Flash
       description: 高性价比推理模型
@@ -97,6 +127,7 @@ providers:
         max_tokens: 32768
         timeout: 120
     - alias: qwen-plus
+      visible: false
       real_model: qwen3.6-plus
       name: Qwen 3.6 Plus
       description: 通义千问；18~25 秒且输出上限小时会返回空，不作兜底
@@ -108,6 +139,7 @@ providers:
         max_tokens: 8192
         timeout: 120
     - alias: grok-4-1-fast-non-reasoning
+      visible: false
       real_model: grok-4.7
       name: Grok 4.7
       description: xAI 模型
@@ -118,6 +150,7 @@ providers:
         max_tokens: 32768
         timeout: 120
     - alias: gemini-flash
+      visible: false
       real_model: gemini-3.8-flash
       name: Gemini 3.8 Flash
       description: 快速低成本
@@ -128,6 +161,7 @@ providers:
         max_tokens: 32768
         timeout: 120
     - alias: gemini-pro
+      visible: false
       real_model: gemini-3.8-flash
       name: Gemini 3.8 Flash
       description: 平衡质量与成本
@@ -138,6 +172,7 @@ providers:
         max_tokens: 32768
         timeout: 120
     - alias: gemini-preview
+      visible: false
       real_model: gemini-3.8-flash
       name: Gemini 3.8 Flash
       description: 预览版更强能力
@@ -170,6 +205,7 @@ providers:
       requests_per_minute: 600
     models:
     - alias: deepseek-flash-official
+      visible: false
       real_model: deepseek-flash
       name: DeepSeek Flash
       description: 2026-10-24 盲评 4.21，与 3.8-flash 相当
@@ -204,6 +240,7 @@ providers:
       requests_per_minute: 60
     models:
     - alias: gpt-6.1-sol
+      visible: false
       real_model: gpt-6.1-sol
       name: GPT-6.1 Sol
       description: 官方 OpenAI；Slack 任务的默认模型，其余任务仅显式选择时使用
@@ -214,6 +251,7 @@ providers:
         max_tokens: 32768
         timeout: 120
     - alias: gpt-6.2-sol
+      visible: false
       real_model: gpt-6.2-sol
       name: GPT-6.2 Sol
       description: 官方 OpenAI；帖子翻译的默认模型（失败时退回 gemini-flash，见 task_fallbacks）
@@ -233,7 +271,7 @@ fallback_rules:
     enabled: true
     strategy: key_first
   cross_provider:
-    enabled: true
+    enabled: false
     model_priority_keywords:
     - claude
     - gemini
@@ -243,24 +281,12 @@ fallback_rules:
     - doubao
     - qwen
 task_defaults:
-  # 2026-10-24 盲评：3.8-flash 4.35 分，argon 4.65，2.5-flash 3.26。长文与帖子翻译用 3.8-flash
-  # （中转优先，中转不可用时落到官方 gemini-flash-fallback，同为 3.8-flash）。
-  longform: gemini-flash
-  # 2026-11-21 用户要求：帖子翻译默认走官方 GPT-6.2 Sol（试翻 3~4 秒/条，质量与 6.1 Sol 相当）
-  post: gpt-6.2-sol
-  post_optimize: gemini-official-argon
-  analysis: deepseek-v3
-  # 标题与话题标签：经生产路径盲评，argon 与 3.1 Pro 打平（标题 3.81 vs 3.85，话题标签 3.92 vs 3.75），
-  # argon 更快，且全部守住 20 字。Explicit user model overrides still apply.
-  title: gemini-official-argon
-  metadata: deepseek-v3
-  # Slack 页的所有模型调用（消息中文、thread 摘要、我的待办、帖子提取、私信回复、旧版工作台）走官方 GPT Sol；
-  # 2026-11-22 用户要求从 6.1 升到 6.2，与帖子翻译默认一致
-  slack: gpt-6.2-sol
-  # 工具箱 Chatbot（2026-11-22 用户要求默认 GPT-6.2 Sol）；页面上选了别的模型就用选的
-  chat: gpt-6.2-sol
-# 任务用默认模型时的整体兜底：主模型（含它自己的故障转移）全部失败后，再用这里的模型重来一次。
-# 用户显式选择模型时不生效。OpenAI 官方组不跨品牌降级，帖子翻译靠这里退回 Gemini。
-task_fallbacks:
-  post: gemini-flash
-  chat: gemini-flash
+  longform: gemini-4-hydrogen
+  post: gemini-4-neon
+  post_optimize: gemini-4-neon
+  analysis: gemini-4-hydrogen
+  title: gemini-4-neon
+  metadata: gemini-4-hydrogen
+  slack: gemini-4-neon
+  chat: gemini-4-neon
+task_fallbacks: {}

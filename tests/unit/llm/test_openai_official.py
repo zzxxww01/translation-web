@@ -32,26 +32,25 @@ def test_catalog_and_defaults(loader):
     from src.api.routers.models import _list_models_sync
     from src.core.model_config import ModelConfig
     config = loader.load()
-    assert config.task_defaults == {'longform':'gemini-flash','post':'gpt-6.2-sol',
-        'post_optimize':'gemini-official-argon','analysis':'deepseek-v3','title':'gemini-official-argon',
-        'metadata':'deepseek-v3','slack':'gpt-6.2-sol','chat':'gpt-6.2-sol'}
+    assert config.task_defaults == {
+        'longform': 'gemini-4-hydrogen', 'post': 'gemini-4-neon',
+        'post_optimize': 'gemini-4-neon', 'analysis': 'gemini-4-hydrogen',
+        'title': 'gemini-4-neon', 'metadata': 'gemini-4-hydrogen',
+        'slack': 'gemini-4-neon', 'chat': 'gemini-4-neon',
+    }
     official = config.providers['openai-official']
     assert official.type == 'openai' and official.relay is False
     assert official.api_keys[0].key == 'test-not-a-secret'
     assert not official.allow_cross_provider_fallback
-    listed = next(p for p in _list_models_sync().providers if p.id == 'openai-official')
-    assert config.task_fallbacks == {'post': 'gemini-flash', 'chat': 'gemini-flash'}
-    assert [m.real_model for m in listed.models] == [MODEL, 'gpt-6.2-sol']
-    # 只有 OpenAI 官方一家提供，显示名就是模型名，不带供应商
-    assert all(m.available for m in listed.models)
-    assert [m.name for m in listed.models] == ['GPT-6.1 Sol', 'GPT-6.2 Sol']
+    listed = _list_models_sync().providers
+    assert {m.real_model for p in listed for m in p.models} == {'gemini-4-neon', 'gemini-4-hydrogen'}
+    assert config.task_fallbacks == {}
     for filename in ('llm_providers.yaml', 'llm_providers.yaml.example'):
         cfg = ConfigLoader(str(ROOT / 'config' / filename)).load()
         plans = FallbackStrategy(cfg).build_attempt_plan(MODEL)
         assert plans and all(p.provider.provider_id == 'openai-official' and p.model.real_model == MODEL for p in plans)
-        assert all(p.model.real_model != MODEL for p in FallbackStrategy(cfg).build_attempt_plan('gemini-flash'))
     phases = ModelConfig(str(ROOT / 'config/translation_models.yaml'))
-    assert MODEL in phases.get_available_models()
+    assert set(phases.get_available_models()) == {'gemini-4-neon', 'gemini-4-hydrogen'}
     for phase in ('phase0_prescan','phase1_draft','phase2_refine','phase3_review'):
         assert phases.get_model_for_phase(phase, MODEL)['model'] == MODEL
 
