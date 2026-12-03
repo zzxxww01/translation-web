@@ -23,9 +23,30 @@ export function workbenchBusy(data: Workbench | undefined): boolean {
 }
 
 export function useWorkbench(projectId: string) {
+  const queryClient = useQueryClient();
+  const queryKey = articleKeys.workbench(projectId);
   return useQuery({
-    queryKey: articleKeys.workbench(projectId),
-    queryFn: () => articlesApi.workbench(projectId),
+    queryKey,
+    queryFn: async ({ signal }): Promise<Workbench> => {
+      const previous = queryClient.getQueryData<Workbench>(queryKey);
+      const result = await articlesApi.workbench(projectId, previous?.revision, signal);
+      if (!('unchanged' in result)) return result;
+
+      const current = queryClient.getQueryData<Workbench>(queryKey);
+      if (!current || current.revision !== result.revision) {
+        const full = await articlesApi.workbench(projectId, undefined, signal);
+        if ('unchanged' in full) throw new Error('工作台快照已失效');
+        return full;
+      }
+      return {
+        ...current,
+        project: { ...current.project, status: result.statuses[current.project.id] ?? current.project.status },
+        variants: current.variants.map(variant => ({
+          ...variant,
+          status: result.statuses[variant.id] ?? variant.status,
+        })),
+      };
+    },
     refetchInterval: query => (workbenchBusy(query.state.data) ? 4_000 : false),
   });
 }

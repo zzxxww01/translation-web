@@ -98,6 +98,72 @@ def test_summary_cached_by_key(tmp_path):
     assert len(llm.prompts) == 2
 
 
+@pytest.mark.asyncio
+async def test_same_cold_summary_is_shared_even_if_first_caller_cancels(tmp_path):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    fake = FakeLLM()
+
+    async def model(prompt):
+        started.set()
+        await release.wait()
+        return await fake(prompt)
+
+    ai, _ = make_ai(tmp_path, llm=model)
+    first = asyncio.create_task(ai.summary("k", "# thread"))
+    await started.wait()
+    others = [asyncio.create_task(ai.summary("k", "# thread")) for _ in range(7)]
+    first.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    results = await asyncio.gather(*others)
+    assert len(fake.prompts) == 1
+    assert all(result == results[0] for result in results)
+
+
+@pytest.mark.asyncio
+async def test_parallel_translation_batches_share_overlapping_messages(tmp_path):
+    both_batches = asyncio.Event()
+    sources = []
+    fake = FakeLLM()
+
+    async def model(prompt):
+        sources.extend(item["text"] for item in _payload(prompt)["items"])
+        if len(sources) >= 3:
+            both_batches.set()
+        await asyncio.wait_for(both_batches.wait(), 1)
+        return await fake(prompt)
+
+    ai, _ = make_ai(tmp_path, llm=model)
+    first = ["First message", "Shared message"]
+    second = ["Shared message", "Third message"]
+    results = await asyncio.gather(ai.translate(first), ai.translate(second))
+    assert results == [["中:" + text for text in batch] for batch in (first, second)]
+    assert sorted(sources) == ["First message", "Shared message", "Third message"]
+
+
+@pytest.mark.asyncio
+async def test_failed_shared_summary_can_be_retried(tmp_path):
+    fake = FakeLLM()
+    calls = 0
+
+    async def model(prompt):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        if calls == 1:
+            raise ValueError("Temporary model failure")
+        return await fake(prompt)
+
+    ai, _ = make_ai(tmp_path, llm=model)
+    results = await asyncio.gather(*(ai.summary("k", "# thread") for _ in range(2)), return_exceptions=True)
+    assert calls == 1
+    assert all(isinstance(result, ValueError) for result in results)
+    assert (await ai.summary("k", "# thread"))["summary"]
+    assert calls == 2
+
+
 def test_summary_without_text_fails(tmp_path):
     async def empty(prompt):
         return json.dumps({"summary": ""})

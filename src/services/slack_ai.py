@@ -8,6 +8,7 @@ Slack 页的轻量 AI：消息配中文、thread 摘要、我的待办、帖子�
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -66,6 +67,7 @@ class JsonCache:
         self.limit = limit
         self._lock = threading.Lock()
         self._data: Dict[str, Any] = {}
+        self._pending: Dict[str, asyncio.Task[Dict[str, Any]]] = {}
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
@@ -75,6 +77,35 @@ class JsonCache:
 
     def get(self, key: str) -> Any:
         return self._data.get(key)
+
+    async def get_or_generate(
+        self, keys: Sequence[str], generate: Callable[[List[str]], Awaitable[Dict[str, Any]]],
+    ) -> Dict[str, Any]:
+        cached = {key: value for key in keys if (value := self.get(key))}
+        pending = [key for key in keys if key not in cached]
+        missing = [key for key in pending if key not in self._pending]
+        if missing:
+            async def generate_and_save():
+                values = await generate(missing)
+                await asyncio.to_thread(self.put_many, values)
+                return values
+
+            task = asyncio.create_task(generate_and_save())
+            self._pending.update(dict.fromkeys(missing, task))
+
+            def release(done):
+                for key in missing:
+                    self._pending.pop(key, None)
+                # The last client may have disconnected before a shared request fails.
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(release)
+
+        tasks = dict.fromkeys(self._pending[key] for key in pending)
+        for values in await asyncio.gather(*(asyncio.shield(task) for task in tasks)):
+            cached.update(values)
+        return {key: cached[key] for key in keys if key in cached}
 
     def put_many(self, items: Dict[str, Any]) -> None:
         if not items:
@@ -220,43 +251,34 @@ class SlackAI:
         """
         texts = list(texts)[:MAX_BATCH]
         ctx_key = text_key(context.strip()[:MAX_CONTEXT_CHARS]) if context and context.strip() else ""
-        result: List[Optional[str]] = [None] * len(texts)
-        todo: Dict[str, str] = {}
-        for i, text in enumerate(texts):
-            if not needs_translation(text):
-                continue
-            key = text_key(ZH_PROMPT_VERSION, ctx_key, text)
-            cached = self.zh.get(key)
-            if cached:
-                result[i] = cached
-            else:
-                todo.setdefault(key, text)
-        if todo:
-            keys, sources = list(todo), list(todo.values())
+        keys = [text_key(ZH_PROMPT_VERSION, ctx_key, text) if needs_translation(text) else None for text in texts]
+        by_key = {key: text for key, text in zip(keys, texts) if key is not None}
+
+        async def generate(missing: List[str]) -> Dict[str, Any]:
+            sources = [by_key[key] for key in missing]
             glossary = await self._glossary("\n".join(sources))
             data = self._parse(await self._llm(translate_prompt(sources, glossary, context)))
             translated = parse_items(data, "zh", len(sources))
-            self.zh.put_many({k: zh for k, zh in zip(keys, translated) if zh})
-            for i, text in enumerate(texts):
-                if result[i] is None and needs_translation(text):
-                    result[i] = self.zh.get(text_key(ZH_PROMPT_VERSION, ctx_key, text))
-        return result
+            return {key: zh for key, zh in zip(missing, translated) if zh}
+
+        found = await self.zh.get_or_generate(list(by_key), generate)
+        return [found.get(key) if key is not None else None for key in keys]
 
     async def summary(self, cache_key: str, thread_markdown: str) -> Dict[str, str]:
         """thread 摘要；cache_key 里带上最新回复的 ts，有新回复就重算。"""
         cache_key = f"{CACHE_TAG}:{cache_key}"
-        cached = self.summaries.get(cache_key)
-        if cached:
-            return cached
-        data = self._parse(await self._llm(summary_prompt(thread_markdown)))
-        result = {
-            "summary": str(data.get("summary") or "").strip(),
-            "todo_for_me": str(data.get("todo_for_me") or "").strip(),
-        }
-        if not result["summary"]:
-            raise ValueError("模型没有给出摘要")
-        self.summaries.put_many({cache_key: result})
-        return result
+
+        async def generate(_missing: List[str]) -> Dict[str, Any]:
+            data = self._parse(await self._llm(summary_prompt(thread_markdown)))
+            result = {
+                "summary": str(data.get("summary") or "").strip(),
+                "todo_for_me": str(data.get("todo_for_me") or "").strip(),
+            }
+            if not result["summary"]:
+                raise ValueError("模型没有给出摘要")
+            return {cache_key: result}
+
+        return (await self.summaries.get_or_generate([cache_key], generate))[cache_key]
 
     async def todo_tasks(self, items: Sequence[Dict[str, Any]]) -> List[Dict[str, str]]:
         """我的待办：每项一句「谁要我干什么」+ action。整批一次调用，按这批消息缓存。"""
@@ -264,20 +286,20 @@ class SlackAI:
         if not items:
             return []
         cache_key = text_key(CACHE_TAG, json.dumps(items, ensure_ascii=False, sort_keys=True))
-        cached = self.todos.get(cache_key)
-        if cached:
-            return cached
-        data = self._parse(await self._llm(todo_prompt(items)))
-        tasks = parse_items(data, "task", len(items))
-        actions = parse_items(data, "action", len(items))
-        out = [
-            {"task": task or "", "action": action if action in TODO_ACTIONS else "read"}
-            for task, action in zip(tasks, actions)
-        ]
-        if not any(o["task"] for o in out):
-            raise ValueError("模型没有给出待办")
-        self.todos.put_many({cache_key: out})
-        return out
+
+        async def generate(_missing: List[str]) -> Dict[str, Any]:
+            data = self._parse(await self._llm(todo_prompt(items)))
+            tasks = parse_items(data, "task", len(items))
+            actions = parse_items(data, "action", len(items))
+            out = [
+                {"task": task or "", "action": action if action in TODO_ACTIONS else "read"}
+                for task, action in zip(tasks, actions)
+            ]
+            if not any(o["task"] for o in out):
+                raise ValueError("模型没有给出待办")
+            return {cache_key: out}
+
+        return (await self.todos.get_or_generate([cache_key], generate))[cache_key]
 
     async def extract_post(self, thread: Sequence[Dict[str, Any]], allowed_images: Sequence[str],
                            instruction: Optional[str] = None) -> Dict[str, Any]:

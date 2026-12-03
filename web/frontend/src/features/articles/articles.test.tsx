@@ -9,7 +9,7 @@ import { EditableText } from './components/EditableText';
 import { Workbench } from './components/Workbench';
 import { SAVE_DELAY_MS, unsavedEdits } from './lib/edits';
 import { editHistory } from './lib/history';
-import { AUTO_SYNC_GAP_MS, useAutoSyncArticles } from './hooks';
+import { AUTO_SYNC_GAP_MS, useAutoSyncArticles, useWorkbench } from './hooks';
 import { AlignmentTooLow } from './lib/claude';
 import { importAndTranslate } from './lib/importFlow';
 import { articleStatus } from './lib/tracks';
@@ -427,6 +427,31 @@ const WITH_CODEX: WorkbenchData = {
   }],
   rows: DATA.rows.map(row => ({ ...row, alt: { ...row.alt, 'p1--codex': row.kind === 'image' ? null : `码·${row.source}` } })),
 };
+
+describe('useWorkbench', () => {
+  it('uses the saved revision and updates progress without replacing the translation rows', async () => {
+    const initial = { ...DATA, revision: 'rev1' };
+    api.workbench.mockResolvedValueOnce(initial).mockResolvedValueOnce({
+      unchanged: true,
+      revision: 'rev1',
+      statuses: { p1: { ...DATA.project.status, translated: 42 } },
+    });
+    function PollingProbe() {
+      const { data, refetch } = useWorkbench('p1');
+      return <>
+        <button onClick={() => void refetch()}>检查进度</button>
+        <output>{data?.project.status.translated}:{data?.rows.length}</output>
+      </>;
+    }
+    await render(<PollingProbe />);
+    await vi.waitFor(() => expect(host.querySelector('output')?.textContent).toBe(
+      `${DATA.project.status.translated ?? ''}:${DATA.rows.length}`,
+    ));
+    await act(async () => { buttonIn(host, '检查进度').click(); });
+    await vi.waitFor(() => expect(host.querySelector('output')?.textContent).toBe(`42:${DATA.rows.length}`));
+    expect(api.workbench.mock.calls.map(call => call.slice(0, 2))).toEqual([['p1', undefined], ['p1', 'rev1']]);
+  });
+});
 
 describe('Workbench', () => {
   const runningAgent: RunMeta = {
