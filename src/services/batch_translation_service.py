@@ -1297,30 +1297,17 @@ class BatchTranslationService:
             if self._is_cancelled(project_id):
                 return finalize_cancelled_result()
 
-            # 翻译章节标题
-            logger.info(f"[{project_id}] Translating section titles")
-            self._touch_progress(progress, step="翻译章节标题")
+            logger.info("[%s] Translating section titles and source metadata", project_id)
+            step = "翻译章节标题和来源说明"
+            self._touch_progress(progress, step=step)
             self._notify_progress(
-                on_progress, "翻译章节标题", translated_count, total_paragraphs
+                on_progress, step, translated_count, total_paragraphs
             )
-            await self._translate_section_titles(project_id, project, analysis)
-
+            await self._translate_section_headers_and_sources(
+                project_id, project, analysis, run_dir,
+            )
             if self._is_cancelled(project_id):
                 return finalize_cancelled_result()
-
-            logger.info(f"[{project_id}] Translating source metadata")
-            self._touch_progress(progress, step="翻译来源说明")
-            self._notify_progress(
-                on_progress, "翻译来源说明", translated_count, total_paragraphs
-            )
-            SourceMetadataTranslationService(
-                self.project_manager,
-                self._get_provider_for_phase("phase0_prescan") if self._effective_model_scope() == "draft" else self.llm,
-            ).translate_project_sources(
-                project_id,
-                sections=project.sections,
-                artifact_dir=run_dir,
-            )
             # Metadata/title writes merge into fresh section snapshots. Reload
             # before body translation so prompt context also sees any manual
             # edits made while the earlier LLM stages were running.
@@ -1662,6 +1649,30 @@ class BatchTranslationService:
             self._clear_cancelled(project_id)
             self._release_active_run(project_id, run_id=run_id)
             return failure_result
+
+    async def _translate_section_headers_and_sources(
+        self, project_id: str, project: ProjectMeta, analysis: ArticleAnalysis, run_dir: Path,
+    ) -> None:
+        provider = (
+            self._get_provider_for_phase("phase0_prescan")
+            if self._effective_model_scope() == "draft" else self.llm
+        )
+        sources = SourceMetadataTranslationService(self.project_manager, provider)
+        # Each task uses its own section snapshot and commits only its own fields.
+        # Wait for both writers even on failure so the project lease stays held.
+        work = asyncio.gather(
+            self._translate_section_titles(project_id, project, analysis),
+            run_llm_blocking(sources.translate_project_sources, project_id, artifact_dir=run_dir),
+            return_exceptions=True,
+        )
+        try:
+            outcomes = await asyncio.shield(work)
+        except asyncio.CancelledError:
+            await work
+            raise
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                raise outcome
 
     async def _translate_sections_in_document_order(
         self,

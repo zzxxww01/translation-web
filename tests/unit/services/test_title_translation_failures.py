@@ -1,4 +1,5 @@
 """Title failures must remain retryable and visible in run results."""
+import asyncio
 import threading
 
 from src.core.export_completeness import build_translation_completeness
@@ -12,6 +13,30 @@ from src.llm.base import LLMProvider
 from src.services.batch_translation_service import BatchTranslationService
 from src.services.progress_tracker import ProgressTracker
 from src.core.models import ProjectStatus
+
+
+@pytest.mark.asyncio
+async def test_section_headers_and_sources_overlap_before_body(monkeypatch, tmp_path):
+    service, project, analysis, _ = make_service()
+    sources_started = threading.Event()
+    headers_started = threading.Event()
+
+    def translate_sources(project_id, *, artifact_dir):
+        assert (project_id, artifact_dir) == ("demo", tmp_path)
+        sources_started.set()
+        assert headers_started.wait(timeout=2)
+
+    async def translate_headers(project_id, project, analysis):
+        assert await asyncio.to_thread(sources_started.wait, 2)
+        headers_started.set()
+
+    service._translate_section_titles = translate_headers
+    monkeypatch.setattr(
+        "src.services.batch_translation_service.SourceMetadataTranslationService",
+        Mock(return_value=SimpleNamespace(translate_project_sources=translate_sources)),
+    )
+    await service._translate_section_headers_and_sources("demo", project, analysis, tmp_path)
+    assert headers_started.is_set()
 
 
 def make_service(source="Why AI needs more power", existing=None, batch=None, fallback="为何 AI 需要更多电力"):

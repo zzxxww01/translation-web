@@ -1,6 +1,6 @@
 import { API_BASE } from '@/shared/constants';
 import { apiClient, ApiErrorWrapper } from '@/shared/api/client';
-import type { ChangesReport, Workbench } from './types';
+import type { ChangesReport, Workbench, WorkbenchResponse } from './types';
 import type { Harness } from '@/features/skills/harness';
 
 export interface ExportResult {
@@ -10,7 +10,11 @@ export interface ExportResult {
 }
 
 export const articlesApi = {
-  workbench: (projectId: string) => apiClient.get<Workbench>(`/projects/${projectId}/workbench`),
+  workbench: (projectId: string, revision?: string, signal?: AbortSignal) =>
+    apiClient.get<WorkbenchResponse>(`/projects/${projectId}/workbench`, {
+      ...(revision ? { params: { if_revision: revision } } : {}),
+      signal,
+    }),
 
   setReadingMark: (projectId: string, key: string | null) =>
     apiClient.put<{ ok: boolean; reading_mark: Workbench['reading_mark'] }>(

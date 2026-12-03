@@ -77,6 +77,8 @@ export interface SentMark {
 }
 
 export interface Workbench {
+  /** 服务器上正文及其关联数据的版本。旧后端没有此字段。 */
+  revision?: string;
   project: WorkbenchProject;
   variants: WorkbenchVariant[];
   rows: WorkbenchRow[];
@@ -84,6 +86,12 @@ export interface Workbench {
   /** 标记已发送的时间；changed = 标了之后主译本又改过（或换了主译本）。旧后端没有 */
   sent?: SentMark | null;
 }
+
+export type WorkbenchResponse = Workbench | {
+  unchanged: true;
+  revision: string;
+  statuses: Record<string, TrackStatus>;
+};
 
 export type PaneId = 'source' | 'main' | 'compare';
 

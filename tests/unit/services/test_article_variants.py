@@ -35,6 +35,42 @@ class FakeStatus:
         return {"active_run_id": None, "status": "idle", "translated_paragraphs": 0, "total_paragraphs": 2}
 
 
+@pytest.mark.asyncio
+async def test_workbench_revision_skips_body_read_but_returns_live_status(pm, main_id, monkeypatch):
+    status = FakeStatus()
+    initial = await workbench.get_workbench(main_id, pm, status)
+
+    async def progress(project_id):
+        return {"active_run_id": "r1", "status": "processing", "translated_paragraphs": 1}
+
+    def refuse_body(*args):
+        pytest.fail("An unchanged workbench must not read the article body")
+
+    monkeypatch.setattr(status, "get_translation_progress", progress)
+    monkeypatch.setattr(pm, "get_sections", refuse_body)
+    polled = await workbench.get_workbench(main_id, pm, status, if_revision=initial["revision"])
+    assert polled["unchanged"] is True
+    assert "rows" not in polled
+    assert polled["statuses"][main_id]["run_id"] == "r1"
+    assert polled["statuses"][main_id]["translated"] == 1
+
+
+@pytest.mark.asyncio
+async def test_workbench_revision_detects_section_only_save_and_added_variant(pm, main_id):
+    status = FakeStatus()
+    initial = await workbench.get_workbench(main_id, pm, status)
+    section_id, paragraph = _body_paragraphs(pm, main_id)[0]
+    await workbench.save_text(_request(), main_id, workbench.SaveTextRequest(
+        target=main_id, section_id=section_id, paragraph_id=paragraph.id, text="人工译文"), pm)
+    edited = await workbench.get_workbench(main_id, pm, status, if_revision=initial["revision"])
+    assert edited["revision"] != initial["revision"]
+    assert any(row["web"] == "人工译文" for row in edited["rows"])
+
+    variant = article_variants.create_variant(pm, main_id, kind="model", label="argon", suffix="argon")
+    added = await workbench.get_workbench(main_id, pm, status, if_revision=edited["revision"])
+    assert added["variants"][0]["id"] == variant
+
+
 @pytest.fixture
 def pm(tmp_path):
     return ProjectManager(projects_path=str(tmp_path / "projects"))

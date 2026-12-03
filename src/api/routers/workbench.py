@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional
+from hashlib import sha256
+from pathlib import Path
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -118,6 +120,10 @@ def _build_rows(project_id: str, sections: List[Section], variants: Dict[str, Li
     rows: List[Dict[str, Any]] = []
     for section in sections:
         twins = {vid: index.get(section.section_id) for vid, index in variant_index.items()}
+        twin_paragraphs = {
+            vid: {paragraph.id: paragraph for paragraph in twin.paragraphs} if twin else {}
+            for vid, twin in twins.items()
+        }
         if section.title and not section.synthetic:
             rows.append({
                 "key": f"section:{section.section_id}",
@@ -130,8 +136,8 @@ def _build_rows(project_id: str, sections: List[Section], variants: Dict[str, Li
             })
         for paragraph in section.paragraphs:
             alt: Dict[str, Optional[str]] = {}
-            for vid, twin in twins.items():
-                match = next((p for p in twin.paragraphs if p.id == paragraph.id), None) if twin else None
+            for vid, paragraphs in twin_paragraphs.items():
+                match = paragraphs.get(paragraph.id)
                 alt[vid] = _paragraph_text(match) if match else None
             is_image = paragraph.element_type == ElementType.IMAGE
             rows.append({
@@ -150,15 +156,58 @@ def _build_rows(project_id: str, sections: List[Section], variants: Dict[str, Li
     return rows
 
 
+def _workbench_revision(pm, project_id: str, variant_ids: List[str]) -> str:
+    """Fingerprint inputs to the full response without opening paragraph files."""
+    # Legacy primary selection can depend on whether the web translation is active.
+    stamps = [("web-active", article_primary.started(project_id, 0))]
+
+    def add(path: Path, name: str) -> None:
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            stamps.append((name, None))
+        else:
+            stamps.append((name, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+
+    main = pm._project_dir(project_id)
+    add(_mark_path(pm, project_id), "reading-mark")
+    add(main / "artifacts" / "sent.json", "sent")
+    for target in (project_id, *variant_ids):
+        root = pm._project_dir(target)
+        add(root / "meta.json", target)
+        add(root / "artifacts" / "claude-import.json", f"{target}/import")
+        sections = root / "sections"
+        try:
+            entries = sorted(sections.iterdir())
+        except FileNotFoundError:
+            continue
+        for entry in entries:
+            if entry.is_dir():
+                add(entry / "meta.json", f"{target}/sections/{entry.name}")
+    return sha256(repr(stamps).encode()).hexdigest()
+
+
 @router.get("/projects/{project_id}/workbench")
-async def get_workbench(project_id: str, pm: ProjectManagerDep, status_service: TranslationStatusServiceDep):
+async def get_workbench(
+    project_id: str,
+    pm: ProjectManagerDep,
+    status_service: TranslationStatusServiceDep,
+    if_revision: Annotated[str | None, Query(max_length=64)] = None,
+):
     _check_id(project_id)
 
     def load():
+        summaries = article_variants.list_variants(pm, project_id)
+        variant_ids = [summary.id for summary in summaries]
+        # Capture the version before loading content. A concurrent change will
+        # invalidate this response on the next request, even if it races a read.
+        revision = _workbench_revision(pm, project_id, variant_ids)
+        if revision == if_revision:
+            return revision, variant_ids, None
+
         meta = pm.get(project_id)
         if meta.variant_of:
             raise BadRequestException(detail="这是译本 2 的孪生项目，请打开它的主项目", error_code="IS_VARIANT")
-        summaries = article_variants.list_variants(pm, project_id)
         if meta.primary_target is None and summaries:
             article_primary.pin_existing_default(pm, project_id)
             meta = pm.get(project_id)
@@ -176,14 +225,32 @@ async def get_workbench(project_id: str, pm: ProjectManagerDep, status_service: 
         started = article_primary.main_started(pm, project_id)
         texts = {project_id: (meta.title_translation, sections)}
         texts.update({v.id: (v.title_translation, variant_sections[v.id]) for v in variant_metas})
-        return meta, variant_metas, imports, rows, mark, started, texts, article_sent.read(pm, project_id)
+        snapshot = (meta, variant_metas, imports, rows, mark, started, texts, article_sent.read(pm, project_id))
+        return revision, variant_ids, snapshot
 
     try:
-        meta, variant_metas, imports, rows, mark, main_started, texts, sent = await run_blocking(load)
+        revision, variant_ids, snapshot = await run_blocking(load)
+        main_status = _status_summary(await status_service.get_translation_progress(project_id))
     except FileNotFoundError as exc:
         raise NotFoundException(detail="Project not found") from exc
 
-    main_status = _status_summary(await status_service.get_translation_progress(project_id))
+    async def variant_status(target: str) -> Dict[str, Any]:
+        try:
+            return _status_summary(await status_service.get_translation_progress(target))
+        except FileNotFoundError:
+            # A disappearing variant will have a different revision on the next poll.
+            return _status_summary({})
+
+    if snapshot is None:
+        return {
+            "unchanged": True,
+            "revision": revision,
+            "statuses": {project_id: main_status, **{
+                target: await variant_status(target) for target in variant_ids
+            }},
+        }
+
+    meta, variant_metas, imports, rows, mark, main_started, texts, sent = snapshot
     variants = []
     for variant in variant_metas:
         variants.append({
@@ -192,7 +259,7 @@ async def get_workbench(project_id: str, pm: ProjectManagerDep, status_service: 
             "label": variant.variant_label or "译本 2",
             "title_translation": variant.title_translation,
             "progress": {"total": variant.progress.total_paragraphs, "approved": variant.progress.approved},
-            "status": _status_summary(await status_service.get_translation_progress(variant.id)),
+            "status": await variant_status(variant.id),
             "import": imports.get(variant.id),
         })
     original_url = meta.metadata.original_url if meta.metadata else None
@@ -205,6 +272,7 @@ async def get_workbench(project_id: str, pm: ProjectManagerDep, status_service: 
         current = await run_blocking(article_sent.digest, *texts[primary])
         sent = {"at": sent["at"], "changed": article_sent.changed_since(sent, primary, current)}
     return {
+        "revision": revision,
         "project": {
             "id": meta.id,
             "title": meta.title,
