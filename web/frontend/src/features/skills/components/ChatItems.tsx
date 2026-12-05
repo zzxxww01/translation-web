@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, ChevronRight, Info, Loader2, Paperclip, XC
 import { cn } from '@/lib/utils';
 import { fileUrl } from '../api';
 import { isImage } from '../input';
-import { renderMarkdown } from '../markdown';
+import { linkifyRunFiles, renderMarkdown } from '../markdown';
 import type { ToolCall } from '../state';
 import { formatDuration } from '../state';
 // .skill-md 的排版跟着用它的组件走：Slack 页、文章页也嵌了这些组件，不能只靠 Agent 页加载
@@ -40,8 +40,12 @@ export function UserBubble({ text, files, runId }: { text: string; files: string
   );
 }
 
-export const AssistantText = memo(function AssistantText({ text }: { text: string }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
+/** runId + files 给了时，回复里提到的本对话文件路径变成下载链接（Slack、文章页嵌的不给） */
+export const AssistantText = memo(function AssistantText({ text, runId, files }: { text: string; runId?: string; files?: readonly string[] }) {
+  const html = useMemo(() => {
+    const rendered = renderMarkdown(text);
+    return runId && files?.length ? linkifyRunFiles(rendered, files, path => fileUrl(runId, path)) : rendered;
+  }, [text, runId, files]);
   // html 已经过 DOMPurify 消毒
   return <div className="skill-md text-sm text-text-primary" dangerouslySetInnerHTML={{ __html: html }} />;
 });
