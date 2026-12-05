@@ -30,3 +30,17 @@ it('offers official OpenAI without changing default and sends exact alias', asyn
     expect(onChange).toHaveBeenCalledWith('gpt-6.1-sol');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+it('resets a remembered model that is no longer offered back to default', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host); const onChange = vi.fn();
+  try {
+    await act(async () => root.render(<ModelSelector value="gemini-official-argon" onChange={onChange} />));
+    expect(onChange).not.toHaveBeenCalled(); // 没开 resetHidden（文章工作台）时保留隐藏别名
+    await act(async () => root.render(<ModelSelector value="gemini-flash" onChange={onChange} resetHidden />));
+    expect(onChange).toHaveBeenCalledWith('');
+    onChange.mockClear();
+    await act(async () => root.render(<ModelSelector value="gpt-6.1-sol" onChange={onChange} resetHidden />));
+    expect(onChange).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});

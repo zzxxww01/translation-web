@@ -103,7 +103,7 @@ export function PostFeature() {
             <>
               <PendingChip ws={ws} />
               <div className="hidden w-48 sm:block lg:w-40 xl:w-48" title="翻译用的模型">
-                <ModelSelector value={ws.selectedModel} onChange={ws.setSelectedModel} className="h-9 text-sm" disabled={ws.isLoading} />
+                <ModelSelector resetHidden value={ws.selectedModel} onChange={ws.setSelectedModel} className="h-9 text-sm" disabled={ws.isLoading} />
               </div>
               {draftId && (
                 <Button variant={isSent ? 'secondary' : 'ghost'} size="sm" className="h-9" disabled={sentBusy}
@@ -121,7 +121,7 @@ export function PostFeature() {
 
         {/* 手机顶栏放不下模型选择，挪到正文最上面 */}
         <div className="mb-3 sm:hidden">
-          <ModelSelector value={ws.selectedModel} onChange={ws.setSelectedModel} className="h-9 text-sm" disabled={ws.isLoading} />
+          <ModelSelector resetHidden value={ws.selectedModel} onChange={ws.setSelectedModel} className="h-9 text-sm" disabled={ws.isLoading} />
         </div>
         {/* 上面原文 / 译文两张等高的纸，下面一排优化和标题；手机上依次往下排 */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
