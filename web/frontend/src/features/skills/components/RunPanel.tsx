@@ -52,6 +52,8 @@ export function RunPanel({ run, agent, maxUploadMb, onDeleted }: RunPanelProps) 
   const [sideOpen, setSideOpen] = useState(loadSide);
   const { data: files = [] } = useRunFiles(run.id, status);
   const outputCount = files.filter(file => !file.path.startsWith('input/')).length;
+  // 回复里提到这些文件时显示成下载链接；数组保持引用稳定，免得每次渲染都重新解析回复
+  const filePaths = useMemo(() => files.map(file => file.path), [files]);
   const held = view.held ?? run.held ?? [];
   const heldPaused = view.held ? view.heldPaused : Boolean(run.held_paused);
   const toggleSide = () => {
@@ -169,7 +171,7 @@ export function RunPanel({ run, agent, maxUploadMb, onDeleted }: RunPanelProps) 
                   case 'user':
                     return <UserBubble key={item.key} text={item.text} files={item.files} runId={run.id} />;
                   case 'text':
-                    return <AssistantText key={item.key} text={item.text} />;
+                    return <AssistantText key={item.key} text={item.text} runId={run.id} files={filePaths} />;
                   case 'tools':
                     return <ToolGroup key={item.key} tools={item.tools} active={active} />;
                   case 'question':

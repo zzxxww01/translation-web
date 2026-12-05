@@ -53,6 +53,10 @@
   background: none;
   padding: 0;
 }
+/* 回复里能下载的文件路径（linkifyRunFiles） */
+.skill-md a code {
+  color: var(--color-primary-600);
+}
 /* 术语表之类的宽表格在窄屏上横向滚动，而不是把页面撑宽 */
 .skill-md table {
   display: block;

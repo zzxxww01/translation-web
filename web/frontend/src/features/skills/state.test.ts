@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { displayStatus, foldEvents, formatBytes, formatDuration, mergeEvents, runTitle } from './state';
-import { renderMarkdown } from './markdown';
+import { linkifyRunFiles, renderMarkdown } from './markdown';
 import { isStalled, STALL_MS } from './hooks';
 import type { SkillEvent } from './types';
 
@@ -136,5 +136,32 @@ describe('renderMarkdown', () => {
     expect(html).toContain('<table>');
     expect(html).toContain('<td>机队</td>');
     expect(html).not.toMatch(/script|onclick|onerror|javascript:|<img/i);
+  });
+});
+
+describe('linkifyRunFiles', () => {
+  const files = ['final_videos/成片.zh-hard.mp4', 'final_videos/成片.简介.txt', 'input/a.mp4'];
+  const url = (path: string) => `/api/skills/runs/r1/files/${path}`;
+  const linkify = (md: string) => linkifyRunFiles(renderMarkdown(md), files, url);
+
+  it('turns backticked paths of existing files into download links', () => {
+    const html = linkify('成片：`final_videos/成片.zh-hard.mp4`，简介 `./final_videos/成片.简介.txt`');
+    const doc = document.createElement('div');
+    doc.innerHTML = html;
+    const links = Array.from(doc.querySelectorAll('a'));
+    expect(links.map(a => a.getAttribute('href'))).toEqual([url('final_videos/成片.zh-hard.mp4'), url('final_videos/成片.简介.txt')]);
+    expect(links[0].getAttribute('download')).toBe('成片.zh-hard.mp4');
+    expect(links[0].querySelector('code')?.textContent).toBe('final_videos/成片.zh-hard.mp4');
+  });
+
+  it('matches absolute paths by their run-relative tail', () => {
+    const html = linkify('`/home/zxw/skill-runner/runs/r1/final_videos/成片.zh-hard.mp4`');
+    expect(html).toContain(`href="${url('final_videos/成片.zh-hard.mp4')}"`);
+  });
+
+  it('leaves unknown paths, abbreviations and code blocks alone', () => {
+    for (const md of ['`subs/…zh.srt`', '`final_videos/不存在.mp4`', '```\nfinal_videos/成片.zh-hard.mp4\n```', '`final_videos`']) {
+      expect(linkify(md)).not.toContain('<a');
+    }
   });
 });
