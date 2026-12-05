@@ -45,8 +45,9 @@ providers:
     - alias: gemini-flash-fallback
       visible: false
       fallback: false
-      real_model: gemini-3.8-flash
-      name: Gemini 3.8 Flash
+      # gemini-3.8-flash 2026-12-02 下线，改指 gemini-4-hydrogen
+      real_model: gemini-4-hydrogen
+      name: Gemini 4 Hydrogen
       description: 快速低成本
       priority: 2
       supports_thinking: false
@@ -74,6 +75,44 @@ providers:
       description: 预览版更强能力
       priority: 2
       supports_thinking: true
+      config:
+        temperature: 0.7
+        max_tokens: 32768
+        timeout: 120
+    # 兼容别名（flash/pro/preview 等旧名字、浏览器里记住的旧选择会用到）。原来在中转站指向
+    # gemini-3.8-flash，该模型 2026-12-02 下线，改到官方 API 的 gemini-4-hydrogen。
+    - alias: gemini-flash
+      visible: false
+      fallback: false
+      real_model: gemini-4-hydrogen
+      name: Gemini 4 Hydrogen
+      description: 快速低成本
+      priority: 2
+      supports_thinking: false
+      config:
+        temperature: 0.7
+        max_tokens: 32768
+        timeout: 120
+    - alias: gemini-pro
+      visible: false
+      fallback: false
+      real_model: gemini-4-hydrogen
+      name: Gemini 4 Hydrogen
+      description: 平衡质量与成本
+      priority: 2
+      supports_thinking: false
+      config:
+        temperature: 0.7
+        max_tokens: 32768
+        timeout: 120
+    - alias: gemini-preview
+      visible: false
+      fallback: false
+      real_model: gemini-4-hydrogen
+      name: Gemini 4 Hydrogen
+      description: 预览版更强能力
+      priority: 2
+      supports_thinking: false
       config:
         temperature: 0.7
         max_tokens: 32768
@@ -145,39 +184,6 @@ providers:
       description: xAI 模型
       priority: 3
       supports_thinking: false
-      config:
-        temperature: 0.7
-        max_tokens: 32768
-        timeout: 120
-    - alias: gemini-flash
-      visible: false
-      real_model: gemini-3.8-flash
-      name: Gemini 3.8 Flash
-      description: 快速低成本
-      priority: 2
-      supports_thinking: false
-      config:
-        temperature: 0.7
-        max_tokens: 32768
-        timeout: 120
-    - alias: gemini-pro
-      visible: false
-      real_model: gemini-3.8-flash
-      name: Gemini 3.8 Flash
-      description: 平衡质量与成本
-      priority: 2
-      supports_thinking: true
-      config:
-        temperature: 0.7
-        max_tokens: 32768
-        timeout: 120
-    - alias: gemini-preview
-      visible: false
-      real_model: gemini-3.8-flash
-      name: Gemini 3.8 Flash
-      description: 预览版更强能力
-      priority: 2
-      supports_thinking: true
       config:
         temperature: 0.7
         max_tokens: 32768
