@@ -230,7 +230,7 @@ export function ChatFeature() {
           </SheetContent>
         </Sheet>
         <div className="w-28 sm:w-48 lg:w-40 xl:w-48" title="对话用的模型">
-          <ModelSelector value={model} onChange={value => setModel(value)} className="h-9 text-sm" disabled={pending} />
+          <ModelSelector resetHidden value={model} onChange={value => setModel(value)} className="h-9 text-sm" disabled={pending} />
         </div>
       </PageActions>
 

@@ -404,7 +404,7 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
           </Button>
         )}
         <div className="w-40 shrink-0" title="翻译和优化用的模型">
-          <ModelSelector value={ws.selectedModel} onChange={ws.setSelectedModel} className="h-7 text-xs" disabled={ws.isLoading} />
+          <ModelSelector resetHidden value={ws.selectedModel} onChange={ws.setSelectedModel} className="h-7 text-xs" disabled={ws.isLoading} />
         </div>
       </div>
       <ResizablePanes

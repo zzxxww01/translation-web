@@ -15,6 +15,11 @@ interface ModelSelectorProps {
   onChange: (model: string) => void;
   className?: string;
   disabled?: boolean;
+  /**
+   * 记住的模型已不在可选列表里（被隐藏或下线）时自动改回默认模型。只给「记住上次选择」的页面开：
+   * 文章工作台会传项目当时用的隐藏别名，不能被改掉。
+   */
+  resetHidden?: boolean;
 }
 
 export const ModelSelector: React.FC<ModelSelectorProps> = ({
@@ -22,6 +27,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   onChange,
   className = '',
   disabled = false,
+  resetHidden = false,
 }) => {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,6 +50,13 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 
     fetchModels();
   }, []);
+
+  // 2026-12：帖子页记住的 gemini-flash 早已隐藏，选择框显示空白，请求却一直带着它去调，
+  // 它背后的模型下线后全失败。不在列表里的旧选择改回默认模型。
+  useEffect(() => {
+    if (!resetHidden || loading || error || !value) return;
+    if (!providers.some(provider => provider.models.some(model => model.alias === value))) onChange('');
+  }, [resetHidden, loading, error, providers, value, onChange]);
 
   if (loading) {
     return (
