@@ -13,6 +13,7 @@ import type { Agent, RunMeta } from '../types';
 import { AgentAvatar } from './AgentIcon';
 import { droppedFiles, isSendKey, pastedFiles, SEND_HINT } from '../input';
 import { AttachmentPicker } from './AttachmentChips';
+import { clearDraft, loadDraftFiles, loadDraftText, NEW_RUN_DRAFT, saveDraftFiles, saveDraftText } from '../drafts';
 import { ModelPicker } from './ModelPicker';
 
 interface NewRunFormProps {
@@ -45,10 +46,14 @@ export function NewRunForm({ catalog, maxUploadMb, initialAgent = '', onStarted,
   const agent = catalog.find(item => item.name === agentName) ?? catalog[0];
   const [harness, setHarness] = useState<Harness>(() => loadHarness(agent.name, agent.harness));
   const [model, setModel] = useState(() => loadModel(agent.name, harness));
-  const [message, setMessage] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
+  // 新对话页写了一半去看别的对话，回来还在
+  const [message, setMessage] = useState(() => loadDraftText(NEW_RUN_DRAFT));
+  const [files, setFiles] = useState<File[]>(() => loadDraftFiles(NEW_RUN_DRAFT));
   const [autoReply, setAutoReply] = useState(true);
   const [progress, setProgress] = useState<number | null>(null);
+
+  useEffect(() => saveDraftText(NEW_RUN_DRAFT, message), [message]);
+  useEffect(() => saveDraftFiles(NEW_RUN_DRAFT, files), [files]);
 
   const busy = progress !== null;
   const tooLarge = files.find(file => file.size > maxUploadMb * 1024 * 1024);
@@ -82,6 +87,7 @@ export function NewRunForm({ catalog, maxUploadMb, initialAgent = '', onStarted,
         { skill: agent.name, message, files, harness, ...(model.trim() ? { model: model.trim() } : {}), autoReplyMinutes: autoReply ? AUTO_REPLY_MINUTES : 0 },
         setProgress
       );
+      clearDraft(NEW_RUN_DRAFT);
       await queryClient.invalidateQueries({ queryKey: skillKeys.runs });
       onStarted(run);
     } catch (error) {

@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Send, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
 import { sendMessage, skillsApi } from '../api';
 import type { Agent, RunStatus } from '../types';
 import { droppedFiles, isSendKey, pastedFiles, SEND_HINT } from '../input';
+import { clearDraft, loadDraftFiles, loadDraftText, saveDraftFiles, saveDraftText } from '../drafts';
 import { AttachmentPicker } from './AttachmentChips';
 
 interface ComposerProps {
@@ -26,8 +27,9 @@ const MAX_HEIGHT = 200;
  * 挂起的消息在对话末尾可以改、删，要马上发就点它上面的「立即发送」。
  */
 export function Composer({ runId, agent, status, hasPendingQuestion, pausedHeld = 0, maxUploadMb, notice }: ComposerProps) {
-  const [message, setMessage] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
+  // 切走再切回来（组件按对话 ID 重新挂载）时恢复没发出去的草稿
+  const [message, setMessage] = useState(() => loadDraftText(runId));
+  const [files, setFiles] = useState<File[]>(() => loadDraftFiles(runId));
   const [progress, setProgress] = useState<number | null>(null);
   const [stopping, setStopping] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -46,11 +48,16 @@ export function Composer({ runId, agent, status, hasPendingQuestion, pausedHeld 
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
   }, [message]);
 
+  useEffect(() => saveDraftText(runId, message), [runId, message]);
+  useEffect(() => saveDraftFiles(runId, files), [runId, files]);
+
   const send = async (mode: 'queue' | 'now') => {
     if (!canSend) return;
     setProgress(files.length ? 0 : 100);
     try {
       await sendMessage(runId, { message, files, mode }, setProgress);
+      // 发送途中切走了组件已卸载，下面的 setState 不生效：草稿要直接清掉
+      clearDraft(runId);
       setMessage('');
       setFiles([]);
     } catch (error) {
