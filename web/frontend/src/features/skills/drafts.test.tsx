@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Composer } from './components/Composer';
 import { CHAT_AGENT } from './agents';
@@ -37,7 +38,11 @@ describe('Composer draft', () => {
 
   const render = async (runId: string) => {
     await act(async () => {
-      root.render(<Composer key={runId} runId={runId} agent={CHAT_AGENT} status="idle" hasPendingQuestion={false} maxUploadMb={95} />);
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <Composer key={runId} runId={runId} agent={CHAT_AGENT} status="idle" hasPendingQuestion={false} maxUploadMb={95} />
+        </QueryClientProvider>,
+      );
     });
   };
   const textarea = () => host.querySelector('textarea')!;

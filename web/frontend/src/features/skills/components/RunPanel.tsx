@@ -67,10 +67,11 @@ export function RunPanel({ run, agent, maxUploadMb, onDeleted }: RunPanelProps) 
     });
   };
 
-  // 状态变化时让列表上的状态也跟着刷新，不用等轮询
+  // 状态变化、指令卡片出来（/model、/effort 改了设置）时让列表和设置也跟着刷新，不用等轮询
+  const reportCount = view.items.filter(item => item.kind === 'report').length;
   useEffect(() => {
     queryClient.invalidateQueries({ queryKey: skillKeys.runs });
-  }, [status, view.awaiting, queryClient]);
+  }, [status, view.awaiting, reportCount, queryClient]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -91,6 +92,15 @@ export function RunPanel({ run, agent, maxUploadMb, onDeleted }: RunPanelProps) 
       toast.error(error instanceof Error ? error.message : '没发出去');
     } finally {
       setContinuing(false);
+    }
+  };
+
+  // 状态卡上的选项（/effort high 之类）：页面指令，什么状态下都立刻生效
+  const sendCommand = async (command: string) => {
+    try {
+      await sendMessage(run.id, { message: command, files: [] });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '没设置成');
     }
   };
 
@@ -188,7 +198,7 @@ export function RunPanel({ run, agent, maxUploadMb, onDeleted }: RunPanelProps) 
                   case 'notice':
                     return <NoticeLine key={item.key} level={item.level} text={item.text} />;
                   case 'report':
-                    return <ReportCard key={item.key} title={item.title} lines={item.lines} />;
+                    return <ReportCard key={item.key} title={item.title} lines={item.lines} choices={item.choices} onChoose={sendCommand} />;
                   case 'turn':
                     return <TurnDivider key={item.key} durationMs={item.durationMs} isError={item.isError} errors={item.errors} />;
                 }
@@ -209,6 +219,8 @@ export function RunPanel({ run, agent, maxUploadMb, onDeleted }: RunPanelProps) 
           <Composer
             runId={run.id}
             agent={agent}
+            harness={run.harness}
+            settings={{ model: run.model || run.actual_model, effort: run.effort }}
             status={status}
             hasPendingQuestion={pending.size > 0}
             pausedHeld={heldPaused && !active && !queued ? held.length : 0}

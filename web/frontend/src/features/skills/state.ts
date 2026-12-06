@@ -1,4 +1,4 @@
-import type { Answers, HeldMessage, Question, RunStatus, SkillEvent, TodoItem } from './types';
+import type { Answers, HeldMessage, Question, ReportChoice, RunStatus, SkillEvent, TodoItem } from './types';
 
 export interface ToolCall {
   id: string;
@@ -15,7 +15,7 @@ export type ChatItem =
   | { kind: 'tools'; key: string; tools: ToolCall[] }
   | { kind: 'question'; key: string; qid: string; questions: Question[]; answer?: { answers?: Answers; response?: string } }
   | { kind: 'notice'; key: string; level: 'info' | 'warn' | 'error'; text: string }
-  | { kind: 'report'; key: string; title: string; lines: string[] }
+  | { kind: 'report'; key: string; title: string; lines: string[]; choices?: ReportChoice[] }
   | { kind: 'turn'; key: string; durationMs: number; isError: boolean; errors: string[] };
 
 export interface RunView {
@@ -102,7 +102,7 @@ export function foldEvents(events: SkillEvent[]): RunView {
         heldPaused = Boolean(event.paused);
         break;
       case 'report':
-        items.push({ kind: 'report', key, title: event.title, lines: event.lines });
+        items.push({ kind: 'report', key, title: event.title, lines: event.lines, choices: event.choices });
         break;
       case 'status':
         status = event.status;
