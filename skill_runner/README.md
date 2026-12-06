@@ -127,8 +127,10 @@ Codex 清单来自服务用户的 `CODEX_HOME/models_cache.json`，Claude 清单
 - **`/status`（或 `/状态`）**：skill-runner 直接回一张状态卡，不发给模型、不花额度。只有 harness 自己的信息
   （`native.py`，照各 CLI 交互界面里 /status 的字段排，不含服务器状态）：
   Claude Code 非交互模式没有 /status，按交互界面拼：Version、Session ID、cwd、Login method / Organization / Email
-  （`claude auth status`）、Model，再加套餐用量（Current session / Current week，取自每一轮推送的 rate_limit_event，
-  存在 `<home>/claude-limits.json`）；Codex：Version、Model、Directory、Account、Session、额度窗口和 credits
+  （`claude auth status`）、Model，再加套餐用量（Current session / Current week）。用量和交互界面一样每次实时查：
+  拿 `~/.claude/.credentials.json`（`CLAUDE_CONFIG_DIR`）里的登录令牌调 CLI 自己用的 `/api/oauth/usage`（无公开文档，
+  令牌只用来发这一个请求，不刷新、不显示）；令牌过期 / 网络出错 / 接口变了时退回 rate_limit_event 记在
+  `<home>/claude-limits.json` 的快照，卡片上写明原因和那是几点的数；Codex：Version、Model、Directory、Account、Session、额度窗口和 credits
   （实时问 `codex app-server`）；Antigravity：Version、会话、目录、模型和 `agy -p=/usage`。
   新对话第一句就发也行：只回状态卡、不启动 agent，下一条消息才算开头（仍带 skill 提示，标题也按它起）。
 - **`/effort`、`/model`（Claude、Codex）**：页面自己处理，记进 `meta.effort` / `meta.model`，每次起进程都带上

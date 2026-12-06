@@ -67,6 +67,8 @@ class FakeFactory:
 def make_config(tmp_path: Path, **overrides: Any) -> Config:
     values: dict[str, Any] = {
         "home": tmp_path / "home",
+        # 不碰真实的 ~/.claude 登录令牌（/status 会拿它联网查用量）
+        "claude_home": tmp_path / "claude-home",
         "password": "s3cret",
         "session_secret": hashlib.sha256(b"test").digest(),
         "skills": ("four-step-translate", "podcast-cn-dubber"),
