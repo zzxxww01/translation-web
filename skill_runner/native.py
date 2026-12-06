@@ -29,6 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .commands import markdown_lines
 from .config import Config
 from .runtime_paths import claude_cli_path
 
@@ -215,6 +216,45 @@ class Natives:
         except Exception as exc:  # noqa: BLE001 — 读不到也要回一张卡
             logger.exception("native status failed for %s", harness)
             return [f"原生信息读不到：{exc}"]
+
+    # ---- Claude 的 /usage、/context：页面回答，agent 干活时也不用排队 ----
+
+    async def claude_usage(self) -> list[str]:
+        """/usage（/cost 同）：交互界面里是套餐用量条，`claude -p /usage` 却只给「用量花在哪」的分析。
+        两样一起给：先实时用量，再接 CLI 的分析。"""
+        cli = claude_cli_path(self.config) or "claude"
+        usage, breakdown = await asyncio.gather(self._claude_usage_lines(), self._claude_print(cli, "/usage", self.config.home))
+        return [*usage, *(["", *breakdown] if breakdown else [])]
+
+    async def claude_context(self, cwd: Path, session_id: str | None, model: str | None = None) -> list[str]:
+        """/context：要这个对话的上下文，只能问 CLI。复制一份会话来问（--fork-session），不往原会话里写，
+        agent 正在干活也不受影响（2026-12-07 实测约 5 秒、num_turns=0）；问完删掉复制出来的会话文件。"""
+        if not session_id:
+            return ["对话还没开始，还没有上下文"]
+        cli = claude_cli_path(self.config) or "claude"
+        extra = ["--resume", session_id, "--fork-session", *(["--model", model] if model else [])]
+        return await self._claude_print(cli, "/context", cwd, extra, cleanup_session_of=session_id)
+
+    async def _claude_print(self, cli: str, command: str, cwd: Path, extra: list[str] | None = None,
+                            cleanup_session_of: str | None = None) -> list[str]:
+        """`claude -p <指令>`：CLI 自己回答的指令（num_turns=0），返回换成纯文字的几行。"""
+        try:
+            _, out, err = await _run([cli, "-p", command, "--output-format", "json", *(extra or [])], cwd=cwd, timeout=45)
+        except (OSError, asyncio.TimeoutError) as exc:
+            return [f"Claude Code 没回答（{type(exc).__name__}）"]
+        try:
+            data = json.loads(out[out.find("{"):out.rfind("}") + 1])
+        except ValueError:
+            return [line for line in (err or out).strip().splitlines() if line.strip()][-5:] or ["Claude Code 没回答"]
+        forked = data.get("session_id")
+        if cleanup_session_of and forked and forked != cleanup_session_of:
+            # 会话文件按目录存：~/.claude/projects/<目录里非字母数字换成 ->/<会话 ID>.jsonl
+            slug = re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
+            try:
+                (self.config.claude_home / "projects" / slug / f"{forked}.jsonl").unlink(missing_ok=True)
+            except OSError:
+                logger.warning("could not remove forked session %s", forked)
+        return markdown_lines(str(data.get("result") or "")) or ["（没有输出）"]
 
     async def _claude_status(self, session: dict[str, Any]) -> list[str]:
         cli = claude_cli_path(self.config) or "claude"

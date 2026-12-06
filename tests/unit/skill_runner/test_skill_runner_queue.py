@@ -378,6 +378,14 @@ class FakeNatives:
         self.local_calls.append(message)
         return ["Gemini Models Weekly Limit Remaining 99%"]
 
+    async def claude_usage(self):
+        self.local_calls.append("/usage")
+        return ["Current session: 8% used", "", "Last 24h · 137 requests"]
+
+    async def claude_context(self, cwd, session_id, model=None):
+        self.local_calls.append(("/context", session_id, model))
+        return ["Context Usage", "Tokens: 112.4k / 1m (11%)"]
+
 
 async def test_status_shows_only_the_harness_native_card(tmp_path, factory):
     config = make_config(tmp_path)
@@ -409,7 +417,7 @@ async def test_plan_usage_is_recorded_but_not_shown_and_cli_only_output_is_shown
     config = make_config(tmp_path)
     natives = FakeNatives()
     runner = Runner(config, RunStore(config.runs_dir), factory, natives=natives)
-    run_id = await start(runner, "/context", skill="")
+    run_id = await start(runner, "/compact", skill="")
     session = factory.last
     session.push({"type": "limits", "windows": {"five_hour": {"utilization": 0.3}}})
     session.push({"type": "result", "session_id": "s", "is_error": False, "text": "## Context Usage"})
@@ -427,3 +435,59 @@ async def test_plan_usage_is_recorded_but_not_shown_and_cli_only_output_is_shown
     session.push({"type": "result", "session_id": "s", "is_error": False, "text": "你好！"})
     await settle()
     assert [e["text"] for e in runner.store.read_events(run_id) if e["type"] == "text"] == ["## Context Usage", "你好！"]
+
+
+async def test_usage_and_context_answer_at_once_even_while_the_agent_works(tmp_path, factory):
+    config = make_config(tmp_path)
+    natives = FakeNatives()
+    runner = Runner(config, RunStore(config.runs_dir), factory, natives=natives)
+    run_id = await start(runner)
+    session = factory.last
+    session.push({"type": "session", "session_id": "sess-n", "model": "claude-opus-5-5"})
+    await settle()
+    assert runner.meta(run_id).status == "running"
+    await runner.send_message(run_id, "/usage", [], mode="queue")
+    await runner.send_message(run_id, "/context", [], mode="queue")
+    await runner.send_message(run_id, "/cost", [], mode="queue")
+    events = runner.store.read_events(run_id)
+    cards = [e for e in events if e["type"] == "report"]
+    assert [c["title"] for c in cards] == ["/usage · Claude", "/context · Claude", "/cost · Claude"]
+    assert cards[1]["lines"][1].startswith("Tokens:")
+    assert natives.local_calls == ["/usage", ("/context", "sess-n", "claude-opus-5-5"), "/usage"]
+    assert session.sent == ["/four-step-translate 翻译这篇"]  # 一条都没发给正在干活的 agent
+    assert runner.meta(run_id).held == []  # 也没挂起
+
+
+async def test_terminal_only_commands_explain_themselves_instead_of_reaching_the_cli(tmp_path, factory):
+    config = make_config(tmp_path)
+    runner = Runner(config, RunStore(config.runs_dir), factory, natives=FakeNatives())
+    meta = runner.create("", "t")
+    await runner.begin(meta.id, "/config", [])
+    assert factory.sessions == []
+    card = runner.store.read_events(meta.id)[-1]
+    assert card["title"] == "/config · Claude" and "用不了 /config" in card["lines"][0]
+    await runner.send_message(meta.id, "/clear", [])
+    assert "新对话" in runner.store.read_events(meta.id)[-1]["lines"][0]
+    await runner.send_message(meta.id, "/help", [])
+    lines = runner.store.read_events(meta.id)[-1]["lines"]
+    assert any(line.startswith("/context") for line in lines) and any(line.startswith("/effort") for line in lines)
+    assert factory.sessions == []
+    # 路径、普通话、skill 照常发
+    await runner.send_message(meta.id, "/home/zxw/a.html 看看", [])
+    assert factory.last.sent == ["/home/zxw/a.html 看看"]
+
+
+async def test_command_catalog_lists_what_each_harness_can_do(tmp_path, factory):
+    skills = tmp_path / "skills"
+    (skills / "server-dev").mkdir(parents=True)
+    (skills / "server-dev" / "SKILL.md").write_text("---\nname: server-dev\ndescription: 在本服务器上做研发。还有很多说明\n---\n")
+    config = make_config(tmp_path, skills_dir=skills)
+    runner = Runner(config, RunStore(config.runs_dir), factory)
+    claude = {c["name"]: c for c in runner.command_catalog("claude")}
+    assert {"/status", "/usage", "/context", "/model", "/effort", "/compact", "/help"} <= set(claude)
+    assert claude["/server-dev"] == {"name": "/server-dev", "description": "在本服务器上做研发。", "route": "skill", "takes_arg": True}
+    assert claude["/compact"]["route"] == "cli"
+    codex = {c["name"] for c in runner.command_catalog("codex")}
+    assert "/effort" in codex and "/context" not in codex and "/server-dev" not in codex
+    gemini = {c["name"] for c in runner.command_catalog("antigravity")}
+    assert {"/usage", "/credits", "/model"} <= gemini and "/effort" not in gemini

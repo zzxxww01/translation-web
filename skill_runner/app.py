@@ -73,8 +73,8 @@ def create_app(
             if spec.harness not in factories:
                 raise RunnerError(f"不支持的 harness：{spec.harness}")
             return await factories[spec.harness](spec)
-    runner = Runner(config, store, session_factory, natives=Natives(config))
     model_catalog = ModelCatalog(config)
+    runner = Runner(config, store, session_factory, natives=Natives(config), model_catalog=model_catalog)
     runtime_updates = RuntimeUpdates(config, runner)
     limiter = auth.LoginLimiter()
 
@@ -211,6 +211,11 @@ def create_app(
                 return await model_catalog.get(harness, refresh=refresh)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.get("/commands/{harness}")
+    async def list_commands(harness: str):
+        """输入框里打 / 弹出的指令菜单（和后端分派读同一份清单）。"""
+        return {"commands": runner.command_catalog(harness)}
 
     @api.get("/runtime")
     async def runtime_status():

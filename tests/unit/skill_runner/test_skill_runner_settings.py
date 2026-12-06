@@ -122,3 +122,42 @@ async def test_other_slash_text_first_still_dispatches_the_skill(runner, factory
 async def test_status_card_shows_effort(runner, store, factory):
     run_id = await new_run(runner, "/effort high")
     assert runner.status_session(runner._get(run_id))["effort"] == "high"
+
+
+async def test_effort_and_model_without_arguments_offer_clickable_choices(runner, store, factory):
+    run_id = await new_run(runner, "/effort")
+    card = reports(store, run_id)[-1]
+    assert [c["command"] for c in card["choices"]] == [
+        "/effort auto", "/effort low", "/effort medium", "/effort high", "/effort xhigh", "/effort max"]
+    assert [c["current"] for c in card["choices"]][:2] == [True, False]
+    await runner.send_message(run_id, card["choices"][3]["command"], [])  # 点「high」
+    assert runner.meta(run_id).effort == "high"
+    assert "choices" not in reports(store, run_id)[-1]
+    await runner.send_message(run_id, "/effort", [])
+    current = [c["label"] for c in reports(store, run_id)[-1]["choices"] if c["current"]]
+    assert current == ["high"]
+
+    class Catalog:
+        async def get(self, harness, refresh=False):
+            return {"models": [{"id": "opus", "label": "Claude Opus", "description": "Opus 别名"},
+                               {"id": "sonnet", "label": "Claude Sonnet", "description": ""}]}
+
+    runner.model_catalog = Catalog()
+    await runner.send_message(run_id, "/model", [])
+    card = reports(store, run_id)[-1]
+    assert [(c["label"], c["command"]) for c in card["choices"]] == [
+        ("默认模型", "/model default"), ("Claude Opus", "/model opus"), ("Claude Sonnet", "/model sonnet")]
+    assert card["choices"][0]["current"] is True
+    assert factory.sessions == []
+
+
+async def test_model_choices_fall_back_to_default_when_the_catalog_fails(runner, store):
+    class Broken:
+        async def get(self, harness, refresh=False):
+            raise RuntimeError("cli missing")
+
+    runner.model_catalog = Broken()
+    run_id = await new_run(runner, "/model", harness="antigravity")
+    card = reports(store, run_id)[-1]
+    assert [c["command"] for c in card["choices"]] == ["/model default"]
+    assert card["title"] == "/model · Gemini"
