@@ -2,7 +2,10 @@
 
 - Claude Code：非交互模式没有 /status（`claude -p /status` 只回「isn't available in this environment」），
   所以按交互界面的字段自己拼：版本、会话、目录、`claude auth status` 的登录信息、模型，再加套餐用量。
-  用量（5 小时 / 7 天）来自每一轮都会推送的 rate_limit_event，这里把最近一次的存进 <home>/claude-limits.json。
+  用量（5 小时 / 7 天）和交互界面一样每次实时查：拿 <claude_home>/.credentials.json 里的登录令牌调
+  Claude Code 自己用的 /api/oauth/usage（没有公开文档，2026-12-07 从 CLI 2.1.334 里找到）。查不到时（令牌过期、
+  网络、接口变了）退回 rate_limit_event 记下的快照 <home>/claude-limits.json，并标明是几点的数。
+  令牌只用来发这一个请求，不显示、不写日志、不改动（刷新令牌交给 CLI 自己）。
   /usage、/context 等原样发给 CLI 即可。
 - Codex：exec 模式没有斜杠指令；用 `codex app-server` 的 account/read、account/rateLimits/read 实时查。
 - Antigravity：/usage、/credits 等由 CLI 自己回答，但在 stream-json 对话进程里不能用，要单独跑一次 `agy -p=/usage`。
@@ -20,6 +23,8 @@ import re
 import signal
 import shlex
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -30,6 +35,9 @@ from .runtime_paths import claude_cli_path
 logger = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_S = 20.0
+# 交互界面 /status 用量页实时查的接口（CLI 里同样 5 秒超时）
+CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+CLAUDE_USAGE_TIMEOUT_S = 5.0
 # agy 自己回答的斜杠指令（`agy -p=/help` 列出的、不需要交互界面的那些）
 AGY_LOCAL_COMMANDS = {"/usage", "/quota", "/credits", "/help", "/skills", "/agents", "/changelog"}
 _ISO_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z")
@@ -107,6 +115,66 @@ class Natives:
             except OSError:
                 logger.exception("could not save claude limits")
 
+    async def _claude_usage_lines(self) -> list[str]:
+        """套餐用量：先实时查（和交互界面一样），查不到再用快照并说明原因。"""
+        try:
+            windows = await asyncio.to_thread(self._fetch_claude_usage)
+        except Exception as exc:  # noqa: BLE001 — 查不到就用快照
+            logger.warning("live claude usage unavailable: %s", exc)
+            return [f"(live usage unavailable: {exc}; showing the last recorded numbers)", *self._claude_limit_lines()]
+        lines = [_window_line(WINDOW_NAMES[key], window["percent"], window["resets_at"])
+                 for key, window in windows.items()]
+        if not lines:
+            return ["Usage: no limits reported for this account"]
+        # 顺手更新快照：之后查不到时退回的数也新一些
+        self.observe("claude", {"type": "limits", "windows": {
+            key: {"utilization": window["percent"] / 100, "resetsAt": window["resets_at"]} for key, window in windows.items()}})
+        return lines
+
+    def _fetch_claude_usage(self) -> dict[str, dict[str, Any]]:
+        """GET /api/oauth/usage → {"five_hour": {"percent": 7.8, "resets_at": <epoch>}, ...}（只留交互界面显示的几个窗口）。
+        出错抛异常，信息里不带令牌。"""
+        try:
+            oauth = json.loads((self.config.claude_home / ".credentials.json").read_text(encoding="utf-8"))["claudeAiOauth"]
+            token = oauth["accessToken"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise RuntimeError("not logged in with a Claude account") from None
+        expires_at = oauth.get("expiresAt")
+        if isinstance(expires_at, (int, float)) and expires_at / 1000 < time.time():
+            # 令牌由 CLI 自己刷新（下一轮对话时），这里不碰 refresh token
+            raise RuntimeError("login token expired; it refreshes on the next Claude turn")
+        version = self._versions.get("claude", "").split(" ", 1)[0]
+        request = urllib.request.Request(CLAUDE_USAGE_URL, headers={
+            "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
+            "Content-Type": "application/json", "User-Agent": f"claude-cli/{version or 'unknown'} (external, cli)"})
+        try:
+            with urllib.request.urlopen(request, timeout=CLAUDE_USAGE_TIMEOUT_S) as response:
+                body = json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"HTTP {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(f"network error ({getattr(exc, 'reason', exc)})") from None
+        if not isinstance(body, dict):
+            raise RuntimeError("unexpected response")
+        windows: dict[str, dict[str, Any]] = {}
+        for key in WINDOW_NAMES:
+            window = body.get(key)
+            if not isinstance(window, dict):
+                continue
+            percent = window.get("utilization_precise", window.get("utilization"))
+            if not isinstance(percent, (int, float)):
+                continue
+            resets_at = None
+            if window.get("resets_at"):
+                try:
+                    resets_at = datetime.fromisoformat(str(window["resets_at"]).replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    pass
+            windows[key] = {"percent": float(percent), "resets_at": resets_at}
+        if not windows and not any(key in body for key in WINDOW_NAMES):
+            raise RuntimeError("unexpected response")
+        return windows
+
     def _claude_limit_lines(self) -> list[str]:
         try:
             data = json.loads(self.limits_file.read_text(encoding="utf-8"))
@@ -151,10 +219,10 @@ class Natives:
     async def _claude_status(self, session: dict[str, Any]) -> list[str]:
         cli = claude_cli_path(self.config) or "claude"
         version = await self._version("claude", [cli])
-        lines = [f"Version: {version.replace(' (Claude Code)', '')}".rstrip(), *_session_lines(session)[:2]]
-        lines += await self._claude_account_lines(cli)
+        account, usage = await asyncio.gather(self._claude_account_lines(cli), self._claude_usage_lines())
+        lines = [f"Version: {version.replace(' (Claude Code)', '')}".rstrip(), *_session_lines(session)[:2], *account]
         lines.append(_session_lines(session)[2])
-        return [*lines, *self._claude_limit_lines()]
+        return [*lines, *usage]
 
     async def _claude_account_lines(self, cli: str) -> list[str]:
         """`claude auth status`（只读、不花额度）：登录方式、组织、邮箱。"""

@@ -65,6 +65,8 @@ class Config:
     unsandboxed_commands: tuple[str, ...] = ()
     model: str | None = None
     claude_bin: str | None = None
+    # Claude Code 的配置目录（登录令牌 .credentials.json 在这里）：/status 拿它实时查套餐用量
+    claude_home: Path = field(default_factory=lambda: Path.home() / ".claude")
     # Codex：服务器上的 codex CLI；模型不填就用它自己清单里最新的那个
     codex_bin: str = "codex"
     codex_model: str | None = None
@@ -110,6 +112,7 @@ class Config:
             unsandboxed_commands=_split(env.get("SKILL_RUNNER_UNSANDBOXED_COMMANDS"), ";"),
             model=env.get("SKILL_RUNNER_MODEL") or None,
             claude_bin=env.get("SKILL_RUNNER_CLAUDE_BIN") or None,
+            claude_home=Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser(),
             codex_bin=env.get("SKILL_RUNNER_CODEX_BIN") or "codex",
             codex_model=env.get("SKILL_RUNNER_CODEX_MODEL") or None,
             codex_home=Path(env.get("CODEX_HOME") or Path.home() / ".codex").expanduser(),

@@ -30,8 +30,10 @@ async def test_claude_status_mirrors_the_interactive_fields_and_remembers_usage(
     config = make_config(tmp_path, claude_bin=str(_script(tmp_path / "claude", FAKE_CLAUDE)))
     natives = Natives(config)
     lines = await natives.status_lines("claude", SESSION)
+    # 没有登录令牌：实时查不了，退回快照并说明
     assert lines == ["Version: 2.1.310", "Session ID: sess-1", "cwd: /runs/r1", "Login method: Claude Pro Account",
                      "Organization: Me's Organization", "Email: me@example.com", "Model: claude-opus-5-5",
+                     "(live usage unavailable: not logged in with a Claude account; showing the last recorded numbers)",
                      "Usage: no data yet (appears after the first turn)"]
 
     reset = time.time() + 3600
@@ -42,6 +44,103 @@ async def test_claude_status_mirrors_the_interactive_fields_and_remembers_usage(
     assert lines[0].startswith("Current session: 28% used · resets ")
     assert lines[1].startswith("Current week (all models): 43% used")
     assert lines[2].startswith("(usage as of the last turn")
+
+
+class _UsageServer:
+    """假的 /api/oauth/usage：记下请求头，按 status 回答。"""
+
+    def __init__(self, monkeypatch, status=200, body=None):
+        import http.server
+        import threading
+
+        # 本机假服务不走代理（跑测试的 shell 可能带 HTTP_PROXY）
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        outer = self
+        self.headers = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                outer.headers.append({k.lower(): v for k, v in self.headers.items()})
+                payload = json.dumps(body or {}).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/api/oauth/usage"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def _login(config, expires_in_s=3600):
+    config.claude_home.mkdir(parents=True, exist_ok=True)
+    (config.claude_home / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
+        "accessToken": "tok-123", "refreshToken": "r", "expiresAt": int((time.time() + expires_in_s) * 1000)}}))
+
+
+LIVE_BODY = {
+    "five_hour": {"utilization": 8.0, "utilization_precise": 7.8, "resets_at": "2026-12-06T22:29:59.830800+00:00"},
+    "seven_day": {"utilization": 29.0, "resets_at": "2026-12-08T20:59:59+00:00"},
+    "seven_day_opus": None, "extra_usage": {"is_enabled": False},
+}
+
+
+async def test_claude_usage_is_live_like_the_interactive_status(tmp_path, monkeypatch):
+    config = make_config(tmp_path, claude_bin=str(_script(tmp_path / "claude", FAKE_CLAUDE)))
+    _login(config)
+    server = _UsageServer(monkeypatch, body=LIVE_BODY)
+    monkeypatch.setattr("skill_runner.native.CLAUDE_USAGE_URL", server.url)
+    try:
+        natives = Natives(config)
+        natives.observe("claude", {"type": "limits", "windows": {"five_hour": {"utilization": 0.05}}})  # 旧快照
+        lines = (await natives.status_lines("claude", SESSION))[-2:]
+    finally:
+        server.close()
+    assert lines[0].startswith("Current session: 8% used · resets ")
+    assert lines[1].startswith("Current week (all models): 29% used · resets ")
+    assert server.headers[0]["authorization"] == "Bearer tok-123"
+    assert server.headers[0]["anthropic-beta"] == "oauth-2025-04-20"
+    # 实时数顺手写进快照，之后查不到时退回的也是它
+    saved = json.loads(natives.limits_file.read_text())["windows"]
+    assert round(saved["five_hour"]["utilization"], 3) == 0.078 and "seven_day" in saved
+
+
+async def test_claude_usage_falls_back_to_snapshot_without_leaking_the_token(tmp_path, monkeypatch):
+    config = make_config(tmp_path, claude_bin=str(_script(tmp_path / "claude", FAKE_CLAUDE)))
+    _login(config)
+    server = _UsageServer(monkeypatch, status=401, body={"error": "nope"})
+    monkeypatch.setattr("skill_runner.native.CLAUDE_USAGE_URL", server.url)
+    try:
+        natives = Natives(config)
+        natives.observe("claude", {"type": "limits", "windows": {"five_hour": {"utilization": 0.05}}})
+        lines = await natives.status_lines("claude", SESSION)
+    finally:
+        server.close()
+    assert "(live usage unavailable: HTTP 401; showing the last recorded numbers)" in lines
+    assert any(line.startswith("Current session: 5% used") for line in lines)
+    assert not any("tok-123" in line for line in lines)
+
+
+async def test_claude_usage_skips_the_request_when_the_token_expired(tmp_path, monkeypatch):
+    config = make_config(tmp_path, claude_bin=str(_script(tmp_path / "claude", FAKE_CLAUDE)))
+    _login(config, expires_in_s=-60)
+    server = _UsageServer(monkeypatch, body=LIVE_BODY)
+    monkeypatch.setattr("skill_runner.native.CLAUDE_USAGE_URL", server.url)
+    try:
+        lines = await Natives(config).status_lines("claude", SESSION)
+    finally:
+        server.close()
+    assert server.headers == []
+    assert lines[-2].startswith("(live usage unavailable: login token expired")
 
 
 async def test_codex_account_and_limits_come_from_app_server(tmp_path):
