@@ -5,6 +5,7 @@ import { fileUrl } from '../api';
 import { isImage } from '../input';
 import { linkifyRunFiles, renderMarkdown } from '../markdown';
 import type { ToolCall } from '../state';
+import type { ReportChoice } from '../types';
 import { formatDuration } from '../state';
 // .skill-md 的排版跟着用它的组件走：Slack 页、文章页也嵌了这些组件，不能只靠 Agent 页加载
 import '../styles.css';
@@ -125,17 +126,57 @@ export function ToolGroup({ tools, active }: { tools: ToolCall[]; active: boolea
 }
 
 /** /status 这类页面命令的回答：服务端给的，不是模型说的，用卡片和对话区分开 */
-export function ReportCard({ title, lines }: { title: string; lines: string[] }) {
+export function ReportCard({ title, lines, choices, onChoose }: {
+  title: string;
+  lines: string[];
+  /** /model、/effort 不带参数时的选项：点一下就是发 choice.command */
+  choices?: ReportChoice[];
+  onChoose?: (command: string) => Promise<void> | void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const choose = async (command: string) => {
+    if (!onChoose || busy) return;
+    setBusy(command);
+    try {
+      await onChoose(command);
+    } finally {
+      setBusy(null);
+    }
+  };
   return (
     <div className="rounded-lg border border-border-subtle bg-bg-secondary px-3.5 py-2.5 text-xs">
       <div className="mb-1 flex items-center gap-1.5 font-medium text-text-secondary">
         <Info className="h-3.5 w-3.5" /> {title}
       </div>
       <ul className="space-y-0.5 text-text-primary">
-        {lines.map(line => (
-          <li key={line} className="break-words">{line}</li>
+        {lines.map((line, index) => (
+          // 空行是分段（比如实时用量和用量分析之间）
+          <li key={index} className={cn('break-words', !line && 'h-1.5')}>{line}</li>
         ))}
       </ul>
+      {choices && choices.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={`${title} 选项`}>
+          {choices.map(choice => (
+            <button
+              key={choice.command}
+              type="button"
+              disabled={!onChoose || busy !== null}
+              onClick={() => void choose(choice.command)}
+              title={choice.description || choice.command}
+              aria-pressed={Boolean(choice.current)}
+              className={cn(
+                'rounded-md border px-2.5 py-1 text-xs transition-colors disabled:opacity-60',
+                choice.current
+                  ? 'border-primary-300 bg-primary-50 font-medium text-primary-700'
+                  : 'border-border bg-white text-text-primary hover:border-primary-200 hover:bg-primary-50/50',
+              )}
+            >
+              {busy === choice.command ? '设置中…' : choice.label}
+              {choice.current && <span className="ml-1 text-[10px] text-primary-600">当前</span>}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { apiClient, ApiErrorWrapper } from '../../shared/api/client';
-import type { Agent, Answers, ModelCatalog, RunFile, RunMeta, RuntimeUpdateSnapshot, SkillFiles } from './types';
+import type { Agent, Answers, ModelCatalog, RunFile, RunMeta, RuntimeUpdateSnapshot, SkillFiles, SlashCommand } from './types';
 import type { Harness } from './harness';
 
 export const SKILLS_BASE = '/api/skills';
@@ -16,6 +16,7 @@ export const skillsApi = {
   models: (harness: Harness, refresh = false) => apiClient.get<ModelCatalog>(`/skills/models/${harness}`, {
     retry: false, ...(refresh ? { params: { refresh: true } } : {}),
   }),
+  commands: (harness: Harness) => apiClient.get<{ commands: SlashCommand[] }>(`/skills/commands/${harness}`, { retry: false }),
   runtimeStatus: () => apiClient.get<RuntimeUpdateSnapshot>('/skills/runtime', { retry: false }),
   checkUpdates: () => apiClient.post<RuntimeUpdateSnapshot>('/skills/runtime/check', undefined, { retry: false, timeout: 90_000 }),
   updateRuntime: (harness: Harness) => apiClient.post<RuntimeUpdateSnapshot>(`/skills/runtime/${harness}/update`, undefined, { retry: false }),

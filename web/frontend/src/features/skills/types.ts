@@ -17,6 +17,8 @@ export interface RunMeta {
   harness?: Harness;
   model?: string | null;
   actual_model?: string | null;
+  /** 页面上 /effort 设的推理强度；null 用 CLI 默认 */
+  effort?: string | null;
   /** 等确认时多少秒没回复就自动按推荐方案继续，0 = 一直等 */
   auto_reply_s?: number;
   /** 上一轮结束时在等你确认（不是做完了） */
@@ -67,6 +69,23 @@ export interface RunFile {
   path: string;
   size: number;
   mtime: number;
+}
+
+/** 状态卡上的一个选项：点一下就是发 command 这条消息（比如「/effort high」） */
+export interface ReportChoice {
+  label: string;
+  command: string;
+  description?: string;
+  current?: boolean;
+}
+
+/** 输入框里打 / 弹出的指令（服务端 commands.py 的清单） */
+export interface SlashCommand {
+  name: string;
+  description: string;
+  /** page：页面直接回答；cli：交给 CLI；skill：派发 skill */
+  route: 'page' | 'cli' | 'skill';
+  takes_arg: boolean;
 }
 
 export interface ModelCatalog {
@@ -124,8 +143,8 @@ export type SkillEvent = Base &
     | { type: 'answer'; qid: string; answers?: Answers; response?: string }
     | { type: 'todos'; items: TodoItem[] }
     | { type: 'held'; items: HeldMessage[]; paused?: boolean }
-    /** 页面命令（/status）的回答，服务端直接给，不经过模型 */
-    | { type: 'report'; title: string; lines: string[] }
+    /** 页面命令（/status 等）的回答，服务端直接给，不经过模型；/model、/effort 不带参数时带可点的选项 */
+    | { type: 'report'; title: string; lines: string[]; choices?: ReportChoice[] }
     | { type: 'status'; status: RunStatus; error: string | null; awaiting?: boolean }
     | { type: 'result'; is_error: boolean; subtype: string; duration_ms: number; num_turns: number; errors: string[] }
     | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }

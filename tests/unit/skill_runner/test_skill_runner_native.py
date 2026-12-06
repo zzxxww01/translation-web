@@ -189,3 +189,45 @@ async def test_a_broken_cli_does_not_break_status(tmp_path):
     lines = await Natives(make_config(tmp_path, codex_bin=str(tmp_path / "missing"))).status_lines("codex")
     assert lines[0].startswith("原生信息读不到")
     assert json.dumps(lines)  # 能放进事件
+
+
+FAKE_CLAUDE_PRINT = r'''
+import json, sys, pathlib
+args = sys.argv[1:]
+if "--version" in args:
+    print("2.1.334 (Claude Code)")
+elif args[:1] == ["-p"]:
+    pathlib.Path("args.json").write_text(json.dumps(args))
+    if "--fork-session" in args:
+        home = pathlib.Path(__import__("os").environ["FAKE_CLAUDE_HOME"])
+        slug = "".join(c if c.isalnum() else "-" for c in str(pathlib.Path.cwd()))
+        (home / "projects" / slug).mkdir(parents=True, exist_ok=True)
+        (home / "projects" / slug / "forked-1.jsonl").write_text("{}")
+        print(json.dumps({"num_turns": 0, "session_id": "forked-1",
+                          "result": "## Context Usage\n\n**Tokens:** 10k / 1m (1%)\n\n| Category | Tokens |\n|---|---|\n| Messages | 5k |"}))
+    else:
+        print(json.dumps({"num_turns": 0, "session_id": "x", "result": "Last 24h · 137 requests"}))
+'''
+
+
+async def test_claude_context_asks_a_forked_copy_and_cleans_it_up(tmp_path, monkeypatch):
+    config = make_config(tmp_path, claude_bin=str(_script(tmp_path / "claude", FAKE_CLAUDE_PRINT)))
+    monkeypatch.setenv("FAKE_CLAUDE_HOME", str(config.claude_home))
+    run_dir = tmp_path / "runs" / "r1"
+    run_dir.mkdir(parents=True)
+    natives = Natives(config)
+    assert await natives.claude_context(run_dir, None) == ["对话还没开始，还没有上下文"]
+    lines = await natives.claude_context(run_dir, "sess-1", "claude-opus-5-5")
+    assert lines == ["Context Usage", "Tokens: 10k / 1m (1%)", "Category · Tokens", "Messages · 5k"]
+    args = json.loads((run_dir / "args.json").read_text())
+    assert args[:2] == ["-p", "/context"] and args[args.index("--resume") + 1] == "sess-1"
+    assert "--fork-session" in args and args[args.index("--model") + 1] == "claude-opus-5-5"
+    assert list((config.claude_home / "projects").rglob("*.jsonl")) == []  # 复制出来的会话删掉了
+
+
+async def test_claude_usage_combines_live_numbers_with_the_cli_breakdown(tmp_path):
+    config = make_config(tmp_path, claude_bin=str(_script(tmp_path / "claude", FAKE_CLAUDE_PRINT)))
+    config.home.mkdir(parents=True)
+    lines = await Natives(config).claude_usage()
+    assert lines[0].startswith("(live usage unavailable: not logged in")
+    assert lines[-2:] == ["", "Last 24h · 137 requests"]

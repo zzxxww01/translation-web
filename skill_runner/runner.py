@@ -32,7 +32,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
-from . import agents, policy
+from . import agents, commands, policy
 from .config import HARNESSES, Config
 from .models import validate_model
 from .store import RunMeta, RunStore
@@ -41,8 +41,8 @@ logger = logging.getLogger(__name__)
 
 ACTIVE_STATUSES = {"running", "waiting"}
 QUEUED = "queued"
-# 页面自己处理的命令（不发给模型）
-STATUS_COMMANDS = {"/status", "/状态"}
+# 不用 CLI 也能回答的页面指令（其余页面指令要 natives 去问 CLI；指令清单在 commands.py）
+PAGE_ONLY_COMMANDS = {"/status", "/model", "/effort", "/help"}
 # CLI 的 /effort、/model 只对当前进程有效，而这里每轮结束几秒就关进程：页面自己记在 RunMeta 里，每次起进程都带上
 EFFORT_LEVELS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
@@ -52,7 +52,7 @@ SETTING_COMMANDS = {"/effort", "/model"}
 RESET_WORDS = {"auto", "default", "默认"}
 # Claude Code 非交互模式下能直接回答、不花额度的查询指令（2026-11-23 实测；/help、/memory 等在这里不可用）。
 # 新对话第一句是它们时原样发、不套 skill
-CLI_INFO_COMMANDS = {"/usage", "/context", "/cost"}
+CLI_INFO_COMMANDS = {"/usage", "/context", "/cost", "/compact"}
 
 AWAIT_MARK = "【等待确认】"
 # 只认回复末尾的标记（和页面 state.ts 一致）：正文里提到这几个字不算在等确认
@@ -233,12 +233,15 @@ def make_title(message: str, attachments: list[str], title: str = "") -> str:
 
 
 class Runner:
-    def __init__(self, config: Config, store: RunStore, session_factory: SessionFactory, natives: Any = None):
+    def __init__(self, config: Config, store: RunStore, session_factory: SessionFactory, natives: Any = None,
+                 model_catalog: Any = None):
         self.config = config
         self.store = store
         self.session_factory = session_factory
         # native.Natives：/status 里各 harness 的原生信息、agy 自己回答的斜杠指令；不传（测试）就只有页面信息
         self.natives = natives
+        # models.ModelCatalog：/model 不带参数时给的选项；不传就只有「默认」
+        self.model_catalog = model_catalog
         self._runs: dict[str, _Run] = {}
         self._runtime_maintenance = False
         self._runtime_users = 0
@@ -427,7 +430,7 @@ class Runner:
             # 新对话第一句就是 /status：只回状态卡，不启动 agent；下一条消息才是真正的开头（仍走这里，带 skill 提示）
             return run.meta
         if run.meta.harness == "claude" and not attachments and message.strip().lower() in CLI_INFO_COMMANDS:
-            # /usage、/context 这类 CLI 自己的指令：原样发，下一条消息才是真正的开头（那时再带 skill 提示）
+            # /compact 这类 CLI 自己的指令（没接 natives 时还有 /usage、/context）：原样发，下一条消息才是真正的开头
             return await self._deliver(run, message, attachments, message.strip())
         run.meta.begun = True
         self.store.save_meta(run.meta)
@@ -461,70 +464,124 @@ class Runner:
         return await self._send_now(run, message, attachments)
 
     async def _page_command(self, run: _Run, message: str, attachments: list[str]) -> bool:
-        """不进对话的命令，不发给模型、不花额度，什么状态下都能用。处理了返回 True。
+        """不进对话的指令（清单在 commands.py）：不发给模型、不花额度、agent 干活时也立刻回答。处理了返回 True。
         /status：照 harness 交互界面里 /status 的字段（版本、会话、目录、账号、模型、套餐用量），不含服务器状态；
-        agy 的 /usage、/credits 等：CLI 自己回答，但不能在对话进程里跑，单独跑一次。"""
+        /usage、/context（Claude）：实时用量 + CLI 的分析 / 复制一份会话问上下文；/model、/effort：记进对话，带可点的选项；
+        agy 的 /usage、/credits 等：CLI 自己回答，但不能在对话进程里跑，单独跑一次；
+        终端界面才有的指令（/config、/login……）：直接说明为什么用不了。"""
         if attachments:
             return False
         text = message.strip()
         harness = run.meta.harness
-        if text.lower() in STATUS_COMMANDS:
-            self._emit(run, {"type": "user", "text": text, "files": []})
-            session = self.status_session(run)
-            lines = await self.natives.status_lines(harness, session) if self.natives else [
-                f"{key}: {value}" for key, value in session.items() if value]
-            self._emit(run, {"type": "report", "title": f"/status · {harness_label(harness)}", "lines": lines})
+        name = commands.first_word(text)
+        command = commands.find(harness, name)
+        if command is None or command["route"] != "page":
+            hint = commands.elsewhere(harness, name, set(self._skill_names()))
+            if hint is None:
+                return False
+            self._report(run, text, f"{name} · {harness_label(harness)}",
+                         [f"Claude 页里用不了 {name}：{hint}", "输入 /help 看这里能用的指令"])
             return True
-        command, _, arg = text.partition(" ")
-        if command.lower() in SETTING_COMMANDS and harness in EFFORT_LEVELS:
-            self._emit(run, {"type": "user", "text": text, "files": []})
-            lines = self._apply_setting(run, command.lower(), arg.strip())
-            self._emit(run, {"type": "report", "title": f"{command.lower()} · {harness_label(harness)}", "lines": lines})
-            return True
-        if self.natives and self.natives.is_local(harness, text):
-            self._emit(run, {"type": "user", "text": text, "files": []})
-            try:
+        name, arg = command["name"], text.partition(" ")[2].strip()
+        if not self.natives and name not in PAGE_ONLY_COMMANDS:
+            return False  # 没接 natives（测试）：/usage、/context 等照旧交给 CLI
+        self._emit(run, {"type": "user", "text": text, "files": []})
+        title = f"{name} · {harness_label(harness)}"
+        choices: list[dict[str, Any]] = []
+        try:
+            if name == "/status":
+                session = self.status_session(run)
+                lines = await self.natives.status_lines(harness, session) if self.natives else [
+                    f"{key}: {value}" for key, value in session.items() if value]
+            elif name in SETTING_COMMANDS:
+                lines, choices = await self._apply_setting(run, name, arg)
+            elif name == "/help":
+                lines = commands.help_lines(harness, self._skills())
+            elif harness == "claude" and name in {"/usage", "/cost"}:
+                lines = await self.natives.claude_usage()
+            elif harness == "claude" and name == "/context":
+                lines = await self.natives.claude_context(
+                    self.store.run_dir(run.meta.id), run.meta.session_id, run.meta.model or run.meta.actual_model)
+            else:
+                title = f"{harness_label(harness)} {name}"
                 lines = await self.natives.agy_local(self.store.run_dir(run.meta.id), text)
-            except Exception as exc:  # noqa: BLE001
-                lines = [f"没跑成：{exc}"]
-            self._emit(run, {"type": "report", "title": f"{harness_label(harness)} {text.split()[0]}", "lines": lines or ["（没有输出）"]})
-            return True
-        return False
+        except Exception as exc:  # noqa: BLE001 — 查不到也要回一张卡
+            logger.exception("page command %s failed", name)
+            lines = [f"没查到：{exc}"]
+        event: dict[str, Any] = {"type": "report", "title": title, "lines": lines or ["（没有输出）"]}
+        if choices:
+            event["choices"] = choices
+        self._emit(run, event)
+        return True
 
-    def _apply_setting(self, run: _Run, command: str, arg: str) -> list[str]:
-        """/effort、/model：记进 RunMeta，进程下次起来时带上。返回给页面看的几行。"""
+    def _report(self, run: _Run, text: str, title: str, lines: list[str]) -> None:
+        self._emit(run, {"type": "user", "text": text, "files": []})
+        self._emit(run, {"type": "report", "title": title, "lines": lines})
+
+    def _skills(self) -> list[dict[str, str]]:
+        """Claude 能用 /<名字> 派发的 skill（菜单和 /help 用）。"""
+        return commands.list_skills(self.config.skills_dir)
+
+    def _skill_names(self) -> list[str]:
+        return [skill["name"] for skill in self._skills()] + list(self.config.skills)
+
+    def command_catalog(self, harness: str) -> list[dict[str, Any]]:
+        if harness not in HARNESSES:
+            raise RunnerError(f"不支持的 harness：{harness}")
+        return commands.catalog(harness, self._skills())
+
+    async def _apply_setting(self, run: _Run, command: str, arg: str) -> tuple[list[str], list[dict[str, Any]]]:
+        """/effort、/model：记进 RunMeta，进程下次起来时带上。返回给页面看的几行，和可点的选项
+        （点一下就是发「/effort high」这样一条消息）。"""
         meta = run.meta
         if command == "/effort":
-            levels = EFFORT_LEVELS[meta.harness]
+            levels = EFFORT_LEVELS.get(meta.harness, ())
             usage = f"用法：/effort <{'|'.join(levels)}>，/effort auto 恢复默认"
-            if not arg:
-                return [f"当前推理强度：{meta.effort or '默认'}", usage]
-            if arg.lower() in RESET_WORDS:
-                meta.effort = None
-            elif arg.lower() in levels:
-                meta.effort = arg.lower()
-            else:
-                return [f"不认识的强度「{arg}」", usage]
+            if not arg or (arg.lower() not in levels and arg.lower() not in RESET_WORDS):
+                head = [f"不认识的强度「{arg}」"] if arg else [f"当前推理强度：{meta.effort or '默认'}"]
+                return [*head, "点下面选一个，或者输入 " + usage[3:]], self._choices(
+                    "/effort", [("auto", "默认", "")] + [(level, level, "") for level in levels], meta.effort)
+            meta.effort = None if arg.lower() in RESET_WORDS else arg.lower()
             done = f"推理强度：{meta.effort or '默认'}"
         else:
-            usage = "用法：/model <模型名>，/model default 恢复默认"
+            usage = "/model <模型名>，/model default 恢复默认"
             if not arg:
-                return [f"当前模型：{meta.model or meta.actual_model or '默认'}", usage]
+                current = meta.model or meta.actual_model
+                options = [("default", "默认模型", "")] + [(m["id"], m["label"], m.get("description", "")) for m in await self._models(meta.harness)]
+                return [f"当前模型：{current or '默认'}", "点下面选一个，或者输入 " + usage], self._choices(
+                    "/model", options, meta.model)
             if arg.lower() in RESET_WORDS:
                 meta.model = None
             else:
                 try:
                     meta.model = validate_model(arg)
                 except ValueError as exc:
-                    return [str(exc), usage]
+                    return [str(exc), "用法：" + usage], []
             done = f"模型：{meta.model or '默认'}"
         self.store.save_meta(meta)
         if run.session is None:
-            return [done, "下一句起生效，整个对话一直有效"]
+            return [done, "下一句起生效，整个对话一直有效"], []
         run.stale_settings = True
         if run.meta.status in ACTIVE_STATUSES:
-            return [done, "这一轮做完后生效，之后整个对话一直有效"]
-        return [done, "下一句起生效，整个对话一直有效"]
+            return [done, "这一轮做完后生效，之后整个对话一直有效"], []
+        return [done, "下一句起生效，整个对话一直有效"], []
+
+    @staticmethod
+    def _choices(command: str, options: list[tuple[str, str, str]], current: str | None) -> list[dict[str, Any]]:
+        return [{"label": label, "command": f"{command} {value}", "description": description,
+                 "current": (value == current) or (current is None and value in RESET_WORDS)}
+                for value, label, description in options]
+
+    async def _models(self, harness: str) -> list[dict[str, str]]:
+        if self.model_catalog is None:
+            return []
+        try:
+            with self.runtime_use():
+                catalog = await self.model_catalog.get(harness)
+        except Exception:  # noqa: BLE001 — 读不到清单仍可手动输入
+            logger.warning("model catalog unavailable for %s", harness, exc_info=True)
+            return []
+        return [m for m in catalog.get("models") or [] if isinstance(m, dict) and m.get("id")][:20]
 
     def status_session(self, run: _Run) -> dict[str, Any]:
         """/status 卡片里这个对话自己的部分：会话 ID、目录、模型。"""

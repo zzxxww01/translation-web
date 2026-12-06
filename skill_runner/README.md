@@ -133,16 +133,20 @@ Codex 清单来自服务用户的 `CODEX_HOME/models_cache.json`，Claude 清单
   `<home>/claude-limits.json` 的快照，卡片上写明原因和那是几点的数；Codex：Version、Model、Directory、Account、Session、额度窗口和 credits
   （实时问 `codex app-server`）；Antigravity：Version、会话、目录、模型和 `agy -p=/usage`。
   新对话第一句就发也行：只回状态卡、不启动 agent，下一条消息才算开头（仍带 skill 提示，标题也按它起）。
-- **`/effort`、`/model`（Claude、Codex）**：页面自己处理，记进 `meta.effort` / `meta.model`，每次起进程都带上
+- **`/effort`（Claude、Codex）、`/model`（三个都有）**：页面自己处理，记进 `meta.effort` / `meta.model`，每次起进程都带上
   （Claude 走 SDK 的 `effort` / `model`，Codex 走 `-c model_reasoning_effort=…` / `-m`），整个对话一直有效。
   CLI 自己的 `/effort` 只对当前进程有效，而这里每轮结束几秒就关进程，所以不能原样转发。进程开着时改了设置，
   下一轮开始前按新设置重起（靠 session_id 续接）；正在干活时这一轮做完后生效。不带参数显示当前值，`auto` / `default` 恢复默认。
   强度档位：Claude `low|medium|high|xhigh|max`，Codex `minimal|low|medium|high|xhigh`。第一句就发也行，不启动 agent。
-- **其他原生斜杠指令**：Claude 的 `/usage`、`/context`、`/compact` 等原样发给 CLI，输出只在结束消息里的也会显示出来；
-  新对话第一句是 `/usage`、`/context`、`/cost` 时原样发、不套 skill，下一条消息才算开头。`/help`、`/memory`、`/config` 这类
-  在非交互模式里不可用（CLI 回「isn't available in this environment」）；
-  Antigravity 的 `/usage`（`/quota`）、`/credits`、`/help`、`/skills`、`/agents`、`/changelog` 不能在对话进程里跑，单独跑一次 `agy -p=…`；
-  Codex 的 exec 模式没有斜杠指令。
+- **指令清单（`commands.py`，2026-12-07）**：后端分派和页面「输入 / 弹出的菜单」读同一份（`GET /commands/{harness}`，
+  Claude 另外列出 skills 目录里的 skill）。页面处理的指令不发给模型、agent 干活时也立刻回答、不挂起：
+  `/status`、`/model`、`/effort`、`/help`；Claude 的 `/usage`（`/cost` 同）= 实时套餐用量 + `claude -p /usage` 的分析；
+  Claude 的 `/context` = `claude -p /context --resume <id> --fork-session`（复制一份会话问，不往原会话写，问完删掉复制出来的
+  `~/.claude/projects/<目录>/<id>.jsonl`；实测 2–5 秒）；Antigravity 的 `/usage`（`/quota`）、`/credits`、`/skills`、`/agents`、
+  `/changelog` 单独跑一次 `agy -p=…`。`/model`、`/effort` 不带参数时卡片带 `choices`（页面显示成按钮，点一下就是发
+  「/effort high」）；模型选项来自 `ModelCatalog`。`/compact` 原样发给 CLI（干活时等这一轮结束）；新对话第一句是它时不套 skill。
+  终端界面才有的指令（`/config`、`/login`、`/clear`、`/resume`……）直接回一张卡说明为什么用不了、可以怎么做，不发给 CLI。
+  不像指令的（`/home/zxw/a.html 看看`）和 skill 名照常发。Codex 的 exec 模式没有自己的斜杠指令。
   接口：`POST /runs/{id}/messages` 带 `mode=queue|now`（默认 now），`PUT|DELETE /runs/{id}/held/{hid}`，`POST /runs/{id}/held/{hid}/send`。
 - **Agent 列表**：`GET /catalog/{skill}/files` 列出 skill 目录里的文件、`GET /catalog/{skill}/files/{path}` 读文本（只读，
   隐藏文件、超过 256 KB 的和二进制文件不给）。页面「全部 Agent」点进去能看 SKILL.md 和脚本。
