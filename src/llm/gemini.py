@@ -636,6 +636,7 @@ class GeminiProvider(LLMProvider):
         temperature: float = 0.7,
         response_mime_type: Optional[str] = None,
         model_override: Optional[str] = None,
+        thinking_level: Optional[str] = None,
     ) -> GeminiGenerationResult:
         model = model_override or self.model_name
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -645,6 +646,8 @@ class GeminiProvider(LLMProvider):
         }
         if response_mime_type:
             generation_config["responseMimeType"] = response_mime_type
+        if thinking_level:
+            generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": generation_config,
@@ -878,12 +881,13 @@ class GeminiProvider(LLMProvider):
             return min(self.retry_delay * (2**retry_index), 16.0)
         return max(self.retry_delay, 0.2)
 
-    def _generate_once(self, prompt, attempt, temperature, response_mime_type, timeout):
+    def _generate_once(self, prompt, attempt, temperature, response_mime_type, timeout,
+                       thinking_level=None):
         if self._use_rest_transport():
             return self._generate_with_timeout_fn(lambda: self._generate_with_rest(
                 prompt=prompt, api_key=attempt.api_key, timeout=timeout,
                 temperature=temperature, response_mime_type=response_mime_type,
-                model_override=attempt.model_name), timeout)
+                model_override=attempt.model_name, thinking_level=thinking_level), timeout)
 
         client = self._get_client(attempt.api_key)
 
@@ -897,6 +901,8 @@ class GeminiProvider(LLMProvider):
                 }
                 if response_mime_type:
                     config["response_mime_type"] = response_mime_type
+                if thinking_level:
+                    config["thinking_config"] = {"thinking_level": thinking_level}
                 if budget is not None:
                     config["http_options"]["timeout"] = _transport_timeout_ms(budget)
                 # Configured clients already have explicit per-client proxy and
@@ -958,6 +964,10 @@ class GeminiProvider(LLMProvider):
             attempt_plan, max_attempts = attempt_plan[:1], 1
         effective_timeout = timeout if timeout is not None else self.request_timeout
         response_mime_type = "application/json" if response_format == "json" else None
+        # Optional per-task reasoning depth (e.g. "low" for short titles). Only
+        # forwarded when set so the default request stays unchanged.
+        thinking_level = _kwargs.get("thinking_level")
+        once_extra = {"thinking_level": thinking_level} if thinking_level else {}
         backoff_index = 0
         for attempt_index in range(max_attempts):
             check_active()
@@ -969,7 +979,7 @@ class GeminiProvider(LLMProvider):
                 generation = self._generate_once(prompt=prompt, attempt=attempt,
                     temperature=temperature if temperature is not None else 0.7,
                     response_mime_type=response_mime_type,
-                    timeout=remaining_timeout(effective_timeout))
+                    timeout=remaining_timeout(effective_timeout), **once_extra)
                 if isinstance(generation, GeminiGenerationResult):
                     text = (generation.text or "").strip()
                     usage = TokenUsage(**{key: getattr(generation, key) for key in TokenUsage.__dataclass_fields__})
