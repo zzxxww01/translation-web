@@ -103,3 +103,11 @@ def test_title_budget_is_below_browser_without_changing_hashtags():
     assert posts._resolve_timeouts("title_generate") == (80, 170)
     assert posts._resolve_timeouts("hashtag_generate") == (45, 120)
     assert posts._resolve_timeouts("title_generate")[1] < 180
+
+
+async def test_title_requests_low_thinking_level(title_harness):
+    # Gemini 4 reasoning models time out on titles at default depth.
+    _now, transport, call = title_harness
+    transport.generate.return_value = '{"minimal": "短标题"}'
+    await call()
+    assert transport.generate.call_args.kwargs["thinking_level"] == "low"

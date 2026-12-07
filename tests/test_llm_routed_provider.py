@@ -168,6 +168,36 @@ def test_sdk_retries_are_disabled():
     assert options['timeout'] > 0
 
 
+
+def test_gemini_thinking_level_reaches_sdk_and_rest(monkeypatch):
+    from contextlib import nullcontext
+    from src.llm import gemini as gm
+    obj = gm.GeminiProvider.__new__(gm.GeminiProvider)
+    client = Mock()
+    client.models.generate_content.return_value = NS(text='ok', usage_metadata=None)
+    obj._use_rest_transport = lambda: False
+    obj._get_client = lambda key: client
+    obj._resolve_max_output_tokens = lambda: 100
+    obj._temporary_proxy_env = nullcontext
+    obj._generate_with_timeout_fn = lambda fn, timeout: fn()
+    attempt = NS(api_key='fake', model_name='model')
+    obj._generate_once(prompt='p', attempt=attempt, timeout=30, temperature=.3,
+                       response_mime_type=None, thinking_level='low')
+    config = client.models.generate_content.call_args.kwargs['config']
+    assert config['thinking_config'] == {'thinking_level': 'low'}
+    obj._generate_once(prompt='p', attempt=attempt, timeout=30, temperature=.3, response_mime_type=None)
+    assert 'thinking_config' not in client.models.generate_content.call_args.kwargs['config']
+
+    session = Mock()
+    session.post.return_value = NS(status_code=200, json=lambda: {
+        'candidates': [{'content': {'parts': [{'text': 'ok'}]}, 'finishReason': 'STOP'}]})
+    obj._build_rest_session = lambda: nullcontext(session)
+    obj.model_name = 'model'
+    obj.proxy_config = None
+    obj._generate_with_rest(prompt='p', api_key='fake', timeout=30, thinking_level='low')
+    payload = session.post.call_args.kwargs['json']
+    assert payload['generationConfig']['thinkingConfig'] == {'thinkingLevel': 'low'}
+
 def test_openai_server_error_is_retryable(monkeypatch):
     import httpx
     from openai import InternalServerError

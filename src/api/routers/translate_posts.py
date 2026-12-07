@@ -349,6 +349,10 @@ def _extract_title_map(result: object) -> dict[str, str]:
 
 
 _TITLE_MAX_LENGTH = 20
+# gemini-3.8-flash 下线后标题改走 Gemini 4 推理模型，默认思考深度下 8 个限字标题
+# 常要 70~150 秒，单次 72 秒的传输期限内跑不完（504 DEADLINE_EXCEEDED）。
+# 实测 low 档 12~30 秒、质量可用；非 Gemini 模型会忽略这个参数。
+_TITLE_THINKING_LEVEL = "low"
 
 
 class TitleValidationError(ValueError):
@@ -374,7 +378,7 @@ async def _generate_valid_titles(
         result = await run_llm_blocking(
             generate_with_fallback, prompt, task_type="title",
             timeout=min(attempt_timeout_s, remaining), total_timeout=remaining, model=model,
-            result_metadata=model_metadata,
+            result_metadata=model_metadata, thinking_level=_TITLE_THINKING_LEVEL,
         )
         titles = _extract_title_map(result)
         too_long = {key: len(value) for key, value in titles.items() if len(value) > _TITLE_MAX_LENGTH}
