@@ -20,8 +20,9 @@ from .concurrency import run_llm_blocking
 logger = logging.getLogger(__name__)
 
 # Short-form endpoints need enough room for provider fallback, while still
-# finishing before the browser's 180-second request budget.
-SHORT_FORM_ATTEMPT_TIMEOUT_SECONDS = 60
+# finishing before the browser's 180-second request budget. Gemini 4 models
+# often need 50+ seconds for Slack summaries/extraction, so 60s was too tight.
+SHORT_FORM_ATTEMPT_TIMEOUT_SECONDS = 120
 SHORT_FORM_TOTAL_TIMEOUT_SECONDS = 170
 
 
@@ -106,6 +107,9 @@ async def generate_with_fallback_budget(
             prompt,
             task_type=task_type,
             timeout=attempt_timeout,
+            # Without total_timeout the adapter caps the whole call (retries
+            # included) at attempt_timeout and the outer budget never applies.
+            total_timeout=total_timeout,
             **kwargs,
         ),
         timeout=total_timeout,

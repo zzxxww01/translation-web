@@ -54,8 +54,10 @@ prompt_manager = get_prompt_manager()
 _TIMEOUT_BUDGETS: dict[str, tuple[int, int]] = {
     # task_type: (单次尝试超时, 整体预算)
     # 精修使用 Neon，实测可能超过 60 秒；给单次请求更长时间，
-    # 整体预算仍须严格早于前端 180 秒超时。
-    "post": (60, 170),
+    # 整体预算仍须严格早于前端 180 秒超时。整体预算要以 total_timeout 传给
+    # adapter，否则它只按单次超时给整个调用（含重试）计时，外层 170 秒形同虚设。
+    # 帖子翻译在 Gemini 4 Neon 上常要 40~55 秒，60 秒单次太紧。
+    "post": (120, 170),
     "post_optimize": (120, 170),
     # Reasoning models can need more than 45s for eight constrained titles.
     # Keep enough total budget for a semantic rewrite, below the browser's 180s.
@@ -178,6 +180,7 @@ async def translate_post(request: Request, body: PostTranslateRequest):
                 prompt,
                 task_type="post",
                 timeout=attempt_timeout_s,
+                total_timeout=total_timeout_s,
                 model=body.model,
                 result_metadata=model_metadata,
             ),
@@ -276,6 +279,7 @@ async def optimize_post_translation(request: Request, body: PostOptimizeRequest)
                 prompt,
                 task_type="post_optimize",
                 timeout=attempt_timeout_s,
+                total_timeout=total_timeout_s,
                 model=body.model,
                 result_metadata=model_metadata,
             ),
