@@ -12,12 +12,12 @@ import os
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from src.api.utils.concurrency import run_blocking
 from src.api.utils.glossary import build_glossary_context
@@ -25,6 +25,7 @@ from src.api.utils.json_utils import parse_llm_json_response
 from src.api.utils.llm_errors import raise_empty_llm_result, raise_llm_service_unavailable
 from src.api.utils.llm_factory import generate_with_fallback_budget
 from src.prompts.contracts import PromptContractError
+from src.services import repost_queue
 from src.services.post_drafts import DraftError
 from src.services.slack_ai import MAX_BATCH, MAX_TEXT_CHARS, SlackAI
 from src.services.slack_inbox import (
@@ -269,7 +270,7 @@ def _media_runs_path() -> Path:
 
 class MediaRunRequest(BaseModel):
     run_id: str = Field(..., max_length=64)
-    action: Literal["subtitle", "transcript", "podcast"]
+    action: Literal["short", "subtitle", "transcript", "podcast"]
     target: str = Field("", max_length=500)  # 链接，或 Slack 文件 id
     label: str = Field("", max_length=120)
 
@@ -300,7 +301,12 @@ async def add_media_run(request: Request, channel_id: str, thread_ts: str, body:
 
 # ---------------------------------------------------------------- 设置（只存在翻译服务本地）
 
-SETTINGS_DEFAULTS = {"auto_translate_mentions": True}
+# auto_translate_repost / repost_channels：「待搬运」清单（2026-12-15），频道里每个新帖都后台翻好
+SETTINGS_DEFAULTS = {
+    "auto_translate_mentions": True,
+    "auto_translate_repost": True,
+    "repost_channels": list(repost_queue.DEFAULT_CHANNELS),
+}
 
 
 def _settings_path() -> Path:
@@ -317,6 +323,9 @@ def read_slack_settings() -> Dict[str, object]:
 
 class SlackSettingsRequest(BaseModel):
     auto_translate_mentions: Optional[bool] = None
+    auto_translate_repost: Optional[bool] = None
+    repost_channels: Optional[List[Annotated[str, StringConstraints(pattern=r"^C[A-Z0-9]{6,20}$")]]] = Field(
+        None, max_length=5)
 
 
 @router.get("/settings")

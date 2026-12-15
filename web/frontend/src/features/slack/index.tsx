@@ -7,6 +7,7 @@ import { useSlackConversations, useSlackStatus } from './inbox/hooks';
 import { ActivityList } from './inbox/ActivityList';
 import { slackAppLink } from './inbox/lib';
 import { ThreadPanel } from './inbox/ThreadPanel';
+import { RepostView } from './inbox/RepostView';
 import { TodoView } from './inbox/TodoView';
 import { DraftHistory } from '@/features/post/components/DraftHistory';
 import type { DraftSummary } from '@/features/post/drafts';
@@ -28,6 +29,8 @@ export function SlackFeature() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const showHistory = params.get('view') === 'history';
+  // 「待搬运」：和「我的待办」并排的两个标签（view=repost）
+  const showRepost = params.get('view') === 'repost';
   const selectedId = params.get('c');
   const tc = params.get('tc');
   const t = params.get('t');
@@ -67,6 +70,18 @@ export function SlackFeature() {
   const closeThread = () => update({ tc: null, t: null, mode: null });
   const aiOpen = params.get('ai') === '1';
   const back = () => update({ c: null, tc: null, t: null, mode: null, view: null });
+  const homeTabs = (
+    <div className="mb-4 inline-flex rounded-lg border border-border-subtle bg-white/70 p-0.5 text-sm">
+      {([['todos', '我的待办'], ['repost', '待搬运']] as const).map(([key, label]) => (
+        <button key={key} type="button"
+          onClick={() => update({ c: null, tc: null, t: null, mode: null, ai: null, view: key === 'repost' ? 'repost' : null })}
+          className={cn('rounded-md px-3 py-1 transition-colors',
+            (key === 'repost') === showRepost ? 'bg-primary-500 text-white' : 'text-text-secondary hover:bg-bg-hover')}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
 
   if (status.isLoading) {
     return <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-text-muted" /></div>;
@@ -150,8 +165,10 @@ export function SlackFeature() {
             onOpenAgent={dm ? () => update({ ai: '1' }) : undefined}
             appLink={slackAppLink(status.data.team_id, selected.id)}
           />
+        ) : showRepost ? (
+          <RepostView tabs={homeTabs} onOpen={openFrom} onTranslate={translate} />
         ) : (
-          <TodoView onOpen={openFrom} onTranslate={translate} />
+          <TodoView tabs={homeTabs} onOpen={openFrom} onTranslate={translate} />
         )}
       </section>
 

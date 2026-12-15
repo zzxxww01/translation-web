@@ -52,8 +52,13 @@ it('finds links and uploaded media files, preferring card titles', () => {
 });
 
 it('maps each media kind to the right agents and messages', () => {
-  expect(actionsFor('video')).toEqual(['subtitle', 'podcast']);
-  expect(actionsFor('podcast')).toEqual(['transcript', 'podcast']);
+  expect(actionsFor({ kind: 'video' })).toEqual(['subtitle', 'podcast']);
+  expect(actionsFor({ kind: 'video', file_id: 'F0VIDEO01' })).toEqual(['short', 'subtitle']);
+  expect(actionsFor({ kind: 'podcast' })).toEqual(['transcript', 'podcast']);
+  const short = mediaTask({ kind: 'video', file_id: 'F0VIDEO01', label: 'reel.mp4' }, 'short');
+  expect(short.skill).toBe('video-bilingual-subber');
+  expect(short.message).toContain('只要中文字幕');
+  expect(short.message).toContain('小红书');
   const link = { kind: 'video' as const, url: 'https://youtu.be/x123456', label: 'keynote' };
   expect(mediaTask(link, 'subtitle')).toEqual({
     skill: 'video-bilingual-subber', message: '给这个视频加中英双语字幕，烧进视频：https://youtu.be/x123456', title: '字幕：keynote',

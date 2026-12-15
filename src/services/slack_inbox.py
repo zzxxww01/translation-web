@@ -1565,6 +1565,38 @@ class SlackInbox:
                 out.append((cid, ts))
         return out
 
+    def channel_posts(self, channel_id: str, since: float, limit: int = 300) -> List[Dict[str, Any]]:
+        """「待搬运」清单：频道里 since 之后的新帖（根消息；不含我自己发的、thread 回复转发到频道的、
+        入群退群等系统消息），新→旧。带上整个 thread 里的视频 / 播客（给批量加字幕用）。"""
+        self._require_conversation(channel_id)
+        out: List[Dict[str, Any]] = []
+        for raw in self._recent_raw(channel_id, limit):
+            ts = str(raw.get("ts") or "")
+            if not TS_RE.match(ts):
+                continue
+            if float(ts) < since:
+                break  # 新→旧，后面的更早
+            if raw.get("subtype") not in (None, "file_share") or raw.get("thread_ts") not in (None, ts):
+                continue
+            root = self.normalize_message(channel_id, raw)
+            if root["is_me"]:
+                continue
+            msgs = [self.normalize_message(channel_id, m) for m in self.db.thread(channel_id, ts) or []] or [root]
+            out.append({
+                "channel_id": channel_id,
+                "thread_ts": ts,
+                "author": root["user_name"],
+                "title": stripped_first_line(root["text"]) or (root["files"][0]["name"] if root["files"] else ""),
+                "text": (root["text"] or "")[:600],
+                "reply_count": root["reply_count"],
+                "latest_ts": str(raw.get("latest_reply") or ts),
+                "permalink": root["permalink"],
+                "image_count": sum(1 for m in msgs for f in m["files"] if f["is_image"]),
+                "first_image": next((f["id"] for m in msgs for f in m["files"] if f["is_image"]), None),
+                "media_links": media_links(msgs),
+            })
+        return out
+
     # -- 帖子提取：把整个 thread 整理成给模型看的材料
 
     def post_material(self, channel_id: str, thread_ts: str) -> Dict[str, Any]:

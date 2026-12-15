@@ -284,6 +284,8 @@ class PostDraftStore:
                     "seen": bool(doc.get("seen", True)),
                     "versions": len(state.get("versions") or []),
                     "no_post": bool((doc.get("extraction") or {}).get("has_post") is False),
+                    # 「待搬运」清单：发 / 可发英文原文 / 跳过 的建议
+                    "repost": (doc.get("extraction") or {}).get("repost"),
                     # 列表行显示「建议 11/29 23:00 发」
                     "send_time": _send_time_badge(doc.get("send_time")),
                 }
