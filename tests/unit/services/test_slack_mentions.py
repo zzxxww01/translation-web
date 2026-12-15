@@ -285,3 +285,46 @@ def test_todo_material_splits_direct_mentions_broadcasts_and_dms(inbox, monkeypa
     assert [m["text"] for m in got[2]["messages"]] == ["can you send the numbers?"]  # 读过的不算
     assert inbox.direct_mention_threads() == [(CID, ts(10))]
     assert not any("mark" in method for method in inbox._fake.calls)
+
+
+def test_todo_material_carries_article_links_from_the_whole_thread(inbox, monkeypatch):
+    monkeypatch.setattr(inbox, "sync_conversation", lambda *a, **k: 0)
+    root_text = ("New piece <https://newsletter.semianalysis.com/p/tpu-v8?s=46> and "
+                 "<https://x.com/a/status/1|tweet>")
+    inbox.db.upsert(CID, [{"ts": ts(10), "user": "UAAAAAAAA1", "text": root_text, "thread_ts": ts(10),
+                           "reply_count": 1, "latest_reply": ts(15)}], in_history=True)
+    inbox.db.upsert(CID, [{"ts": ts(15), "user": "UAAAAAAAA1", "thread_ts": ts(10),
+                           "text": f"<@{ME}> can you translate this one?",
+                           "attachments": [{"title": "TPU v8 Deep Dive",
+                                            "title_link": "https://newsletter.semianalysis.com/p/tpu-v8"}]}],
+                    in_history=False)
+    monkeypatch.setattr(inbox, "conversations",
+                        lambda *a, **k: [{"id": CID, "kind": "channel", "name": "general", "last_read": None}])
+    monkeypatch.setattr(inbox, "activity", lambda: {"items": [
+        {"type": "thread", "channel_id": CID, "thread_ts": ts(10), "reply_count": 1, "has_unreads": True,
+         "mentions_me": True, "latest_ts": ts(15)}]})
+    [item] = inbox.todo_material()
+    # 根帖里的链接也算；同一篇去重，预览卡片的标题当名字；推文链接不算
+    assert item["article_links"] == [
+        {"url": "https://newsletter.semianalysis.com/p/tpu-v8?s=46", "label": "TPU v8 Deep Dive"}]
+
+
+@pytest.mark.parametrize("url, ok", [
+    ("https://newsletter.semianalysis.com/p/tpu-v8", True),
+    ("https://semianalysis.com/2025/11/18/ai-racks-are-heavy/", True),
+    ("https://open.substack.com/pub/semianalysis/p/tpu-v8", True),
+    ("https://newsletter.semianalysis.com/", False),
+    ("https://evil-semianalysis.com/p/x", False),
+    ("https://x.com/SemiAnalysis_/status/1", False),
+    ("not a url", False),
+])
+def test_is_article_url(url, ok):
+    from src.services.slack_inbox import is_article_url
+    assert is_article_url(url) is ok
+
+
+def test_article_links_falls_back_to_the_slug():
+    from src.services.slack_inbox import article_links
+    got = article_links([{"segments": [{"type": "link", "url": "https://semianalysis.com/2025/11/18/ai-racks-are-heavy/",
+                                         "text": "https://semianalysis.com/2025/11/18/ai-racks-are-heavy/"}]}])
+    assert got == [{"url": "https://semianalysis.com/2025/11/18/ai-racks-are-heavy/", "label": "ai racks are heavy"}]

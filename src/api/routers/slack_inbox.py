@@ -353,6 +353,7 @@ async def build_todos() -> Dict[str, object]:
             "action": (task or {}).get("action") or "read",
             "mark": mark,
             "draft": index.get(f"{m['channel_id']}:{m['thread_ts']}") if m["thread_ts"] else None,
+            "article_links": m.get("article_links") or [],
         }
 
     items = [view(m, tasks[i] if i < len(tasks) else None) for i, m in enumerate(direct)]

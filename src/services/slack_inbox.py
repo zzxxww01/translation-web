@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from src.services.slack_store import SlackStore
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 
@@ -79,6 +79,56 @@ THREAD_RECENT_DAYS = 7
 AGENT_DM_MESSAGES = 30
 # AI 速览：每个会话 / thread 最多带多少条未读
 TODO_MAX_MESSAGES = 10
+# 待办卡片上最多给几个「翻译长文」按钮
+TODO_MAX_ARTICLE_LINKS = 3
+
+_WP_ARTICLE_PATH = re.compile(r"/\d{4}/\d{2}/\d{2}/[^/]+")
+
+
+def is_article_url(url: str) -> bool:
+    """能导入长文翻译的文章链接（和前端 articleLinks.ts 同一规则）：SemiAnalysis 自己的域名
+    （…/p/slug、/2025/11/18/slug）和 Substack 文章（xxx.substack.com/p/slug、open.substack.com/pub/x/p/slug）。"""
+    try:
+        parsed = urlparse(url or "")
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    path = parsed.path.rstrip("/")
+    if host == "substack.com" or host.endswith(".substack.com"):
+        return bool(re.search(r"/p/[^/]+$", path))
+    if host == "semianalysis.com" or host.endswith(".semianalysis.com"):
+        return bool(re.search(r"/p/[^/]+$", path)) or bool(_WP_ARTICLE_PATH.fullmatch(path))
+    return False
+
+
+def article_links(messages: Iterable[Dict[str, Any]], limit: int = TODO_MAX_ARTICLE_LINKS) -> List[Dict[str, str]]:
+    """消息（normalize_message 的结果）里出现的文章链接，按出现顺序去重；预览卡片标题优先当名字。"""
+    found: Dict[str, Dict[str, str]] = {}
+    for msg in messages:
+        candidates = [(s.get("url") or "", s.get("text") or "") for s in msg.get("segments") or [] if s.get("type") == "link"]
+        candidates += [(a.get("title_link") or "", a.get("title") or "") for a in msg.get("attachments") or []]
+        for url, text in candidates:
+            if not is_article_url(url):
+                continue
+            parsed = urlparse(url)
+            key = f"{(parsed.hostname or '').lower()}{parsed.path.rstrip('/')}"
+            label = text.strip()
+            if not label or label == url or re.match(r"https?://", label):
+                label = ""
+            if key in found:
+                if label and not found[key]["label"]:
+                    found[key]["label"] = label
+                continue
+            found[key] = {"url": url, "label": label}
+    out = []
+    for item in list(found.values())[:limit]:
+        if not item["label"]:
+            slug = urlparse(item["url"]).path.rstrip("/").rsplit("/", 1)[-1]
+            item["label"] = unquote(slug).replace("-", " ") or item["url"]
+        out.append(item)
+    return out
 # Muse 的 @我 兜底搜索：Slack 搜索索引会晚一点，每次往回多看这么久；最多翻几页（每页 50）
 MENTION_SEARCH_LOOKBACK_S = 1800
 MENTION_SEARCH_PAGES = 3
@@ -1405,6 +1455,7 @@ class SlackInbox:
                 msgs = [self.normalize_message(cid, m) for m in reversed(self.db.history(cid, limit=50))]
                 msgs = [m for m in msgs if not m["is_me"] and (not read or float(m["ts"]) > float(read))]
                 root = None
+                links = article_links(msgs)
             elif item["mentions_me"]:
                 ts = item["thread_ts"]
                 raws = self.db.thread(cid, ts) or []
@@ -1413,6 +1464,8 @@ class SlackInbox:
                 if not item.get("reply_count"):
                     read = _later(read, conv["last_read"])  # 新帖：频道的已读位置也算
                 root = msgs[0] if msgs else item.get("root")
+                # 文章链接看整个 thread（常常贴在根帖里，@我 的那条只说「帮忙翻一下」）
+                links = article_links(msgs)
                 msgs = [m for m in msgs if not m["is_me"] and m["mentions_me"] and (not read or float(m["ts"]) > float(read))]
             else:
                 continue
@@ -1430,6 +1483,7 @@ class SlackInbox:
                 "direct": item["type"] == "dm" or any(m.get("mentions_me_direct") for m in msgs),
                 "messages": [{"from": m["user_name"], "time": m["time"], "text": (m["text"] or "")[:1500]} for m in msgs],
                 "latest_ts": item["latest_ts"],
+                "article_links": links,
             })
         return out
 

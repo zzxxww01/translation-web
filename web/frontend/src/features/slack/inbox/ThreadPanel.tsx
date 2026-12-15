@@ -4,6 +4,8 @@ import { CheckCircle2, ExternalLink, FileText, Languages, Loader2, RefreshCw, Sp
 import { cn } from '@/lib/utils';
 import { draftKeys, draftsApi } from '@/features/post/drafts';
 import { useThreadSummary, useThreadZh } from './ai';
+import { ArticleImportButtons } from './ArticleImportButtons';
+import { findArticleLinks } from './articleLinks';
 import { MessageItem } from './MessageItem';
 import { useMarkThreadRead, usePageVisible, useSlackReplies } from './hooks';
 import { buildStream, emojify, newestTs, stripLeadingMentions } from './lib';
@@ -47,6 +49,8 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
   const stream = useMemo(() => buildStream(rest, lastReadAtOpen ?? null), [rest, lastReadAtOpen]);
   const newest = newestTs(messages);
   const rootText = root?.text ?? '';
+  // thread 里贴的博客 / 长文链接：可一键导入长文翻译
+  const articleLinks = useMemo(() => findArticleLinks(messages), [messages]);
 
   // 翻译全部：只对这个 thread、不记住；根帖作为背景
   const [translateAll, setTranslateAll] = useState(false);
@@ -145,6 +149,7 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
           {summary.isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : summaryTs ? <RefreshCw className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           {summaryTs ? '重新总结' : '总结一下'}
         </button>
+        {articleLinks.length > 0 && <ArticleImportButtons links={articleLinks} />}
         {zh.failed && <span className="text-xs text-error">有一部分没翻出来，稍后再点一次</span>}
       </div>
 

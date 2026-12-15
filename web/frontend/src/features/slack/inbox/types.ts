@@ -181,6 +181,8 @@ export interface SlackTodo {
   action: 'reply' | 'do' | 'read';
   mark: { channel_id: string; ts: string; thread_ts?: string };
   draft: SlackDraftBadge | null;
+  /** thread / 私信里贴的 SemiAnalysis / Substack 文章链接：卡片上直接给「翻译长文」（旧后端没有这个字段） */
+  article_links?: { url: string; label: string }[];
 }
 
 export interface SlackTodos {

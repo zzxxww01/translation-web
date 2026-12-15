@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CheckCheck, ChevronDown, ChevronRight, FileText, Loader2, Mail, MessageSquareText, RefreshCw, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ArticleImportButtons } from './ArticleImportButtons';
 import { useMarkAllRead, useSaveSlackSettings, useSlackSettings, useTodos } from './hooks';
 import { clockTime, dayLabel } from './lib';
 import type { SlackTodo } from './types';
@@ -52,6 +53,8 @@ function TodoCard({ item, onOpen, onTranslate }: {
           >
             {item.kind === 'dm' ? '打开私信' : '打开帖子'}
           </button>
+          {/* 让翻博客 / 长文的：直接导入长文翻译，不用先进帖子翻译模式 */}
+          {!!item.article_links?.length && <ArticleImportButtons links={item.article_links} size="sm" />}
           {item.kind === 'mention' && item.thread_ts && (
             <button
               type="button"

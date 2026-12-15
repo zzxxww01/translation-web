@@ -2,7 +2,8 @@
 default:
   phase0_prescan: {model: gemini-4-hydrogen, temperature: 0.3, description: 术语预扫描}
   phase1_draft: {model: gemini-4-hydrogen, temperature: 0.3, description: 初稿翻译}
-  phase2_refine: {model: gemini-4-neon, temperature: 0.3, description: 精修和审校}
+  # 2026-12-15：neon 整章审校常超过 120 秒预算（12-07、12-13 共 27 章退回初译），改用 hydrogen
+  phase2_refine: {model: gemini-4-hydrogen, temperature: 0.3, description: 精修和审校}
   phase3_review: {model: gemini-4-neon, temperature: 0.3, description: 质量报告}
 model_overrides:
   gemini-4-neon:
