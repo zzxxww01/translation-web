@@ -1,3 +1,4 @@
+import type { ArticleLookupItem } from '@/features/substack/api';
 import type { SlackMessage } from './types';
 
 export interface ArticleLink {
@@ -63,4 +64,16 @@ export function findArticleLinks(messages: SlackMessage[]): ArticleLink[] {
     for (const attachment of message.attachments ?? []) add(attachment.title_link, attachment.title);
   }
   return [...seen.values()];
+}
+
+/** 导入过的文章在按钮上显示到哪一步了 */
+export function articleStateLabel(item: ArticleLookupItem): string {
+  switch (item.status) {
+    case 'awaiting_terms': return '等你确认术语';
+    case 'translating': return `翻译中 ${item.progress}%`;
+    case 'partial': return `翻了 ${item.progress}%`;
+    case 'translated': return '已翻完';
+    case 'sent': return '已发送';
+    default: return '已导入';
+  }
 }

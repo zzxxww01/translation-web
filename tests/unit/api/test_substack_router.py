@@ -375,3 +375,38 @@ async def test_save_cookie_rejects_paste_without_session_cookie(tmp_path):
         )
     assert exc_info.value.status_code == 400
     assert exc_info.value.error_code == "INVALID_COOKIE"
+
+
+@pytest.mark.asyncio
+async def test_import_from_slack_remembers_the_first_thread(tmp_path, pm):
+    slack = substack.SlackSourceRequest(channel_id="C07BZ1KFT29", thread_ts="1797129376.007669", channel_name="social")
+    result = await substack.import_article(
+        _request(), substack.SubstackImportRequest(url=ARTICLE_URL, slack=slack), pm, FakeClient(tmp_path))
+    other = substack.SlackSourceRequest(channel_id="C07BZ1KFT30", thread_ts="1797129999.000001")
+    again = await substack.import_article(
+        _request(), substack.SubstackImportRequest(url=ARTICLE_URL, slack=other), pm, FakeClient(tmp_path))
+    assert again.already_imported is True
+    got = (await substack.project_slack_source(result.project.id, pm))["slack"]
+    assert (got["channel_id"], got["thread_ts"], got["channel_name"]) == ("C07BZ1KFT29", "1797129376.007669", "social")
+
+
+@pytest.mark.asyncio
+async def test_import_without_slack_has_no_source_and_bad_ids_are_ignored(tmp_path, pm):
+    bad = substack.SlackSourceRequest(channel_id="../etc", thread_ts="x")
+    result = await substack.import_article(
+        _request(), substack.SubstackImportRequest(url=ARTICLE_URL, slack=bad), pm, FakeClient(tmp_path))
+    assert (await substack.project_slack_source(result.project.id, pm)) == {"slack": None}
+    assert (await substack.project_slack_source("../nope", pm)) == {"slack": None}
+
+
+@pytest.mark.asyncio
+async def test_lookup_reports_import_state_per_link(tmp_path, pm):
+    result = await substack.import_article(
+        _request(), substack.SubstackImportRequest(url=ARTICLE_URL), pm, FakeClient(tmp_path))
+    got = await substack.lookup_articles(
+        _request(path="/api/substack/lookup"),
+        substack.ArticleLookupRequest(urls=[ARTICLE_URL + "?s=46", "https://newsletter.semianalysis.com/p/other", "bad url"]),
+        pm,
+    )
+    assert [(i.project_id, i.status) for i in got.items] == [
+        (result.project.id, "imported"), (None, "not_imported"), (None, "not_imported")]

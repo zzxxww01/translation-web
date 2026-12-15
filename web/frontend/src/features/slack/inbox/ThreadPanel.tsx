@@ -149,7 +149,10 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
           {summary.isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : summaryTs ? <RefreshCw className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           {summaryTs ? '重新总结' : '总结一下'}
         </button>
-        {articleLinks.length > 0 && <ArticleImportButtons links={articleLinks} />}
+        {articleLinks.length > 0 && (
+          <ArticleImportButtons links={articleLinks}
+            source={{ channel_id: channelId, thread_ts: threadTs, channel_name: channelName.replace(/^#/, '') }} />
+        )}
         {zh.failed && <span className="text-xs text-error">有一部分没翻出来，稍后再点一次</span>}
       </div>
 

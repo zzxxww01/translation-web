@@ -20,6 +20,7 @@ import { ProjectExport } from './ProjectExport';
 import { ProjectSelector } from './ProjectSelector';
 import { ReviewGapsNotice } from './ReviewGapsNotice';
 import { SectionList } from './SectionList';
+import { SlackSourceLink } from './SlackSourceLink';
 import { ModelSelector } from '@/components/ModelSelector';
 import { cn } from '@/shared/utils';
 
@@ -244,6 +245,8 @@ export function DocumentSidebar({
               当前项目仍可独立启动翻译。
             </div>
           )}
+
+          {projectId && <SlackSourceLink projectId={projectId} />}
 
           {onFullTranslate && projectId && (
             <ReviewGapsNotice

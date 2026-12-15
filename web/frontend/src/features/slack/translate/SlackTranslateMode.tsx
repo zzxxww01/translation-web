@@ -254,7 +254,8 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
           <p className="mt-1 text-[13px] leading-relaxed">{extraction.note}</p>
           {/* thread 是让翻博客 / 长文的：直接给导入长文翻译的入口 */}
           {articleLinks.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap gap-2"><ArticleImportButtons links={articleLinks} /></div>
+            <div className="mt-2.5 flex flex-wrap gap-2"><ArticleImportButtons links={articleLinks}
+              source={{ channel_id: channelId, thread_ts: threadTs, channel_name: channelName }} /></div>
           )}
         </div>
       )}

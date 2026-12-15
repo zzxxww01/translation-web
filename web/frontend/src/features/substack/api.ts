@@ -14,6 +14,20 @@ export type ArticleStatus =
   | 'translated'
   | 'sent';
 
+/** 从 Slack 导入时记下的来源 thread */
+export interface SlackSource {
+  channel_id: string;
+  thread_ts: string;
+  channel_name?: string;
+}
+
+export interface ArticleLookupItem {
+  url: string;
+  project_id: string | null;
+  status: ArticleStatus;
+  progress: number;
+}
+
 /** unsent 译完还没发；sent 已发送 */
 export type ArticleFilter = 'all' | 'not_imported' | 'imported' | 'unsent' | 'sent';
 
@@ -89,12 +103,20 @@ export const substackApi = {
     }),
 
   // 导入要下载整页 HTML 再建项目，比普通请求慢；失败不自动重试，避免重复下载
-  importArticle: (url: string, name?: string) =>
+  importArticle: (url: string, name?: string, slack?: SlackSource) =>
     apiClient.post<SubstackImportResult>(
       '/substack/import',
-      { url, ...(name ? { name } : {}) },
+      { url, ...(name ? { name } : {}), ...(slack ? { slack } : {}) },
       { retry: false, timeout: 120_000 },
     ),
+
+  /** Slack 里贴的文章链接导入过没有、翻到哪了（只查本地项目，很快） */
+  lookupArticles: (urls: string[]) =>
+    apiClient.post<{ items: ArticleLookupItem[] }>('/substack/lookup', { urls }, { retry: false }),
+
+  /** 这篇长文是从哪个 Slack thread 导入的 */
+  slackSource: (projectId: string) =>
+    apiClient.get<{ slack: (SlackSource & { at?: string }) | null }>(`/substack/projects/${projectId}/slack-source`),
 
   getCookieStatus: () => apiClient.get<SubstackCookieStatus>('/substack/cookie'),
 
