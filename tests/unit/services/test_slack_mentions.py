@@ -328,3 +328,53 @@ def test_article_links_falls_back_to_the_slug():
     got = article_links([{"segments": [{"type": "link", "url": "https://semianalysis.com/2025/11/18/ai-racks-are-heavy/",
                                          "text": "https://semianalysis.com/2025/11/18/ai-racks-are-heavy/"}]}])
     assert got == [{"url": "https://semianalysis.com/2025/11/18/ai-racks-are-heavy/", "label": "ai racks are heavy"}]
+
+
+@pytest.mark.parametrize("url, kind", [
+    ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "video"),
+    ("https://youtu.be/dQw4w9WgXcQ?si=abc", "video"),
+    ("https://m.youtube.com/shorts/dQw4w9WgXcQ", "video"),
+    ("https://www.youtube.com/live/dQw4w9WgXcQ", "video"),
+    ("https://podcasts.apple.com/us/podcast/dwarkesh/id1516093381?i=1000650000000", "podcast"),
+    ("https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk", "podcast"),
+    ("https://www.xiaoyuzhoufm.com/episode/66a1b2c3d4", "podcast"),
+    ("https://www.youtube.com/@SemiAnalysis", None),
+    ("https://podcasts.apple.com/us/podcast/dwarkesh/id1516093381", None),
+    ("https://open.spotify.com/show/abc", None),
+    ("https://evil-youtube.com/watch?v=x", None),
+    ("not a url", None),
+])
+def test_media_kind(url, kind):
+    from src.services.slack_inbox import media_kind
+    assert media_kind(url) == kind
+
+
+def test_media_links_collects_links_and_uploaded_media_files():
+    from src.services.slack_inbox import media_links
+    got = media_links([
+        {"segments": [{"type": "link", "url": "https://youtu.be/dQw4w9WgXcQ", "text": "https://youtu.be/dQw4w9WgXcQ"}],
+         "attachments": [{"title": "Jensen keynote", "title_link": "https://youtu.be/dQw4w9WgXcQ"}],
+         "files": [{"id": "F1", "name": "clip.mp4", "mimetype": "video/mp4"},
+                   {"id": "F2", "name": "chart.png", "mimetype": "image/png"},
+                   {"id": "F3", "name": "ep.m4a", "mimetype": "audio/mp4"}]},
+    ])
+    assert got == [
+        {"kind": "video", "url": "https://youtu.be/dQw4w9WgXcQ", "label": "Jensen keynote"},
+        {"kind": "video", "file_id": "F1", "label": "clip.mp4"},
+        {"kind": "audio", "file_id": "F3", "label": "ep.m4a"},
+    ]
+
+
+def test_media_runs_store(tmp_path):
+    from src.services import slack_media_runs as store
+    path = tmp_path / "media_runs.json"
+    assert store.list_runs(path, "C07BZ1KFT29", "1797129376.007669") == []
+    store.add_run(path, "C07BZ1KFT29", "1797129376.007669", run_id="20261215-1", action="subtitle",
+                  target="https://youtu.be/x", label="keynote")
+    runs = store.add_run(path, "C07BZ1KFT29", "1797129376.007669", run_id="20261215-1", action="subtitle",
+                         target="https://youtu.be/x", label="keynote")
+    assert [r["run_id"] for r in runs] == ["20261215-1"]
+    with pytest.raises(store.MediaRunError):
+        store.add_run(path, "../x", "1", run_id="20261215-2", action="subtitle", target="")
+    with pytest.raises(store.MediaRunError):
+        store.add_run(path, "C07BZ1KFT29", "1797129376.007669", run_id="20261215-2", action="rm -rf", target="")

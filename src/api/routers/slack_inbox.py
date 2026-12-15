@@ -260,6 +260,44 @@ async def thread_summary(request: Request, channel_id: str, thread_ts: str):
 
 
 
+# ---------------------------------------------------------------- thread 里开过的字幕 / 播客 Agent 任务
+
+
+def _media_runs_path() -> Path:
+    return Path(settings.slack_cache_dir) / "media_runs.json"
+
+
+class MediaRunRequest(BaseModel):
+    run_id: str = Field(..., max_length=64)
+    action: Literal["subtitle", "transcript", "podcast"]
+    target: str = Field("", max_length=500)  # 链接，或 Slack 文件 id
+    label: str = Field("", max_length=120)
+
+
+@router.get("/conversations/{channel_id}/threads/{thread_ts}/media-runs")
+async def get_media_runs(channel_id: str, thread_ts: str):
+    from src.services import slack_media_runs
+
+    try:
+        return {"runs": await run_blocking(slack_media_runs.list_runs, _media_runs_path(), channel_id, thread_ts)}
+    except slack_media_runs.MediaRunError as exc:
+        raise APIException(status_code=400, detail=str(exc), error_code="BAD_REQUEST") from exc
+
+
+@router.post("/conversations/{channel_id}/threads/{thread_ts}/media-runs")
+@limiter.limit("30/minute")
+async def add_media_run(request: Request, channel_id: str, thread_ts: str, body: MediaRunRequest):
+    from src.services import slack_media_runs
+
+    try:
+        runs = await run_blocking(lambda: slack_media_runs.add_run(
+            _media_runs_path(), channel_id, thread_ts, run_id=body.run_id, action=body.action,
+            target=body.target, label=body.label))
+    except slack_media_runs.MediaRunError as exc:
+        raise APIException(status_code=400, detail=str(exc), error_code="BAD_REQUEST") from exc
+    return {"runs": runs}
+
+
 # ---------------------------------------------------------------- 设置（只存在翻译服务本地）
 
 SETTINGS_DEFAULTS = {"auto_translate_mentions": True}
@@ -354,6 +392,7 @@ async def build_todos() -> Dict[str, object]:
             "mark": mark,
             "draft": index.get(f"{m['channel_id']}:{m['thread_ts']}") if m["thread_ts"] else None,
             "article_links": m.get("article_links") or [],
+            "media_links": m.get("media_links") or [],
         }
 
     items = [view(m, tasks[i] if i < len(tasks) else None) for i, m in enumerate(direct)]

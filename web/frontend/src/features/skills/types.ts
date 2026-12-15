@@ -23,6 +23,8 @@ export interface RunMeta {
   auto_reply_s?: number;
   /** 上一轮结束时在等你确认（不是做完了） */
   awaiting_reply?: boolean;
+  /** 这一轮结束了但后台子代理还在跑（服务端 PR #94 起有） */
+  busy?: boolean;
   /** 到这个时间（epoch 秒）还没回复就自动继续 */
   auto_reply_at?: number | null;
   /** 谁开的：空 = Claude 页；slack:<会话>[:<thread_ts>] = 翻译服务 Slack 页给会话 / thread 配的 agent */

@@ -6,8 +6,25 @@ import type {
 } from './types';
 
 // Slack 完全只读：查询、导出、保存凭证；「标记已读」只写翻译服务本地，不碰 Slack
+export interface MediaRunRecord {
+  run_id: string;
+  action: 'subtitle' | 'transcript' | 'podcast';
+  /** 链接，或 Slack 文件 id */
+  target: string;
+  label: string;
+  at: number;
+}
+
 export const slackInboxApi = {
   status: () => apiClient.get<SlackStatus>('/slack-inbox/status', { retry: false }),
+
+  /** 这个 thread 里开过的字幕 / 播客 Agent 任务 */
+  mediaRuns: (channelId: string, threadTs: string) =>
+    apiClient.get<{ runs: MediaRunRecord[] }>(`/slack-inbox/conversations/${channelId}/threads/${threadTs}/media-runs`),
+
+  addMediaRun: (channelId: string, threadTs: string, record: Omit<MediaRunRecord, 'at'>) =>
+    apiClient.post<{ runs: MediaRunRecord[] }>(
+      `/slack-inbox/conversations/${channelId}/threads/${threadTs}/media-runs`, record, { retry: false }),
 
   saveCredentials: (data: { token: string; cookie_d: string }) =>
     apiClient.put<SlackStatus>('/slack-inbox/credentials', data, { retry: false }),
