@@ -6,6 +6,12 @@ const ALLOWED = {
   // picomatch 扩展 glob 的 ReDoS：影响 <= 4.0.7（全部版本），2026-11 时没有修复版。
   // 只经 vite / vitest / typescript-eslint / tinyglobby 等开发和构建工具引入，线上运行时不含 picomatch。
   'https://github.com/advisories/GHSA-fc5q-39xc-vjpf': '2027-01-31',
+  // css-what 的选择器注入 / 深嵌套栈溢出：影响 2.0.0–8.0.0，2026-12-15 公告时没有修复版
+  // （npm 给的方案是把 juice 降到 8.0.0，破坏性改动）。只经 juice → cheerio 引入，用在公众号排版复制
+  // （features/wechat/copy.ts），解析的是我们自己的主题 CSS，不处理外部输入。
+  'https://github.com/advisories/GHSA-4x64-245j-54h4': '2027-01-31',
+  'https://github.com/advisories/GHSA-2xp8-p559-r942': '2027-01-31',
+  'https://github.com/advisories/GHSA-9j36-46c5-8qff': '2027-01-31',
 };
 
 const audit = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
