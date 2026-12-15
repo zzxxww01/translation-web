@@ -18,6 +18,7 @@ import {
 import type { Project, Section } from '@/shared/types';
 import { ProjectExport } from './ProjectExport';
 import { ProjectSelector } from './ProjectSelector';
+import { ReviewGapsNotice } from './ReviewGapsNotice';
 import { SectionList } from './SectionList';
 import { ModelSelector } from '@/components/ModelSelector';
 import { cn } from '@/shared/utils';
@@ -242,6 +243,19 @@ export function DocumentSidebar({
               <span className="mx-1 font-medium">{activeTranslationProjectId}</span>
               当前项目仍可独立启动翻译。
             </div>
+          )}
+
+          {onFullTranslate && projectId && (
+            <ReviewGapsNotice
+              projectId={projectId}
+              busy={isTranslateBusy}
+              onSectionSelect={onSectionSelect}
+              // 不指定模型：沿用这篇开始翻译时的模型（meta web_model）
+              onReview={() => onFullTranslate(TranslationMethod.FOUR_STEP, undefined, {
+                model_scope: 'all',
+                efficiency: { compact_review: false },
+              })}
+            />
           )}
 
           {onFullTranslate && projectId && (
