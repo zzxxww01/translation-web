@@ -40,6 +40,11 @@ def test_build_queue_and_auto_candidates():
     assert [i["state"] for i in items] == ["waiting", "sent", "running", "skipped"]
     assert [i["done"] for i in items] == [False, True, False, True]
     assert items[1]["suggestion"] == {"verdict": "post", "reason": ""}
+    reel = {**post(5000), "media_links": [{"kind": "video", "file_id": "F0VIDEO01", "label": "reel.mp4"}]}
+    plain = post(5001)
+    no_post = {f"{CID}:{p['thread_ts']}": {"no_post": True} for p in (reel, plain)}
+    assert [(i["state"], i["done"]) for i in rq.build_queue([reel, plain], no_post, set(), {}, NOW)] == [
+        ("no_post", False), ("no_post", True)]
     # 刚发的、有稿子的、跳过的不翻；旧的先翻
     assert rq.auto_candidates(posts + [post(8000)], index, skips, NOW) == [
         (CID, post(8000)["thread_ts"]), (CID, posts[2]["thread_ts"])]

@@ -105,7 +105,8 @@ def build_queue(posts: Iterable[Dict[str, Any]], index: Dict[str, Dict[str, Any]
         out.append({
             **post,
             "state": state,
-            "done": state in DONE_STATES,
+            # 只有视频 / 音频、没有文字的帖子（短视频）模型会判「没有要发的」，但还要做字幕，留在待处理里
+            "done": state in DONE_STATES and not (state == "no_post" and post.get("media_links")),
             "draft": draft,
             "suggestion": (draft or {}).get("repost"),
         })
