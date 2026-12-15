@@ -103,6 +103,67 @@ def is_article_url(url: str) -> bool:
     return False
 
 
+def media_kind(url: str) -> Optional[str]:
+    """视频 / 播客链接（和前端 mediaLinks.ts 同一规则）：video = YouTube；podcast = Apple 播客、Spotify 单集、小宇宙单集。"""
+    try:
+        parsed = urlparse(url or "")
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https"):
+        return None
+    host = (parsed.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    path = parsed.path.rstrip("/")
+    if host == "youtube.com" or host == "music.youtube.com":
+        if path == "/watch" and parse_qs(parsed.query).get("v"):
+            return "video"
+        return "video" if re.fullmatch(r"/(shorts|live)/[\w-]{6,}", path) else None
+    if host == "youtu.be":
+        return "video" if re.fullmatch(r"/[\w-]{6,}", path) else None
+    if host == "podcasts.apple.com":
+        return "podcast" if re.search(r"/id\d+$", path) and parse_qs(parsed.query).get("i") else None
+    if host == "open.spotify.com":
+        return "podcast" if re.fullmatch(r"(/intl-[a-z-]+)?/episode/\w+", path) else None
+    if host == "xiaoyuzhoufm.com":
+        return "podcast" if re.fullmatch(r"/episode/\w+", path) else None
+    return None
+
+
+def media_links(messages: Iterable[Dict[str, Any]], limit: int = TODO_MAX_ARTICLE_LINKS) -> List[Dict[str, str]]:
+    """消息里的视频 / 播客链接和 Slack 里直接传的音视频文件，按出现顺序去重。
+
+    链接：{"kind": "video"|"podcast", "url", "label"}；文件：{"kind": "video"|"audio", "file_id", "label"}。
+    """
+    found: Dict[str, Dict[str, str]] = {}
+    for msg in messages:
+        candidates = [(s.get("url") or "", s.get("text") or "") for s in msg.get("segments") or [] if s.get("type") == "link"]
+        candidates += [(a.get("title_link") or "", a.get("title") or "") for a in msg.get("attachments") or []]
+        for url, text in candidates:
+            kind = media_kind(url)
+            if not kind:
+                continue
+            parsed = urlparse(url)
+            key = f"{(parsed.hostname or '').lower()}{parsed.path.rstrip('/')}?{parsed.query}"
+            label = text.strip()
+            if not label or label == url or re.match(r"https?://", label):
+                label = ""
+            if key in found:
+                if label and not found[key]["label"]:
+                    found[key]["label"] = label
+                continue
+            found[key] = {"kind": kind, "url": url, "label": label}
+        for f in msg.get("files") or []:
+            mime = f.get("mimetype") or ""
+            kind = "video" if mime.startswith("video/") else "audio" if mime.startswith("audio/") else None
+            if kind and f.get("id") and f["id"] not in found:
+                found[f["id"]] = {"kind": kind, "file_id": f["id"], "label": f.get("name") or f["id"]}
+    out = []
+    for item in list(found.values())[:limit]:
+        if not item["label"]:
+            item["label"] = "YouTube 视频" if item["kind"] == "video" else "播客单集"
+        out.append(item)
+    return out
+
+
 def article_links(messages: Iterable[Dict[str, Any]], limit: int = TODO_MAX_ARTICLE_LINKS) -> List[Dict[str, str]]:
     """消息（normalize_message 的结果）里出现的文章链接，按出现顺序去重；预览卡片标题优先当名字。"""
     found: Dict[str, Dict[str, str]] = {}
@@ -1456,6 +1517,7 @@ class SlackInbox:
                 msgs = [m for m in msgs if not m["is_me"] and (not read or float(m["ts"]) > float(read))]
                 root = None
                 links = article_links(msgs)
+                media = media_links(msgs)
             elif item["mentions_me"]:
                 ts = item["thread_ts"]
                 raws = self.db.thread(cid, ts) or []
@@ -1464,8 +1526,9 @@ class SlackInbox:
                 if not item.get("reply_count"):
                     read = _later(read, conv["last_read"])  # 新帖：频道的已读位置也算
                 root = msgs[0] if msgs else item.get("root")
-                # 文章链接看整个 thread（常常贴在根帖里，@我 的那条只说「帮忙翻一下」）
+                # 文章、视频链接看整个 thread（常常贴在根帖里，@我 的那条只说「帮忙翻一下」）
                 links = article_links(msgs)
+                media = media_links(msgs)
                 msgs = [m for m in msgs if not m["is_me"] and m["mentions_me"] and (not read or float(m["ts"]) > float(read))]
             else:
                 continue
@@ -1484,6 +1547,7 @@ class SlackInbox:
                 "messages": [{"from": m["user_name"], "time": m["time"], "text": (m["text"] or "")[:1500]} for m in msgs],
                 "latest_ts": item["latest_ts"],
                 "article_links": links,
+                "media_links": media,
             })
         return out
 

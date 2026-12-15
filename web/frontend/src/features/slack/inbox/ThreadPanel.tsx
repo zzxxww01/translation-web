@@ -6,6 +6,8 @@ import { draftKeys, draftsApi } from '@/features/post/drafts';
 import { useThreadSummary, useThreadZh } from './ai';
 import { ArticleImportButtons } from './ArticleImportButtons';
 import { findArticleLinks } from './articleLinks';
+import { MediaButtons } from './MediaButtons';
+import { findMediaLinks } from './mediaLinks';
 import { MessageItem } from './MessageItem';
 import { useMarkThreadRead, usePageVisible, useSlackReplies } from './hooks';
 import { buildStream, emojify, newestTs, stripLeadingMentions } from './lib';
@@ -51,6 +53,8 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
   const rootText = root?.text ?? '';
   // thread 里贴的博客 / 长文链接：可一键导入长文翻译
   const articleLinks = useMemo(() => findArticleLinks(messages), [messages]);
+  // 视频 / 播客链接和直接传的音视频文件：交给字幕 / 播客 Agent
+  const mediaLinks = useMemo(() => findMediaLinks(messages), [messages]);
 
   // 翻译全部：只对这个 thread、不记住；根帖作为背景
   const [translateAll, setTranslateAll] = useState(false);
@@ -153,6 +157,7 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
           <ArticleImportButtons links={articleLinks}
             source={{ channel_id: channelId, thread_ts: threadTs, channel_name: channelName.replace(/^#/, '') }} />
         )}
+        {mediaLinks.length > 0 && <MediaButtons links={mediaLinks} channelId={channelId} threadTs={threadTs} />}
         {zh.failed && <span className="text-xs text-error">有一部分没翻出来，稍后再点一次</span>}
       </div>
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { CheckCheck, ChevronDown, ChevronRight, FileText, Loader2, Mail, MessageSquareText, RefreshCw, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ArticleImportButtons } from './ArticleImportButtons';
+import { MediaButtons } from './MediaButtons';
 import { useMarkAllRead, useSaveSlackSettings, useSlackSettings, useTodos } from './hooks';
 import { clockTime, dayLabel } from './lib';
 import type { SlackTodo } from './types';
@@ -57,6 +58,10 @@ function TodoCard({ item, onOpen, onTranslate }: {
           {!!item.article_links?.length && (
             <ArticleImportButtons links={item.article_links} size="sm"
               source={item.thread_ts ? { channel_id: item.channel_id, thread_ts: item.thread_ts, channel_name: item.channel_name } : undefined} />
+          )}
+          {/* 让做字幕 / 中文播客的：直接交给 Agent */}
+          {!!item.media_links?.length && item.thread_ts && (
+            <MediaButtons links={item.media_links} channelId={item.channel_id} threadTs={item.thread_ts} size="sm" />
           )}
           {item.kind === 'mention' && item.thread_ts && (
             <button

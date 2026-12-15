@@ -13,6 +13,8 @@ import { draftKeys, draftsApi, sendTimeHint, sentTitle, useDraftSync, type Draft
 import { usePostWorkspace } from '@/features/post/usePostWorkspace';
 import { ArticleImportButtons } from '../inbox/ArticleImportButtons';
 import { findArticleLinks } from '../inbox/articleLinks';
+import { MediaButtons } from '../inbox/MediaButtons';
+import { findMediaLinks } from '../inbox/mediaLinks';
 import { MessageItem } from '../inbox/MessageItem';
 import { useSlackReplies } from '../inbox/hooks';
 
@@ -224,6 +226,7 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
   const usedTs = new Set(extraction?.message_ts ?? []);
   const messages = replies.data?.messages ?? [];
   const articleLinks = findArticleLinks(messages);
+  const mediaLinks = findMediaLinks(messages);
   const title = doc?.slack?.title || (messages[0]?.text ?? '').split('\n')[0] || 'Slack 帖子';
   const hasNew = !!extraction?.latest_ts && messages.length > 0
     && parseFloat(messages[messages.length - 1].ts) > parseFloat(extraction.latest_ts);
@@ -252,7 +255,10 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
         <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <p className="font-medium">这个 thread 里没找到要发的帖子</p>
           <p className="mt-1 text-[13px] leading-relaxed">{extraction.note}</p>
-          {/* thread 是让翻博客 / 长文的：直接给导入长文翻译的入口 */}
+          {/* thread 是让翻博客、做字幕或中文播客的：直接给对应入口 */}
+          {mediaLinks.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-2"><MediaButtons links={mediaLinks} channelId={channelId} threadTs={threadTs} /></div>
+          )}
           {articleLinks.length > 0 && (
             <div className="mt-2.5 flex flex-wrap gap-2"><ArticleImportButtons links={articleLinks}
               source={{ channel_id: channelId, thread_ts: threadTs, channel_name: channelName }} /></div>
