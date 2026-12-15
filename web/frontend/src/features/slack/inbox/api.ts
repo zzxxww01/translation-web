@@ -2,13 +2,14 @@ import { apiClient } from '@/shared/api/client';
 import { API_BASE } from '@/shared/constants';
 import type {
   SlackAgentContext, SlackConversationList, SlackMessagePage, SlackReplies, SlackStatus, SlackThread,
-  SlackThreadSummary, SlackActivityItem, SlackTodos, SlackSettings, DmReplyState,
+  SlackThreadSummary, SlackActivityItem, SlackTodos, SlackSettings, DmReplyState, RepostQueue,
 } from './types';
+import type { MediaAction } from './mediaLinks';
 
 // Slack 完全只读：查询、导出、保存凭证；「标记已读」只写翻译服务本地，不碰 Slack
 export interface MediaRunRecord {
   run_id: string;
-  action: 'subtitle' | 'transcript' | 'podcast';
+  action: MediaAction;
   /** 链接，或 Slack 文件 id */
   target: string;
   label: string;
@@ -81,6 +82,10 @@ export const slackInboxApi = {
   todos: () => apiClient.get<SlackTodos>('/slack-inbox/todos', { retry: false, timeout: 180_000 }),
 
   settings: () => apiClient.get<SlackSettings>('/slack-inbox/settings'),
+  /** 「待搬运」清单（接口在翻译稿下面：状态主要来自翻译稿） */
+  repostQueue: (days = 3) => apiClient.get<RepostQueue>('/post-drafts/repost-queue', { params: { days }, retry: false }),
+  setRepostSkipped: (channelId: string, threadTs: string, skipped: boolean) =>
+    apiClient.put<{ ok: boolean; skipped: boolean }>(`/post-drafts/repost-queue/${channelId}/${threadTs}/skip`, { skipped }, { retry: false }),
   saveSettings: (data: Partial<SlackSettings>) => apiClient.put<SlackSettings>('/slack-inbox/settings', data, { retry: false }),
 
   replyState: (channelId: string) =>

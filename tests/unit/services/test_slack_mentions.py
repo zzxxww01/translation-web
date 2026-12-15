@@ -378,3 +378,25 @@ def test_media_runs_store(tmp_path):
         store.add_run(path, "../x", "1", run_id="20261215-2", action="subtitle", target="")
     with pytest.raises(store.MediaRunError):
         store.add_run(path, "C07BZ1KFT29", "1797129376.007669", run_id="20261215-2", action="rm -rf", target="")
+
+
+def test_channel_posts_lists_root_posts_since(inbox, monkeypatch):
+    """「待搬运」：频道里的新帖（根消息），不含我自己发的、回复转发到频道的、系统消息、太早的；带上 thread 里的视频。"""
+    monkeypatch.setattr(inbox, "sync_conversation", lambda *a, **k: 0)
+    video = {"id": "F0VIDEO001", "name": "reel.mp4", "mimetype": "video/mp4", "url_private": "https://files.slack.com/v"}
+    inbox.db.upsert(CID, [
+        {"ts": ts(1), "user": "UAAAAAAAA1", "text": "too old"},
+        {"ts": ts(10), "user": "UAAAAAAAA1", "text": "SignalPop reel", "thread_ts": ts(10),
+         "reply_count": 1, "latest_reply": ts(12)},
+        {"ts": ts(13), "user": ME, "text": "my own post"},
+        {"ts": ts(14), "user": "UAAAAAAAA1", "subtype": "channel_join", "text": "joined"},
+        {"ts": ts(15), "user": "UAAAAAAAA1", "subtype": "thread_broadcast", "text": "also sent", "thread_ts": ts(10)},
+        {"ts": ts(16), "user": "UAAAAAAAA1", "text": "Nvidia GB300 ships\nmore"},
+    ], in_history=True)
+    inbox.db.upsert(CID, [{"ts": ts(12), "user": "UAAAAAAAA1", "text": "here's the cut", "thread_ts": ts(10),
+                           "files": [video]}], in_history=False)
+    posts = inbox.channel_posts(CID, T0 + 5)
+    assert [(p["thread_ts"], p["title"]) for p in posts] == [(ts(16), "Nvidia GB300 ships"), (ts(10), "SignalPop reel")]
+    assert posts[1]["latest_ts"] == ts(12) and posts[1]["reply_count"] == 1
+    assert posts[1]["media_links"] == [{"kind": "video", "file_id": "F0VIDEO001", "label": "reel.mp4"}]
+    assert posts[0]["media_links"] == [] and posts[0]["image_count"] == 0

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CheckCheck, ChevronDown, ChevronRight, FileText, Loader2, Mail, MessageSquareText, RefreshCw, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ArticleImportButtons } from './ArticleImportButtons';
@@ -86,7 +86,8 @@ function TodoCard({ item, onOpen, onTranslate }: {
  * 没选会话时的中栏：我的待办。只看还没读的 @我 和私信，一次模型调用告诉我每件事是谁、要我干什么。
  * 被 @用户组 / @here 群发提到的放在下面「不用处理」。
  */
-export function TodoView({ onOpen, onTranslate }: {
+export function TodoView({ tabs, onOpen, onTranslate }: {
+  tabs?: ReactNode;
   onOpen: (channelId: string, threadTs: string | null) => void;
   onTranslate: (channelId: string, threadTs: string) => void;
 }) {
@@ -106,6 +107,7 @@ export function TodoView({ onOpen, onTranslate }: {
   return (
     <div className="h-full overflow-auto">
       <div className="mx-auto max-w-2xl px-6 pb-12 pt-6">
+        {tabs}
         <div className="flex items-end gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="text-xl font-semibold text-text-primary" style={{ fontFamily: 'var(--font-display)' }}>我的待办</h2>

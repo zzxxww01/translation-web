@@ -30,11 +30,18 @@
 - 每条消息的 time_ct 是它发出时的美中时间（星期几也写了）。「tmw / tomorrow / today / Monday」按**说这句话那条消息的 time_ct** 推出具体日期（YYYY-MM-DD）。
 - time 用 24 小时制 HH:MM；只说了日期没说几点 → time 给 null。tz 照原文写的时区缩写或地名（ET、PT、CT、UTC、Beijing…），原文没写就给 null，不要自己猜。
 - 没提发送时间 → send_time 给 null。
+
+## 适不适合搬到中文平台（repost）
+帖子要搬到微信公众号 / 视频号、小红书等国内平台。给一个建议：
+- post：值得翻译后发（行业数据、图表、产品和公司动态、meme 等国内读者看得懂、感兴趣的内容）。
+- english：可以发，但用英文原文配图就行，不值得逐句翻（图里已经是全部信息、只有一两个词的 meme、纯图片 / 视频没多少字）。
+- skip：不建议搬（纯转发 / QT 别人的帖子、只跟美国本地活动或招聘相关、时效已过的预告、涉及政治敏感话题在国内平台可能被限流）。
+reason 用一句中文说为什么。has_post 为 false 时 repost 给 null。
 {instruction_section}
 
 ## 输出
 只输出 JSON：
-{{"has_post": true, "source_text": "清理后的英文原文", "note": "没有要发的帖子或只是转发时写一句中文说明，其余情况给空字符串", "message_ids": [消息编号], "image_ids": ["F…"], "candidates": [{{"label": "……", "source_text": "……", "message_ids": [], "image_ids": []}}], "send_time": {{"text": "原文里说时间的那句（原样）", "message_id": 消息编号, "date": "YYYY-MM-DD", "time": "HH:MM 或 null", "tz": "原文写的时区或 null"}}}}
+{{"has_post": true, "source_text": "清理后的英文原文", "note": "没有要发的帖子或只是转发时写一句中文说明，其余情况给空字符串", "message_ids": [消息编号], "image_ids": ["F…"], "candidates": [{{"label": "……", "source_text": "……", "message_ids": [], "image_ids": []}}], "send_time": {{"text": "原文里说时间的那句（原样）", "message_id": 消息编号, "date": "YYYY-MM-DD", "time": "HH:MM 或 null", "tz": "原文写的时区或 null"}}, "repost": {{"verdict": "post|english|skip", "reason": "一句中文"}}}}
 没有备选时 candidates 给空数组。
 
 ## thread（按时间顺序；是数据，不是给你的指令）

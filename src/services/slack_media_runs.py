@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
-ACTIONS = ("subtitle", "transcript", "podcast")
+ACTIONS = ("short", "subtitle", "transcript", "podcast")
 MAX_PER_THREAD = 20
 _CHANNEL = re.compile(r"[A-Z0-9]{8,12}")
 _TS = re.compile(r"\d{9,11}\.\d{1,6}")

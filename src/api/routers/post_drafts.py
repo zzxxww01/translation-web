@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request as StarletteRequest
 
 from src.api.utils.concurrency import run_blocking
+from src.services import repost_queue
 from src.services.post_drafts import (
     DraftError,
     PostDraftStore,
@@ -101,6 +102,61 @@ async def get_slack_draft(channel_id: str, thread_ts: str):
     # running：后台正在提取 / 翻译这个 thread（别的页面点的、或自动翻译），前端据此显示「进行中」并等结果
     return {"draft": {**doc, **sent_view(doc)} if doc else None,
             "running": slack_run_in_progress(channel_id, thread_ts)}
+
+
+# ---------------------------------------------------------------- 「待搬运」清单（放在 /{draft_id} 前面）
+
+def _skips_path() -> Path:
+    return Path(settings.slack_cache_dir) / "repost_skips.json"
+
+
+def _repost_channels() -> List[str]:
+    return list(read_slack_settings().get("repost_channels") or [])
+
+
+def _queue_posts(days: int) -> List[Dict[str, Any]]:
+    inbox = get_slack_inbox()
+    visible = {c["id"]: c["name"] for c in inbox.conversations()}
+    since = time.time() - days * 86400
+    posts: List[Dict[str, Any]] = []
+    for cid in _repost_channels():
+        if cid in visible:
+            posts += [{**p, "channel_name": visible[cid]} for p in inbox.channel_posts(cid, since)]
+    posts.sort(key=lambda p: -float(p["thread_ts"]))
+    return posts
+
+
+@router.get("/repost-queue")
+async def repost_queue_view(days: int = Query(repost_queue.QUEUE_DAYS, ge=1, le=7)):
+    """频道里最近几天的新帖，每条：翻好没有、建议、发了 / 跳过没有。"""
+    try:
+        posts = await run_blocking(_queue_posts, days)
+    except SlackInboxError as error:
+        raise _to_api_error(error) from error
+    index = await _store(get_draft_store().slack_index)
+    skips = await run_blocking(repost_queue.load_skips, _skips_path())
+    running = {f"{p['channel_id']}:{p['thread_ts']}" for p in posts
+               if slack_run_in_progress(p["channel_id"], p["thread_ts"])}
+    settings_now = read_slack_settings()
+    return {
+        "items": repost_queue.build_queue(posts, index, running, skips, time.time()),
+        "auto": bool(settings_now.get("auto_translate_repost")),
+        "channels": settings_now.get("repost_channels") or [],
+        "days": days,
+    }
+
+
+class SkipBody(BaseModel):
+    skipped: bool
+
+
+@router.put("/repost-queue/{channel_id}/{thread_ts}/skip")
+async def repost_skip(channel_id: str, thread_ts: str, body: SkipBody):
+    try:
+        await run_blocking(repost_queue.set_skipped, _skips_path(), channel_id, thread_ts, body.skipped)
+    except repost_queue.RepostError as exc:
+        raise APIException(status_code=400, detail=str(exc), error_code="BAD_REQUEST") from exc
+    return {"ok": True, "skipped": body.skipped}
 
 
 @router.get("/{draft_id}")
@@ -253,6 +309,7 @@ async def run_slack_pipeline(channel_id: str, thread_ts: str, *, instruction: Op
                 "message_ts": to_ts(extraction["message_ids"]),
                 "candidates": [{**c, "message_ts": to_ts(c.pop("message_ids"))} for c in extraction["candidates"]],
                 "instruction": instruction or "",
+                "repost": extraction.get("repost"),
                 "extracted_at": time.time(),
                 "latest_ts": material["latest_ts"],
             },
@@ -353,26 +410,56 @@ def _save_attempts(attempts: Dict[str, float]) -> None:
     path.write_text(json.dumps({k: v for k, v in attempts.items() if v > cutoff}), encoding="utf-8")
 
 
+async def _repost_threads() -> List[tuple]:
+    """「待搬运」频道里该自动翻的新帖（每轮最多 MAX_AUTO_PER_TICK 个，旧的先翻）。"""
+    posts = await run_blocking(_queue_posts, repost_queue.QUEUE_DAYS)
+    index = await run_blocking(get_draft_store().slack_index)
+    skips = await run_blocking(repost_queue.load_skips, _skips_path())
+    return repost_queue.auto_candidates(posts, index, skips, time.time())
+
+
+async def _auto_run(channel_id: str, thread_ts: str, attempts: Dict[str, float]) -> Optional[bool]:
+    """自动翻一个 thread。None：已有稿子或一小时内试过，跳过；True / False：跑了，成功 / 失败。"""
+    draft_id = slack_draft_id(channel_id, thread_ts)
+    if time.time() - attempts.get(draft_id, 0) < AUTO_RETRY_AFTER_S or await run_blocking(get_draft_store().get, draft_id):
+        return None
+    attempts[draft_id] = time.time()
+    await run_blocking(_save_attempts, attempts)
+    try:
+        await run_slack_once(channel_id, thread_ts, auto=True)
+        return True
+    except Exception:  # noqa: BLE001 - 一个 thread 失败不影响其他，一小时后再试
+        logger.warning("自动翻译 thread 失败 %s", draft_id, exc_info=True)
+        return False
+
+
 async def auto_translate_once(attempts: Dict[str, float]) -> int:
-    """跑一轮：返回这轮自动翻了几个 thread。"""
-    if not read_slack_settings().get("auto_translate_mentions"):
+    """跑一轮：返回这轮自动翻了几个 thread。先 @我 的 thread（设置 auto_translate_mentions），
+    再「待搬运」频道的新帖（auto_translate_repost，每轮最多跑 MAX_AUTO_PER_TICK 个）。"""
+    slack_settings = read_slack_settings()
+    if not slack_settings.get("auto_translate_mentions") and not slack_settings.get("auto_translate_repost"):
         return 0
     inbox = get_slack_inbox()
     if inbox.store.load() is None:
         return 0
-    store = get_draft_store()
     done = 0
-    for channel_id, thread_ts in await run_blocking(inbox.direct_mention_threads):
-        draft_id = slack_draft_id(channel_id, thread_ts)
-        if time.time() - attempts.get(draft_id, 0) < AUTO_RETRY_AFTER_S or await run_blocking(store.get, draft_id):
-            continue
-        attempts[draft_id] = time.time()
-        await run_blocking(_save_attempts, attempts)
+    if slack_settings.get("auto_translate_mentions"):
+        for channel_id, thread_ts in await run_blocking(inbox.direct_mention_threads):
+            done += bool(await _auto_run(channel_id, thread_ts, attempts))
+    if slack_settings.get("auto_translate_repost"):
         try:
-            await run_slack_once(channel_id, thread_ts, auto=True)
-            done += 1
-        except Exception:  # noqa: BLE001 - 一个 thread 失败不影响其他，一小时后再试
-            logger.warning("自动翻译 @我 的 thread 失败 %s", draft_id, exc_info=True)
+            candidates = await _repost_threads()
+        except Exception:  # noqa: BLE001 - 频道读不到不影响 @我 的
+            logger.warning("读「待搬运」频道失败", exc_info=True)
+            candidates = []
+        ran = 0
+        for channel_id, thread_ts in candidates:
+            if ran >= repost_queue.MAX_AUTO_PER_TICK:
+                break
+            result = await _auto_run(channel_id, thread_ts, attempts)
+            if result is not None:
+                ran += 1
+                done += result
     return done
 
 

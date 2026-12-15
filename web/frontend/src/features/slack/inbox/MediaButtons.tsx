@@ -1,16 +1,16 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Captions, CheckCircle2, FileText, Loader2, Mic, TriangleAlert } from 'lucide-react';
+import { Captions, CheckCircle2, Clapperboard, FileText, Loader2, Mic, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { apiClient, ApiErrorWrapper } from '@/shared/api/client';
-import { AUTO_REPLY_MINUTES, startRun } from '@/features/skills/api';
 import type { RunMeta } from '@/features/skills/types';
 import { slackInboxApi, type MediaRunRecord } from './api';
+import { mediaRunError, startMediaRun } from './mediaRuns';
 import { ACTION_LABEL, actionsFor, mediaTask, runStateLabel, type MediaAction, type MediaLink } from './mediaLinks';
 
-const ICON: Record<MediaAction, typeof Captions> = { subtitle: Captions, transcript: FileText, podcast: Mic };
+const ICON: Record<MediaAction, typeof Captions> = { short: Clapperboard, subtitle: Captions, transcript: FileText, podcast: Mic };
 
 async function getRun(runId: string): Promise<RunMeta | null> {
   try {
@@ -21,17 +21,9 @@ async function getRun(runId: string): Promise<RunMeta | null> {
   }
 }
 
-/** Slack 里直接传的文件：先从翻译服务拿下来，再作为附件交给 Agent */
-async function slackFile(link: MediaLink): Promise<File> {
-  const response = await fetch(`/api/slack-inbox/files/${link.file_id}?download=true`);
-  if (!response.ok) throw new Error(`没拿到 Slack 里的文件（${response.status}）`);
-  const blob = await response.blob();
-  return new File([blob], link.label || `${link.file_id}`, { type: blob.type });
-}
-
 /**
  * thread 里贴了 YouTube / 播客链接，或者直接传了音视频文件：
- * 视频「加中英字幕」（字幕 Agent）/「做中文播客」（播客 Agent）；播客和音频「双语文稿」/「做中文播客」。
+ * Slack 里传的视频「中文字幕+文案」（发小红书 / 视频号）或「加中英字幕」；YouTube「加中英字幕」（字幕 Agent）/「做中文播客」（播客 Agent）；播客和音频「双语文稿」/「做中文播客」。
  * 点了在 Claude 页开一个任务（等确认 10 分钟没人回会按推荐方案继续），记到这个 thread 上，跳到 Claude 页看。
  * 开过的任务在按钮位置显示「进行中 / 等你确认 / 已完成」，点了打开那段对话。
  */
@@ -66,23 +58,12 @@ export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
     const key = `${link.url ?? link.file_id}:${action}`;
     setBusy(key);
     try {
-      const task = mediaTask(link, action);
-      const files = link.file_id ? [await slackFile(link)] : [];
-      const run = await startRun({ ...task, files, autoReplyMinutes: AUTO_REPLY_MINUTES });
-      try {
-        await slackInboxApi.addMediaRun(channelId, threadTs, {
-          run_id: run.id, action, target: link.url ?? link.file_id ?? '', label: link.label,
-        });
-        void queryClient.invalidateQueries({ queryKey: recordsKey });
-      } catch {
-        // 记不上只影响 Slack 里显示进度，任务已经开了
-      }
-      toast.success(`已交给${task.skill === 'podcast-cn-dubber' ? '播客' : '字幕'} Agent：${link.label}`);
-      navigate(`/skills?run=${run.id}`);
+      const runId = await startMediaRun(link, action, channelId, threadTs);
+      void queryClient.invalidateQueries({ queryKey: recordsKey });
+      toast.success(`已交给${action === 'podcast' ? '播客' : '字幕'} Agent：${link.label}`);
+      navigate(`/skills?run=${runId}`);
     } catch (error) {
-      toast.error(error instanceof ApiErrorWrapper && error.status === 401
-        ? '先去 Claude 页登录一次（只需一次）'
-        : `没能开始：${error instanceof Error ? error.message : '请重试'}`);
+      toast.error(mediaRunError(error));
     } finally {
       setBusy(null);
     }
@@ -102,7 +83,7 @@ export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
         const mine = (records.data ?? []).filter(record => record.target === target);
         return (
           <span key={target} className="inline-flex max-w-full flex-wrap items-center gap-1">
-            {actionsFor(link.kind).map(action => {
+            {actionsFor(link).map(action => {
               const record = [...mine].reverse().find(item => item.action === action);
               const Icon = ICON[action];
               if (record) {

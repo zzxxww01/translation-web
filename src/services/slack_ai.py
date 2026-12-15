@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
 from src.prompts import get_prompt_manager
+from src.services.repost_queue import parse_suggestion
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,8 @@ def parse_extraction(data: Any, allowed_images: Sequence[str]) -> Dict[str, Any]
         "message_ids": _ints(data.get("message_ids")),
         "image_ids": images if has_post else [],
         "candidates": candidates[:2],
+        # 「待搬运」建议：适不适合搬到国内平台
+        "repost": parse_suggestion(data.get("repost")),
     }
 
 

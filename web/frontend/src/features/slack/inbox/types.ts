@@ -164,6 +164,45 @@ export interface SlackDraftBadge {
   sent_auto?: boolean;
   /** 建议发送时间（上海时间）；没提到时没有 */
   send_time?: SendTime | null;
+  /** 「待搬运」：适不适合搬到国内平台的建议 */
+  repost?: RepostSuggestion | null;
+}
+
+/** post 发 / english 发英文原文配图就行 / skip 不建议搬 */
+export interface RepostSuggestion {
+  verdict: 'post' | 'english' | 'skip';
+  reason: string;
+}
+
+/** waiting 等作者贴完 / queued 排队等后台翻 / running 正在翻 / ready 翻好了 / failed 没翻出来 /
+ * no_post 没有要发的 / sent 已发 / skipped 跳过 */
+export type RepostState = 'waiting' | 'queued' | 'running' | 'ready' | 'failed' | 'no_post' | 'sent' | 'skipped';
+
+/** 「待搬运」清单的一条：频道里的一个新帖 */
+export interface RepostItem {
+  channel_id: string;
+  channel_name: string;
+  thread_ts: string;
+  author: string;
+  title: string;
+  text: string;
+  reply_count: number;
+  latest_ts: string;
+  permalink: string;
+  image_count: number;
+  first_image: string | null;
+  media_links: NonNullable<SlackTodo['media_links']>;
+  state: RepostState;
+  done: boolean;
+  draft: SlackDraftBadge | null;
+  suggestion: RepostSuggestion | null;
+}
+
+export interface RepostQueue {
+  items: RepostItem[];
+  auto: boolean;
+  channels: string[];
+  days: number;
 }
 
 /** 我的待办里的一件事 */
@@ -196,6 +235,9 @@ export interface SlackTodos {
 export interface SlackSettings {
   /** 有人在 thread 里直接 @我 时自动把帖子翻好 */
   auto_translate_mentions: boolean;
+  /** 「待搬运」频道里每个新帖都在后台翻好 */
+  auto_translate_repost?: boolean;
+  repost_channels?: string[];
 }
 
 /** 私信回复面板：每次生成 / 调整记一组 */

@@ -1,6 +1,7 @@
 """翻译稿（翻译记录）存储、Slack 帖子流程（提取 → 翻译 → 标题）、@我 自动翻译、我的待办接口。"""
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from src.api.middleware import register_error_handlers
 from src.api.routers import post_drafts as drafts_router
 from src.api.routers import slack_inbox as slack_router
+from src.services import repost_queue
 from src.services.post_drafts import DraftError, PostDraftStore, slack_draft_id
 
 CID = "C07BZ1KFT29"
@@ -134,6 +136,14 @@ class FakeInbox:
     def direct_mention_threads(self):
         return self.threads
 
+    posts = []
+
+    def conversations(self):
+        return [{"id": CID, "name": "social-media-posts-and-media"}]
+
+    def channel_posts(self, channel_id, since):
+        return [p for p in self.posts if float(p["thread_ts"]) >= since]
+
 
 class FakeAI:
     def __init__(self, has_post=True):
@@ -148,7 +158,8 @@ class FakeAI:
                 "message_ids": [3], "image_ids": ["F0000002"],
                 "candidates": [{"label": "第一版", "source_text": "old", "message_ids": [2], "image_ids": []}],
                 "send_time": None if instruction else
-                {"text": "post tmw 9am", "message_id": 3, "date": "2026-11-29", "time": "09:00", "tz": None}}
+                {"text": "post tmw 9am", "message_id": 3, "date": "2026-11-29", "time": "09:00", "tz": None},
+                "repost": {"verdict": "post", "reason": "行业数据"}}
 
 
 @pytest.fixture
@@ -216,6 +227,53 @@ def test_auto_translate_runs_once_per_thread(env):
 def test_auto_translate_respects_setting(env, monkeypatch):
     monkeypatch.setattr(drafts_router, "read_slack_settings", lambda: {"auto_translate_mentions": False})
     assert run(drafts_router.auto_translate_once({})) == 0 and env.calls["translate"] == 0
+
+
+def _post(ts, **extra):
+    return {"channel_id": CID, "thread_ts": ts, "author": "Daksh", "title": "AI racks", "text": "AI racks",
+            "reply_count": 0, "latest_ts": ts, "permalink": "https://p", "image_count": 0, "first_image": None,
+            "media_links": [], **extra}
+
+
+def _ts(ago_s):
+    return f"{time.time() - ago_s:.6f}"
+
+
+def test_auto_translate_repost_channel_posts(env, monkeypatch):
+    """「待搬运」：频道里发出 15 分钟以上的新帖都自动翻，每轮最多 3 个，旧的先翻；刚发的、跳过的不翻。"""
+    monkeypatch.setattr(drafts_router, "read_slack_settings",
+                        lambda: {"auto_translate_mentions": False, "auto_translate_repost": True, "repost_channels": [CID]})
+    monkeypatch.setattr(drafts_router, "_skips_path", lambda: env.store.root.parent / "skips.json")
+    env.inbox.posts = [_post(_ts(60)), *[_post(_ts(3600 * (n + 1))) for n in range(4)]]
+    repost_queue.set_skipped(env.store.root.parent / "skips.json", CID, env.inbox.posts[4]["thread_ts"], True)
+    attempts = {}
+    assert run(drafts_router.auto_translate_once(attempts)) == 3
+    done = {d["slack"]["thread_ts"] for d in env.store._all()}
+    assert done == {p["thread_ts"] for p in env.inbox.posts[1:4]}
+    assert run(drafts_router.auto_translate_once(attempts)) == 0  # 刚发的还在等、跳过的不翻
+
+
+def test_repost_queue_route_states_and_skip(env, monkeypatch):
+    monkeypatch.setattr(drafts_router, "read_slack_settings",
+                        lambda: {"auto_translate_repost": True, "repost_channels": [CID]})
+    monkeypatch.setattr(drafts_router, "_skips_path", lambda: env.store.root.parent / "skips.json")
+    fresh, translated, skipped = _ts(60), _ts(7200), _ts(9000)
+    env.inbox.posts = [_post(fresh), _post(translated), _post(skipped)]
+    run(drafts_router.run_slack_pipeline(CID, translated))
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(drafts_router.router, prefix="/api")
+    with TestClient(app) as client:
+        assert client.put(f"/api/post-drafts/repost-queue/{CID}/{skipped}/skip", json={"skipped": True}).json()["skipped"]
+        assert client.put(f"/api/post-drafts/repost-queue/{CID}/bad/skip", json={"skipped": True}).status_code == 400
+        data = client.get("/api/post-drafts/repost-queue").json()
+        assert data["auto"] is True and data["channels"] == [CID]
+        states = {i["thread_ts"]: i["state"] for i in data["items"]}
+        assert states == {fresh: "waiting", translated: "ready", skipped: "skipped"}
+        item = next(i for i in data["items"] if i["thread_ts"] == translated)
+        assert item["suggestion"] == {"verdict": "post", "reason": "行业数据"} and item["channel_name"]
+        client.put(f"/api/post-drafts/repost-queue/{CID}/{skipped}/skip", json={"skipped": False})
+        assert {i["thread_ts"]: i["state"] for i in client.get("/api/post-drafts/repost-queue").json()["items"]}[skipped] == "queued"
 
 
 def test_draft_routes_round_trip(env):
@@ -286,10 +344,12 @@ def test_settings_round_trip(monkeypatch, tmp_path):
     app = FastAPI()
     app.include_router(slack_router.router, prefix="/api")
     with TestClient(app) as client:
-        assert client.get("/api/slack-inbox/settings").json() == {"auto_translate_mentions": True}
+        defaults = {"auto_translate_mentions": True, "auto_translate_repost": True, "repost_channels": [CID]}
+        assert client.get("/api/slack-inbox/settings").json() == defaults
         assert client.put("/api/slack-inbox/settings", json={"auto_translate_mentions": False}).json() == {
-            "auto_translate_mentions": False}
-        assert client.get("/api/slack-inbox/settings").json() == {"auto_translate_mentions": False}
+            **defaults, "auto_translate_mentions": False}
+        assert client.get("/api/slack-inbox/settings").json()["auto_translate_mentions"] is False
+        assert client.put("/api/slack-inbox/settings", json={"repost_channels": ["bad"]}).status_code == 422
         assert client.get("/api/slack-inbox/conversations/D0A7WQCA8NP/reply-state").json() == {"state": None}
         client.put("/api/slack-inbox/conversations/D0A7WQCA8NP/reply-state", json={"state": {"groups": [1]}})
         assert client.get("/api/slack-inbox/conversations/D0A7WQCA8NP/reply-state").json() == {"state": {"groups": [1]}}
