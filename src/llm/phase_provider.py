@@ -5,14 +5,17 @@ import math
 
 
 def phase_provider(provider, config: dict):
-    options = {key: config[key] for key in ("temperature", "max_tokens", "timeout") if key in config}
+    options = {key: config[key] for key in ("temperature", "max_tokens", "timeout", "total_timeout") if key in config}
     if "temperature" in options:
         value = options["temperature"]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 2:
             raise ValueError("Phase temperature must be finite and between 0 and 2")
     from .execution_context import positive_timeout, positive_token_limit
-    if "timeout" in options:
-        positive_timeout(options["timeout"])
+    for key in ("timeout", "total_timeout"):
+        if key in options:
+            positive_timeout(options[key])
+    if "total_timeout" in options and "timeout" in options and options["total_timeout"] < options["timeout"]:
+        raise ValueError("Phase total_timeout must not be shorter than its per-attempt timeout")
     if "max_tokens" in options:
         positive_token_limit(options["max_tokens"])
     # Test doubles and plugins without a generation seam still work. Their

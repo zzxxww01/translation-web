@@ -14,3 +14,8 @@ fast:
   all_phases: {model: gemini-4-hydrogen, temperature: 0.5}
 premium:
   all_phases: {model: gemini-4-neon, temperature: 0.3}
+# 按阶段的调用预算，不随模型 / 档位 / 手动选的模型变（2026-12-15）：
+# 长文整章审校（反思 + 定点修订）单次常超过 100 秒，模型默认的 120 秒整体预算会让重试只剩十几秒。
+# timeout = 每次尝试上限，total_timeout = 含重试的整体上限。
+phase_budgets:
+  phase2_refine: {timeout: 180, total_timeout: 360}
