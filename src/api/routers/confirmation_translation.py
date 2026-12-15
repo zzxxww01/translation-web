@@ -806,6 +806,18 @@ async def get_translation_status(
         raise BadRequestException(detail=f"Failed to get status: {str(e)}") from e
 
 
+@router.get("/{project_id}/review-gaps")
+async def get_review_gaps(project_id: str, pm: ProjectManagerDep):
+    """只有初译、没审校完的章节（审校出错 / 超时退回初译的）。工作台据此提示「重审这几章」。"""
+    from src.services.review_gaps import review_gaps
+
+    try:
+        sections = await run_blocking(pm.get_sections, project_id)
+    except FileNotFoundError as exc:
+        raise NotFoundException(detail="Project not found") from exc
+    return review_gaps(sections)
+
+
 @router.post("/{project_id}/translation-cancel")
 @limiter.limit("20/minute")
 async def cancel_translation(

@@ -50,6 +50,17 @@ export interface LatestConsistencyReportResponse {
   message?: string;
 }
 
+export interface ReviewGapSection {
+  section_id: string;
+  title: string;
+  paragraphs: number;
+}
+
+export interface ReviewGaps {
+  unreviewed_sections: ReviewGapSection[];
+  manual_review_sections: ReviewGapSection[];
+}
+
 /** 本次运行覆盖已有译文的范围。resume=只补未译段落（默认）。 */
 export type RetranslateOption =
   | { scope: 'resume' }
@@ -268,6 +279,10 @@ export const documentApi = {
       manual_review_count: number;
       issues: ConsistencyIssue[];
     }>(`/projects/${projectId}/consistency-review`),
+
+  /** 只有初译、没审校完的章节（审校出错 / 超时退回初译的）；审校跑完但仍有问题的另列 */
+  getReviewGaps: (projectId: string) =>
+    apiClient.get<ReviewGaps>(`/projects/${projectId}/review-gaps`),
 
   getTranslationStatus: (projectId: string) =>
     apiClient.get<TranslationStatus>(`/projects/${projectId}/translation-status`),

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from src.core.project import ProjectListSummary, ProjectManager
-from src.services import article_primary, article_sent
+from src.services import article_primary, article_sent, article_slack_source
 from src.services.substack_library import LibraryPost, SubstackLibrary, make_llm_digest_fn
 from src.services.substack_service import (
     SubstackClient,
@@ -100,9 +100,32 @@ class SubstackSyncResult(BaseModel):
     total: int
 
 
+class SlackSourceRequest(BaseModel):
+    """从 Slack 页导入时带上来源 thread，工作台据此跳回去。"""
+    channel_id: str = Field(..., max_length=20)
+    thread_ts: str = Field(..., max_length=24)
+    channel_name: str = Field("", max_length=80)
+
+
 class SubstackImportRequest(BaseModel):
     url: str = Field(..., min_length=1, max_length=2000)
     name: Optional[str] = Field(None, max_length=200)
+    slack: Optional[SlackSourceRequest] = None
+
+
+class ArticleLookupRequest(BaseModel):
+    urls: List[str] = Field(..., min_length=1, max_length=10)
+
+
+class ArticleLookupItem(BaseModel):
+    url: str
+    project_id: Optional[str] = None
+    status: ArticleStatus = "not_imported"
+    progress: int = 0
+
+
+class ArticleLookupResponse(BaseModel):
+    items: List[ArticleLookupItem]
 
 
 class SubstackImportResponse(BaseModel):
@@ -297,6 +320,36 @@ async def sync_articles(
     return SubstackSyncResult(added=added, total=library.count())
 
 
+@router.post("/lookup", response_model=ArticleLookupResponse)
+@limiter.limit("60/minute")
+async def lookup_articles(request: Request, body: ArticleLookupRequest, pm: ProjectManagerDep):
+    """Slack 里贴的文章链接导入过没有、翻到哪了（不联网，只查本地项目）。"""
+    def lookup() -> List[ArticleLookupItem]:
+        imported, variants = _imported_projects(pm)
+        items = []
+        for url in body.urls:
+            try:
+                key = article_key(normalize_article_url(url))
+            except SubstackError:
+                key = None
+            project = imported.get(key or "")
+            if project is None:
+                items.append(ArticleLookupItem(url=url))
+                continue
+            status, progress, _sent_at = article_state(pm, project, variants.get(project.id, []))
+            items.append(ArticleLookupItem(url=url, project_id=None if status == "not_imported" else project.id,
+                                           status=status, progress=progress))
+        return items
+
+    return ArticleLookupResponse(items=await run_blocking(lookup))
+
+
+@router.get("/projects/{project_id}/slack-source")
+async def project_slack_source(project_id: str, pm: ProjectManagerDep):
+    """这篇是从哪个 Slack thread 导入的；没有就是 null。"""
+    return {"slack": await run_blocking(article_slack_source.read, pm, project_id)}
+
+
 @router.post("/import", response_model=SubstackImportResponse)
 @limiter.limit("20/minute")
 async def import_article(
@@ -306,6 +359,9 @@ async def import_article(
     client: SubstackClientDep,
 ):
     project, already_imported = await import_substack_article(pm, client, body.url, body.name)
+    if body.slack is not None and article_slack_source.valid(body.slack.channel_id, body.slack.thread_ts):
+        await run_blocking(article_slack_source.remember, pm, project.id, body.slack.channel_id,
+                           body.slack.thread_ts, body.slack.channel_name)
     return SubstackImportResponse(project=_build_project_response(project), already_imported=already_imported)
 
 

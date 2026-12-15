@@ -38,6 +38,12 @@ class ModelConfig:
         Returns:
             dict with keys: model, temperature, description
         """
+        config = dict(self._resolve_phase(phase, model_override, profile))
+        # 按阶段的调用预算（timeout / total_timeout）不随模型、档位变：手动选了哪个模型都生效
+        config.update(self.config.get("phase_budgets", {}).get(phase, {}))
+        return config
+
+    def _resolve_phase(self, phase: str, model_override: Optional[str], profile: str) -> dict:
         # User override takes precedence
         if model_override:
             if model_override in self.config.get("model_overrides", {}):
@@ -69,7 +75,7 @@ class ModelConfig:
 
     def get_available_profiles(self) -> list[str]:
         """Get list of available configuration profiles."""
-        return [k for k in self.config.keys() if k != "model_overrides"]
+        return [k for k in self.config.keys() if k not in ("model_overrides", "phase_budgets")]
 
 
 # Global instance

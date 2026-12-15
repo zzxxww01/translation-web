@@ -31,6 +31,7 @@ import { PaneGrid, type PaneColumn } from './PaneGrid';
 import { SaveStatus } from './SaveStatus';
 import { StatusLine } from './StatusLine';
 import { TrackDrawer, type DrawerState } from './TrackDrawer';
+import { SlackSourceLink } from '@/features/document/components/SlackSourceLink';
 import { AddAgentPopover, RetranslatePopover } from './TranslatePopovers';
 import { ModelSelector } from '@/components/ModelSelector';
 import { IconAction, PlainLine, VersionName } from './VersionHeader';
@@ -661,6 +662,8 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
           exportNotice={exportNotice} sent={data.sent ?? null} onSetSent={sent => void setSent(sent)} sentBusy={sentBusy}
           onImmersive={enterImmersive} legacyHref={`/document/${project.id}`} originalUrl={project.original_url} />
       )}
+      {/* 从 Slack thread 里点「翻译长文 / Claude 精翻」导入的：一点回到原 thread */}
+      {!immersive && <SlackSourceLink projectId={project.id} className="mx-4 mt-2 w-auto max-w-sm shrink-0 self-start" />}
 
       {isMobile && (
         <div className="mx-4 my-2.5 grid shrink-0 grid-cols-3 gap-0.5 rounded-full bg-bg-inset p-[3px] text-[13px]" role="tablist" aria-label="切换栏">

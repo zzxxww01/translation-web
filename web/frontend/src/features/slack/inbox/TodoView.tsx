@@ -54,7 +54,10 @@ function TodoCard({ item, onOpen, onTranslate }: {
             {item.kind === 'dm' ? '打开私信' : '打开帖子'}
           </button>
           {/* 让翻博客 / 长文的：直接导入长文翻译，不用先进帖子翻译模式 */}
-          {!!item.article_links?.length && <ArticleImportButtons links={item.article_links} size="sm" />}
+          {!!item.article_links?.length && (
+            <ArticleImportButtons links={item.article_links} size="sm"
+              source={item.thread_ts ? { channel_id: item.channel_id, thread_ts: item.thread_ts, channel_name: item.channel_name } : undefined} />
+          )}
           {item.kind === 'mention' && item.thread_ts && (
             <button
               type="button"

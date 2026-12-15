@@ -288,6 +288,10 @@ class ProviderAdapter:
             for option in ("max_tokens", "timeout"):
                 if option in phase:
                     kwargs.setdefault(option, phase[option])
+            # 阶段给了整体预算（长文审校）：timeout 是每次尝试的上限，重试另有时间
+            if "total_timeout" in phase and kwargs.get("timeout") is not None:
+                kwargs.setdefault("total_timeout", phase["total_timeout"])
+                kwargs["_phase_attempt_timeout"] = True
             target = adapter
             if model and model not in (adapter.model_alias, adapter.attempt_plan[0].model.real_model):
                 target = get_provider_adapter(model)
@@ -333,6 +337,7 @@ class ProviderAdapter:
         # Caller/provider retry settings must not multiply the adapter budget.
         provider_kwargs.pop("max_retries", None)
         provider_kwargs.pop("_single_attempt", None)
+        phase_attempt_timeout = bool(provider_kwargs.pop("_phase_attempt_timeout", False))
 
         # 更新统计
         _fallback_stats["total_requests"] += 1
@@ -374,6 +379,9 @@ class ProviderAdapter:
                 # per-attempt cap. Legacy callers retain their existing behavior.
                 if total_timeout is not None and timeout is not None:
                     route_timeout = min(runtime.get("timeout") or timeout, timeout)
+                    # 阶段预算明确要求更长的单次上限（长文整章审校）时，以阶段为准
+                    if phase_attempt_timeout:
+                        route_timeout = timeout
                 with route_scope(attempt.provider.provider_id, getattr(attempt.provider, "rate_limit", None)):
                     result = provider.generate(
                         prompt=prompt,
