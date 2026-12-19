@@ -114,3 +114,19 @@ def test_redundant_power_annotation_is_deferred_to_human():
     warning = review(sample(), [row])["rows"][0]
     assert warning["after"] == row["text"]
     assert "重复括注" in warning["issues"][0]
+
+
+def test_user_text_copied_into_another_version_stays_protected():
+    from types import SimpleNamespace
+    from src.api.routers.workbench import _protected_targets
+
+    def paragraph(text, manual=False):
+        return SimpleNamespace(confirmed=text if manual else None,
+                               best_translation_text=lambda: text, element_type="p")
+
+    assert _protected_targets({
+        "initial": paragraph("保留这一段", True),
+        "new": paragraph("保留这一段"),
+        "other": paragraph("不同的稿件"),
+        "missing": None,
+    }) == ["initial", "new"]

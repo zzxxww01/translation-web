@@ -114,6 +114,12 @@ def _paragraph_text(paragraph) -> Optional[str]:
     return paragraph.best_translation_text() or None
 
 
+def _protected_targets(editions) -> list[str]:
+    confirmed = {p.confirmed for p in editions.values() if p and p.confirmed}
+    return [target for target, p in editions.items()
+            if p and (p.confirmed or (confirmed and _paragraph_text(p) in confirmed))]
+
+
 def _build_rows(project_id: str, sections: List[Section], variants: Dict[str, List[Section]]) -> List[Dict[str, Any]]:
     variant_index = {
         vid: {s.section_id: s for s in v_sections} for vid, v_sections in variants.items()
@@ -141,6 +147,12 @@ def _build_rows(project_id: str, sections: List[Section], variants: Dict[str, Li
                 match = paragraphs.get(paragraph.id)
                 alt[vid] = _paragraph_text(match) if match else None
             is_image = paragraph.element_type == ElementType.IMAGE
+            # A newly imported edition can carry a paragraph approved in a
+            # previous edition. Protect that exact text in every edition.
+            editions = {project_id: paragraph, **{
+                vid: parts.get(paragraph.id) for vid, parts in twin_paragraphs.items()
+            }}
+            protected = _protected_targets(editions) if not is_image else []
             rows.append({
                 "key": f"{section.section_id}/{paragraph.id}",  # 段落 id 只在章节内唯一
                 "kind": paragraph.element_type.value,
@@ -151,9 +163,7 @@ def _build_rows(project_id: str, sections: List[Section], variants: Dict[str, Li
                 "block": paragraph.parent_block_id,  # 导入时拆开的长段，几行同属原文一段
                 "source": paragraph.source,
                 "image": _project_asset_url(project_id, paragraph.source) if is_image else None,
-                "manual_targets": [target for target, item in [(project_id, paragraph), *(
-                    (vid, parts.get(paragraph.id)) for vid, parts in twin_paragraphs.items()
-                )] if item and item.confirmed],
+                "manual_targets": protected,
                 "web": _paragraph_text(paragraph),
                 "alt": alt,
             })
