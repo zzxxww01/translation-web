@@ -69,7 +69,7 @@ class SlackSource:
     def __init__(self, inbox):
         self.inbox = inbox
 
-    def incoming(self):
+    def incoming(self, *, picker=False):
         """Recent channel media including intermediate replies, without fetching files or exposing DM text."""
         channels = {c["id"]: c["name"] for c in self.inbox.conversations() if c["kind"] in ("channel", "private")}
         items = []
@@ -84,12 +84,19 @@ class SlackSource:
                 continue
             normalized = self.inbox.normalize_message(cid, msg)
             files = {f["id"]: f for f in normalized["files"]}
-            for link in media_links([normalized]):
+            links = media_links([normalized])
+            if picker:
+                links.extend(dict(file_id=f["id"], kind="script", label=f["name"])
+                             for f in files.values() if f["name"].lower().endswith((".srt", ".txt", ".vtt", ".md")))
+            for link in links:
                 target = link.get("file_id") or link["url"]
                 version = files.get(target, {}).get("version", target)
-                if (target, version) in seen:
+                # Search can show the same file in each discussion. The main list
+                # shows one row per source revision regardless of reposts.
+                key = (cid, thread, target, version) if picker else (target, version)
+                if key in seen:
                     continue
-                seen.add((target, version))
+                seen.add(key)
                 items.append(dict(channel=cid, name=channels[cid], thread=thread, target=target,
                                   label=link["label"], kind=link["kind"], version=version, at=float(msg["ts"])))
         return items

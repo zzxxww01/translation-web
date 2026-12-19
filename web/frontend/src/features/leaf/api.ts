@@ -38,6 +38,7 @@ export type Job = {
 };
 type Note = { author: string; ts: string; text: string; files: string[]; link: string; flag: string };
 export type Project = {
+  delivery_version?: string;
   id: string;
   title: string;
   primary: string;
@@ -63,7 +64,33 @@ export type Project = {
   history: { rev?: number }[];
   publications: Record<string, { at: number; version: string; url: string }>;
 };
-export type Board = { projects: Record<string, Project>; assets: Record<string, Asset> };
+export type DeliveryStage = 'review' | 'ready' | 'returned' | 'delivered';
+export type DeliveryEvent = {
+  stage: DeliveryStage;
+  at: number;
+  action: string;
+  note: string;
+  version: string;
+};
+export type RecordEntry = DeliveryEvent & {
+  title: string;
+  kind: Subject['kind'];
+  seq: number;
+  events: DeliveryEvent[];
+};
+export type DeliveryMap = Record<string, RecordEntry>;
+export type Subject = {
+  kind: 'article' | 'post' | 'project' | 'job';
+  item: string;
+  version: string;
+  project?: string;
+};
+export type Board = {
+  deliveries?: DeliveryMap;
+  translations?: Record<string, string>;
+  projects: Record<string, Project>;
+  assets: Record<string, Asset>;
+};
 export const list = () => apiClient.get<Board>('/leaf', { retry: false });
 export const change = (body: object) =>
   apiClient.post<{ project: string; job?: string }>('/leaf', body, { retry: false, timeout: 60000 });

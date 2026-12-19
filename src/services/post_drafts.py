@@ -94,6 +94,7 @@ def summarize(doc: Dict[str, Any]) -> Dict[str, Any]:
     slack = doc.get("slack")
     return {
         "id": doc["id"],
+        "rev": doc.get("rev", 0),
         "source": doc["source"],
         "status": doc.get("status", "draft"),
         **sent_view(doc),

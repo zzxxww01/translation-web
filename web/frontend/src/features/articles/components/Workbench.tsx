@@ -321,7 +321,13 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
         notify(how === 'wechat' ? '已复制，可粘到公众号' : '已复制全文');
         // 复制了不等于发了，不自动标；顺手问一句
         if (!data.sent) {
-          toast.info('发出去之后可以标记已发送', { action: { label: '标记已发送', onClick: () => void setSent(true) }, duration: 8000 });
+          // 顶栏右侧还要继续切换导出格式。提示放在底部，避免盖住导出菜单。
+          toast.info('发出去之后可以标记已发送', {
+            id: 'article-sent-reminder-' + primary.id,
+            position: 'bottom-center',
+            action: { label: '标记已发送', onClick: () => void setSent(true) },
+            duration: 8000,
+          });
         }
       },
       error => {

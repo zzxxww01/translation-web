@@ -287,3 +287,15 @@ def test_translation_summary_retries_when_section_changes_during_cold_scan(
     assert calls == 2
     assert summary.translated_paragraphs == 1
     assert summary.translated_sections == 1
+
+
+def test_delivery_version_is_only_serialized_for_workbench(tmp_path):
+    import asyncio
+    from src.api.routers.projects_management import list_projects
+
+    manager = ProjectManager(projects_path=str(tmp_path / "projects"))
+    _write_meta(manager, "sample", title="Review", created_at="2026-01-01T00:00:00")
+    old = asyncio.run(list_projects(manager))[0].model_dump()
+    desk = asyncio.run(list_projects(manager, with_delivery=True))[0].model_dump()
+    assert desk.pop("delivery_version")
+    assert old == desk

@@ -20,7 +20,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useProjects } from '../articles/hooks';
+import type { Project as Article } from '@/shared/types';
 import { draftsApi } from '../post/drafts';
 import { useRuns } from '../skills/hooks';
 import { apiClient } from '@/shared/api/client';
@@ -36,6 +36,8 @@ import {
   type Task,
 } from './queue';
 import type { Board } from './api';
+import { Delivery, DeliveryHistory } from './Delivery';
+import { filters } from './workflow';
 import { StudioArt } from './StudioArt';
 import './desk.css';
 
@@ -46,7 +48,11 @@ const date = new Intl.DateTimeFormat('zh-CN', {
   weekday: 'short',
   timeZone: 'Asia/Shanghai',
 });
-const stamp = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', timeZone: 'Asia/Shanghai' });
+const stamp = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  timeZone: 'Asia/Shanghai',
+});
 const clock = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
   minute: '2-digit',
@@ -115,7 +121,13 @@ export function Desk({
     staleTime: 30000,
     refetchInterval: 60000,
   });
-  const articles = useProjects(!media);
+  const articles = useQuery({
+    queryKey: ['articles', 'projects', 'delivery'],
+    queryFn: () => apiClient.get<Article[]>('/projects?with_delivery=true'),
+    enabled: !media,
+    staleTime: 15000,
+    refetchInterval: 30000,
+  });
   const agents = useRuns(true);
   const activity = useQuery({
     queryKey: ['leaf-incoming'],
@@ -125,22 +137,28 @@ export function Desk({
     retry: false,
   });
   const jobs = agents.data ?? [];
-  const queue = tasks(board, media ? [] : (drafts.data?.items ?? []), media ? [] : (articles.data ?? []), jobs);
+  const queue = tasks(
+    board,
+    media ? [] : (drafts.data?.items ?? []),
+    media ? [] : (articles.data ?? []),
+    jobs,
+  );
   const incoming = sources(activity.data?.items ?? [], board);
   const projects = queue.filter((t) => t.kind === '音视频');
   const rows = media ? [...projects, ...incoming] : [...queue, ...incoming];
   const tabs = media ? ['全部', '项目', '视频', '音频'] : ['全部', '帖子', '文章', '音视频', 'Agent'];
   const tab = tabs.includes(params.get('tab') || '') ? params.get('tab')! : '全部';
-  const stages = Array.from(new Set(rows.map((t) => t.stage)));
+  const stages = Array.from(new Set([...filters, ...rows.flatMap((t) => [t.stage, ...(t.steps || [])])]));
+  const hasStage = (t: Task, key: string) => !key || t.stage === key || t.steps?.some((s) => s === key);
   const stage = params.get('stage') || '';
   const matches = (t: Task, key: string) =>
     key === '全部' || (media ? (key === '项目' ? !!t.project : t.group === key) : t.kind === key);
-  const visible = rows.filter(
+  const candidates = rows.filter(
     (t) =>
       matches(t, tab) &&
-      (!stage || t.stage === stage) &&
       [t.title, t.info, t.kind, t.label].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
   );
+  const visible = candidates.filter((t) => hasStage(t, stage));
   const reset = () => {
     find('');
     set({}, { replace: true });
@@ -219,7 +237,11 @@ export function Desk({
                 <ListFilter size={16} />
                 <span>{stage || '状态'}</span>
                 <ChevronDown size={13} />
-                <select aria-label="按状态筛选" value={stage} onChange={(e) => update('stage', e.target.value)}>
+                <select
+                  aria-label="按状态筛选"
+                  value={stage}
+                  onChange={(e) => update('stage', e.target.value)}
+                >
                   <option value="">所有状态</option>
                   {Array.from(new Set([...stages, ...(stage ? [stage] : [])])).map((s) => (
                     <option key={s}>{s}</option>
@@ -233,6 +255,18 @@ export function Desk({
               <button key={t} onClick={() => update('tab', t)} aria-pressed={tab === t}>
                 {t}
                 <small>{rows.filter((row) => matches(row, t)).length}</small>
+              </button>
+            ))}
+          </div>
+          <div className="desk-flow" role="group" aria-label="进度与交付">
+            {filters.map((k) => (
+              <button
+                key={k}
+                aria-pressed={stage === k}
+                onClick={() => update('stage', stage === k ? '' : k)}
+              >
+                {k}
+                <strong>{candidates.filter((t) => hasStage(t, k)).length}</strong>
               </button>
             ))}
           </div>
@@ -261,6 +295,9 @@ export function Desk({
                   </time>
                   <ChevronRight size={15} className="row-arrow" />
                 </Link>
+                {t.subject && (
+                  <Delivery compact entries={board?.deliveries} subject={t.subject} title={t.title} />
+                )}
                 {t.collect && (
                   <button
                     className="add-topic"
@@ -367,6 +404,7 @@ export function Desk({
               {attention} 项需要留意 <ArrowRight size={15} />
             </button>
           )}
+          <DeliveryHistory entries={board?.deliveries} media={media} />
           <Link className="history-link" to="/post">
             历史待核实 · 翻译记录 <ArrowUpRight size={14} />
           </Link>

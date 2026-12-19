@@ -83,6 +83,7 @@ class ProjectResponse(BaseModel):
     status: str
     progress: dict
     created_at: str
+    delivery_version: Optional[str] = Field(None, exclude_if=lambda value: value is None)
     sent_at: Optional[str] = None  # 标记已发送的时间（只有项目列表填）
 
 

@@ -377,3 +377,80 @@ def test_silent_video_and_cached_pause(ws, monkeypatch):
     ws.tick()
     assert p["jobs"][0]["state"] == "failed" and "未识别到人声" in p["jobs"][0]["error"]
     assert not ws.client.calls
+
+
+def test_picker_keeps_reposts_and_scripts_without_polluting_media_list(ws):
+    inbox = ws.sources["slack"].inbox
+    inbox.conversations = lambda: [dict(id=C, name="team", kind="channel")]
+    inbox.normalize_message = lambda c, m: m
+    inbox.db = SimpleNamespace(messages_in=lambda *args, **kw: [
+        dict(channel_id=C, thread_ts=t, **message(ts=t, files=[attachment(1),
+             dict(id="F123", version="1", name="show.srt", mimetype="text/plain")]))
+        for t in (T, "1797129377.100001")
+    ])
+    incoming = ws.sources["slack"].incoming
+    assert len(incoming()) == 1
+    assert [i["kind"] for i in incoming(picker=True)] == ["video", "script"] * 2
+    assert len({i["thread"] for i in incoming(picker=True)}) == 2
+
+
+def test_delivery_ledger_is_versioned_and_does_not_publish(ws):
+    from src.services.leaf_delivery import Handoff, transition
+    pid = add(ws)["project"]
+    p = ws.data["projects"][pid]
+    p["jobs"].append(dict(id="job1", state="done", files=["talk.mp3"], asset=p["primary"]))
+    def change(action, seq, note=""):
+        return transition(ws, Handoff(kind="job", item="job1", project=pid, version="job1",
+                                      action=action, note=note, seq=seq), None, None)
+    with pytest.raises(ValueError, match="当前状态"):
+        change("deliver", 0)
+    with pytest.raises(ValueError, match="退回原因"):
+        change("return", 0)
+    assert change("return", 0, "章节缺失")["stage"] == "returned"
+    assert change("submit", 1)["stage"] == "review"
+    with pytest.raises(ValueError, match="审核记录"):
+        change("approve", 1)
+    p["hold"] = {"flag": "暂停发布"}
+    with pytest.raises(ValueError, match="原帖"):
+        change("approve", 2)
+    p["hold"] = None
+    assert change("approve", 2)["stage"] == "ready"
+    assert change("deliver", 3, "已交编辑")["stage"] == "delivered"
+    assert not p["publications"] and not ws.client.calls
+    assert len(Workspace(ws.root, Inbox(), Agent()).snapshot()["deliveries"]["job:job1"]["events"]) == 4
+    assert change("reopen", 4)["stage"] == "review"
+    p["jobs"][0]["stale"] = True
+    with pytest.raises(ValueError, match="成品"):
+        change("approve", 5)
+
+
+def test_delivery_changed_text_and_external_records(ws, tmp_path):
+    from src.services.leaf_delivery import Handoff, transition, article_version
+    pid = add(ws, target="")["project"]
+    p = ws.data["projects"][pid]
+    p["body"] = "成稿"
+    v = ws.snapshot()["projects"][pid]["delivery_version"]
+    root = tmp_path / "article"
+    root.mkdir()
+    (root / "meta.json").write_text("{}")
+    pm = SimpleNamespace(_project_dir=lambda _: root)
+    draft = {"rev": 2, "state": {"versions": [{"content": "译文"}]}}
+    def change(kind, version, action="submit", seq=0):
+        req = Handoff(kind=kind, item=pid, action=action, seq=seq, version=version)
+        return transition(ws, req, pm, SimpleNamespace(get=lambda _: draft))
+    change("project", v)
+    p["body"] = "改稿"
+    with pytest.raises(ValueError, match="内容已更新"):
+        change("project", v, "approve", 1)
+    change("post", "2")
+    draft["rev"] = 3
+    with pytest.raises(ValueError, match="内容已更新"):
+        change("post", "2", "approve", 1)
+    assert change("post", "3", seq=1)["stage"] == "review"
+    v = article_version(root)
+    change("article", v)
+    section = root / "sections" / "1"
+    section.mkdir(parents=True)
+    (section / "translation.md").write_text("改稿")
+    with pytest.raises(ValueError, match="内容已更新"):
+        change("article", v, "approve", 1)
