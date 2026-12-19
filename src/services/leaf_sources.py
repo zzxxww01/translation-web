@@ -87,7 +87,7 @@ class SlackSource:
             links = media_links([normalized])
             if picker:
                 links.extend(dict(file_id=f["id"], kind="script", label=f["name"])
-                             for f in files.values() if f["name"].lower().endswith((".srt", ".txt", ".vtt", ".md")))
+                             for f in files.values() if f["name"].lower().endswith((".srt", ".txt", ".vtt", ".md", ".docx")))
             for link in links:
                 target = link.get("file_id") or link["url"]
                 version = files.get(target, {}).get("version", target)
@@ -111,7 +111,7 @@ class SlackSource:
                 items[target] = dict(link, target=target, size=0, version=target, ts=m["ts"])
             for f in m["files"]:
                 key = f["id"]
-                if key not in items and f["name"].lower().endswith((".srt", ".txt", ".vtt", ".md")):
+                if key not in items and f["name"].lower().endswith((".srt", ".txt", ".vtt", ".md", ".docx")):
                     items[key] = dict(target=key, file_id=key, kind="script", label=f["name"], ts=m["ts"])
                 if key in items:
                     items[key].update(size=f["size"], version=f["version"])
