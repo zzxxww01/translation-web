@@ -45,6 +45,14 @@ def snapshot():
     return workspace().snapshot()
 
 
+@router.get("/incoming")
+def incoming():
+    try:
+        return {"items": workspace().sources["slack"].incoming()}
+    except SlackInboxError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
 @router.get("/sources/slack/{channel}/{thread}")
 def choices(channel: str, thread: str):
     try:

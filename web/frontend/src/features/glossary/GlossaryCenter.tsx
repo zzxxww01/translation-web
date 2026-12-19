@@ -1,5 +1,4 @@
 import { TermInsights } from './TermInsights';
-import { PageHeader } from '@/components/layout/PageHeader';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -585,25 +584,7 @@ function GlossaryCenterScope({ projectId, projectTitle, defaultScope = 'global',
   return (
     <div className="min-h-full px-4 pb-12 pt-5 sm:px-8">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-        <PageHeader
-          title="术语库"
-          actions={
-            <>
-              <TermInsights refresh={loadData} />
-              {onBack ? (
-                <Button size="sm" variant="ghost" leftIcon={<ArrowLeft className="h-4 w-4" />} onClick={onBack}>
-                  {projectId ? `回到「${projectLabel}」` : '返回'}
-                </Button>
-              ) : null}
-              {activeScope !== 'effective' && activeScope !== 'rules' && activeScope !== 'recommendations' ? (
-                <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={startCreate}>
-                  新建术语
-                </Button>
-              ) : null}
-            </>
-          }
-        />
-
+        <h1 className="sr-only">术语库</h1>
         <Tabs
           value={activeScope}
           onValueChange={(value: string) => {
@@ -620,34 +601,49 @@ function GlossaryCenterScope({ projectId, projectTitle, defaultScope = 'global',
             changeScope(requested);
           }}
         >
-          <TabsList>
-            {projectId ? (
-              <TabsTrigger value="effective" className="gap-1.5">
-                <Layers3 className="h-4 w-4" />
-                有效术语
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <TabsList>
+              {projectId ? (
+                <TabsTrigger value="effective" className="gap-1.5">
+                  <Layers3 className="h-4 w-4" />
+                  有效术语
+                </TabsTrigger>
+              ) : null}
+              {projectId ? (
+                <TabsTrigger value="project" className="gap-1.5">
+                  <Languages className="h-4 w-4" />
+                  项目术语
+                </TabsTrigger>
+              ) : null}
+              <TabsTrigger value="global" className="gap-1.5">
+                <Globe2 className="h-4 w-4" />
+                全局术语
               </TabsTrigger>
-            ) : null}
-            {projectId ? (
-              <TabsTrigger value="project" className="gap-1.5">
-                <Languages className="h-4 w-4" />
-                项目术语
+              {projectId ? (
+                <TabsTrigger value="recommendations" className="gap-1.5">
+                  <Star className="h-4 w-4" />
+                  推荐提升
+                </TabsTrigger>
+              ) : null}
+              <TabsTrigger value="rules" className="gap-1.5">
+                <ListChecks className="h-4 w-4" />
+                翻译规则
               </TabsTrigger>
-            ) : null}
-            <TabsTrigger value="global" className="gap-1.5">
-              <Globe2 className="h-4 w-4" />
-              全局术语
-            </TabsTrigger>
-            {projectId ? (
-              <TabsTrigger value="recommendations" className="gap-1.5">
-                <Star className="h-4 w-4" />
-                推荐提升
-              </TabsTrigger>
-            ) : null}
-            <TabsTrigger value="rules" className="gap-1.5">
-              <ListChecks className="h-4 w-4" />
-              翻译规则
-            </TabsTrigger>
-          </TabsList>
+            </TabsList>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <TermInsights refresh={loadData} />
+              {onBack ? (
+                <Button size="sm" className="max-w-full" variant="ghost" leftIcon={<ArrowLeft className="h-4 w-4" />} onClick={onBack}>
+                  <span className="truncate">{projectId ? `回到「${projectLabel}」` : '返回'}</span>
+                </Button>
+              ) : null}
+              {activeScope !== 'effective' && activeScope !== 'rules' && activeScope !== 'recommendations' ? (
+                <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={startCreate}>
+                  新建术语
+                </Button>
+              ) : null}
+            </div>
+          </div>
           {/* 这条规则影响翻译结果、页面上又看不出来，所以保留成一行小字 */}
           <p className="mt-3 text-xs leading-relaxed text-text-muted">
             全局术语优先：项目术语只补充全局没有的词；「有效术语」就是翻译时真正会用的那一份。帖子、Slack 和工具箱只用全局术语。

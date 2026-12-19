@@ -82,7 +82,7 @@ const router = createBrowserRouter([
           { path: 'media', element: <LazyPage><Leaf /></LazyPage> },
           {
             index: true,
-            element: <Navigate to="/articles" replace />,
+            element: <Navigate to="/workbench" replace />,
           },
           {
             path: 'document/:projectId/confirmation',

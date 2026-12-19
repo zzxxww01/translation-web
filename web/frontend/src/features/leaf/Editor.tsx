@@ -44,7 +44,7 @@ export function Editor({
   assets: Record<string, Asset>;
   busy: boolean;
   edit: Edit;
-  next: () => void;
+  next?: () => void;
 }) {
   const run: Edit = (body) => edit({ project: p.id, rev: p.rev, ...body });
   const [title, rename] = useState(p.title),
@@ -62,7 +62,7 @@ export function Editor({
             <Thread key={c + t} c={c} t={t} />
           ))}
         </div>
-        <button onClick={next}>下一条 →</button>
+        {next && <button onClick={next}>下一条 →</button>}
       </div>
       <h1>{p.title}</h1>
       {p.hold && (
@@ -71,7 +71,7 @@ export function Editor({
           <p>
             {p.hold.author} · {time(+p.hold.ts)} · <a href={p.hold.link}>原帖 ↗</a>
           </p>
-          {p.hold.text}
+          <details><summary>查看暂停依据</summary><p>{p.hold.text}</p></details>
           <button
             onClick={() => {
               const evidence = prompt('请先查看后续讨论，填写解除暂停的依据');
@@ -89,7 +89,7 @@ export function Editor({
           <button onClick={() => void run({ op: 'ack' })}>已核对</button>
         </div>
       )}
-      <div className="columns">
+      <div className={a ? "columns" : "columns text-only"}>
         <div>
           {a && (
             <Studio
@@ -105,7 +105,7 @@ export function Editor({
           {!a && <Link to={'/workbench?pick=1&p=' + p.id}>补关联音视频或英文稿 +</Link>}
           <details className="card" open={!a}>
             <summary>原帖更新 · 选题与术语</summary>
-            {p.discussion.map((n, i) => (
+            <div className="discussion">{p.discussion.map((n, i) => (
               <p key={i}>
                 <small>
                   {time(+n.ts)} · {n.author} {n.flag}
@@ -113,7 +113,7 @@ export function Editor({
                 <br />
                 {n.text} {n.files.join('、')}
               </p>
-            ))}
+            ))}</div>
             <input aria-label="标题" value={title} onChange={(e) => rename(e.target.value)} />
             <textarea placeholder="正文、术语和排期备注" value={body} onChange={(e) => write(e.target.value)} />
             <div className="buttons">
@@ -129,7 +129,7 @@ export function Editor({
               ))}
             </div>
             <div className="buttons">
-              <button onClick={() => void run({ op: 'notes', title, body, skip })}>保存</button>
+              <button className="primary" disabled={busy} onClick={() => void run({ op: 'notes', title, body, skip })}>保存</button>
               <button onClick={() => void copy(title)}>复制标题</button>
               <button onClick={() => void copy(body)}>复制正文</button>
             </div>

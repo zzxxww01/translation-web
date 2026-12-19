@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .slack_inbox import _is_slack_file_url, media_links
+from .slack_inbox import _is_slack_file_url, media_links, TS_RE
 from .send_time import resolve_send_time
 
 MAX_BYTES = 1024**3
@@ -68,6 +68,31 @@ def transfer(client, url, dest: Path, size: int, progress):
 class SlackSource:
     def __init__(self, inbox):
         self.inbox = inbox
+
+    def incoming(self):
+        """Recent channel media including intermediate replies, without fetching files or exposing DM text."""
+        channels = {c["id"]: c["name"] for c in self.inbox.conversations() if c["kind"] in ("channel", "private")}
+        items = []
+        seen = set()
+        for msg in reversed(self.inbox.db.messages_in(channels, since=0, limit=3000)):
+            cid = msg["channel_id"]
+            thread = str(msg.get("thread_ts") or msg.get("ts") or "")
+            if cid not in channels or not TS_RE.fullmatch(thread) or not TS_RE.fullmatch(str(msg.get("ts", ""))):
+                continue
+            if not (msg.get("files") or msg.get("attachments") or "http" in str(msg.get("text")) or
+                    "http" in str(msg.get("blocks"))):
+                continue
+            normalized = self.inbox.normalize_message(cid, msg)
+            files = {f["id"]: f for f in normalized["files"]}
+            for link in media_links([normalized]):
+                target = link.get("file_id") or link["url"]
+                version = files.get(target, {}).get("version", target)
+                if (target, version) in seen:
+                    continue
+                seen.add((target, version))
+                items.append(dict(channel=cid, name=channels[cid], thread=thread, target=target,
+                                  label=link["label"], kind=link["kind"], version=version, at=float(msg["ts"])))
+        return items
 
     def list(self, channel, thread):
         # replies checks the conversation against the current user before reading the thread.

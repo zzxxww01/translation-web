@@ -28,7 +28,7 @@ function BrandMark() {
   return (
     <span
       aria-hidden="true"
-      className="select-none text-[26px] leading-none tracking-[-0.02em] text-primary-600"
+      className="select-none text-[30px] leading-none tracking-[-0.02em] text-primary-600"
       style={{ fontFamily: 'var(--font-brand)' }}
     >
       {BRAND_NAME}
@@ -79,13 +79,13 @@ export function AppLayout() {
 
   return (
     <HeaderSlotContext.Provider value={slot}>
-    <div className="paper-grain relative flex h-screen flex-col overflow-hidden bg-background">
+    <div className="paper-grain leaf-shell relative flex h-dvh flex-col overflow-hidden bg-background">
       {/* Header */}
       {!isImmersiveMode && !isWorkbenchRoute && (
-        <header className="sticky top-0 z-40 border-b border-border-subtle bg-bg-primary/90 backdrop-blur-md">
+        <header className="leaf-masthead sticky top-0 z-40 border-b border-border-subtle bg-bg-primary/90 backdrop-blur-md">
           {/* 手机 / 平板：菜单 + 标 │ 当前页名 + 页面操作；桌面：三列，导航居中。
               两侧列不小于自身内容：放得下时导航正居中，右侧操作多时导航往左让，不会叠在一起 */}
-          <div className="flex h-14 items-center gap-2 px-3 lg:grid lg:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] lg:gap-6 lg:px-6">
+          <div className="flex h-14 items-center gap-2 px-3 lg:grid lg:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] lg:gap-3 lg:px-5 xl:px-8">
           {/* Logo + Mobile menu */}
           <div className="flex shrink-0 items-center gap-2 lg:gap-4">
             {/* Mobile menu */}
@@ -116,7 +116,7 @@ export function AppLayout() {
               </SheetContent>
             </Sheet>
 
-            <Link to="/articles" aria-label="回到首页" className="flex items-center rounded-md px-1 py-1 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:-ml-1">
+            <Link to="/workbench" aria-label="回到首页" className="flex items-center rounded-md px-1 py-1 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:-ml-1">
               <BrandMark />
             </Link>
             {currentPageLabel && <BrandDivider className="lg:hidden" />}
