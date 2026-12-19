@@ -76,6 +76,8 @@ class RunMeta:
     held_paused: bool = False
     # 第一条真正的消息（带 skill 派发提示）发出去了没有；新建时 False，旧任务没有这个字段按已开始算
     begun: bool = True
+    result_ok: bool | None = None
+    cancelled: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -110,7 +112,7 @@ class RunStore:
         except KeyError:
             return False
 
-    def create(self, skill: str, title: str, harness: str = "claude", auto_reply_s: int = 0,
+    def create(self, skill: str, title: str, harness: str = "codex", auto_reply_s: int = 0,
                model: str | None = None, source: str = "") -> RunMeta:
         now = time.time()
         while True:

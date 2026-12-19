@@ -46,7 +46,8 @@ describe('export helpers', () => {
 
   it('hands the Markdown to the WeChat page draft without losing its settings', () => {
     localStorage.setItem(WECHAT_DRAFT_STORAGE_KEY, JSON.stringify({ markdown: '旧稿', selectedTheme: 'elegant', imageMode: 'base64' }));
-    sendToWechatEditor('# 新稿');
-    expect(JSON.parse(localStorage.getItem(WECHAT_DRAFT_STORAGE_KEY)!)).toEqual({ markdown: '# 新稿', selectedTheme: 'elegant', imageMode: 'base64' });
+    const draft = '# 新稿\n\n[出处](https://example.org)\n\n![](https://example.org/1.png)\n\n![](https://example.org/2.png)';
+    sendToWechatEditor(draft);
+    expect(JSON.parse(localStorage.getItem(WECHAT_DRAFT_STORAGE_KEY)!)).toEqual({ markdown: draft, selectedTheme: 'elegant', imageMode: 'base64' });
   });
 });

@@ -8,13 +8,13 @@ export const CHAT_AGENT: Agent = {
   description: '什么都能问，也能在服务器上动手干活',
   hint: '想问什么、要做什么直接说，也可以附文件或贴链接',
   examples: [],
-  harness: 'claude',
+  harness: 'codex',
   available: true,
 };
 
 function fill(item: Partial<Agent>): Agent {
   const name = item.name ?? '';
-  const harness = item.harness === 'codex' || item.harness === 'antigravity' ? item.harness : 'claude';
+  const harness = item.harness === 'claude' || item.harness === 'antigravity' ? item.harness : 'codex';
   if (!name) return { ...CHAT_AGENT, ...item, name, harness, title: item.title || CHAT_AGENT.title, icon: item.icon || CHAT_AGENT.icon };
   return {
     name,

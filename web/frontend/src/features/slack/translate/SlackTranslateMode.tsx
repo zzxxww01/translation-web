@@ -60,9 +60,9 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
   // 2026-11-29 去掉「标记完成」按钮，只留「已发送」；status 只原样读写，旧稿子的值不丢
   const [status, setStatus] = useState<'draft' | 'done'>('draft');
   const [sentAt, setSentAt] = useState<number | null>(null);
-  /** 没标过但建了超过 7 天：默认已发送 */
+  /** 历史待核实保留原时间 */
   const [sentAuto, setSentAuto] = useState(false);
-  const isSent = !!sentAt || sentAuto;
+  const isSent = !!sentAt;
   const [sentBusy, setSentBusy] = useState(false);
   const [running, setRunning] = useState(() => runningFor(key));
   const [instruction, setInstruction] = useState('');
@@ -414,7 +414,7 @@ export function SlackTranslateMode({ channelId, threadTs, channelName, onExit }:
           <Button variant={isSent ? 'secondary' : 'ghost'} size="sm" className="h-7 shrink-0" disabled={sentBusy}
             onClick={() => void setSent(!isSent)} title={sentTitle(isSent, sentAt)}>
             <Send className={isSent ? 'h-4 w-4 text-primary-600' : 'h-4 w-4'} />
-            {isSent ? '已发送' : '标记已发送'}
+            {isSent ? '已发送' : sentAuto ? '历史待核实 · 标记已发送' : '标记已发送'}
           </Button>
         )}
         <div className="w-40 shrink-0" title="翻译和优化用的模型">

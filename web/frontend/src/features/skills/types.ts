@@ -5,6 +5,7 @@ import type { Harness } from './harness';
 export type RunStatus = 'running' | 'waiting' | 'idle' | 'error' | 'queued';
 
 export interface RunMeta {
+  result_ok?: boolean | null;
   id: string;
   skill: string;
   title: string;

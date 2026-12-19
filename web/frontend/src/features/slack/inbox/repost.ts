@@ -27,9 +27,11 @@ export interface ShortVideo {
 /** 勾选了、还没开过任务的 Slack 视频文件，按清单顺序 */
 export function batchShortVideos(items: RepostItem[], selected: Set<string>, ran: Set<string>): ShortVideo[] {
   const out: ShortVideo[] = [];
+  const seen = new Set(ran);
   for (const item of items) {
     for (const link of item.media_links) {
-      if (link.kind !== 'video' || !link.file_id || !selected.has(link.file_id) || ran.has(link.file_id)) continue;
+      if (link.kind !== 'video' || !link.file_id || !selected.has(link.file_id) || seen.has(link.file_id)) continue;
+      seen.add(link.file_id);
       out.push({ channelId: item.channel_id, threadTs: item.thread_ts, link });
     }
   }

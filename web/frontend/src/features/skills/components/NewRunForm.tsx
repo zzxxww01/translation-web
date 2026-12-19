@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { AUTO_REPLY_MINUTES, startRun } from '../api';
 import { skillKeys } from '../hooks';
+import { findAgent } from '../agents';
 import { HARNESSES, loadHarness, saveHarness, type Harness } from '../harness';
 import { loadModel, saveModel } from '../models';
 import type { Agent, RunMeta } from '../types';
@@ -43,7 +44,7 @@ export function NewRunForm({ catalog, maxUploadMb, initialAgent = '', onStarted,
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
   }, [pickerOpen]);
-  const agent = catalog.find(item => item.name === agentName) ?? catalog[0];
+  const agent = findAgent(catalog, agentName);
   const [harness, setHarness] = useState<Harness>(() => loadHarness(agent.name, agent.harness));
   const [model, setModel] = useState(() => loadModel(agent.name, harness));
   // 新对话页写了一半去看别的对话，回来还在

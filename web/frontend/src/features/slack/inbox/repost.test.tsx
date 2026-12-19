@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as skillsApiModule from '@/features/skills/api';
+
 import { draftsApi } from '@/features/post/drafts';
 import { apiClient } from '@/shared/api/client';
 import { slackInboxApi } from './api';
@@ -92,8 +92,8 @@ describe('RepostView', () => {
       item({ thread_ts: '1797120000.000001', media_links: [{ kind: 'video', file_id: 'F0VIDEO02', label: 'b.mp4' }] }),
     ]);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, blob: async () => new Blob(['x'], { type: 'video/mp4' }) } as never);
-    const start = vi.spyOn(skillsApiModule, 'startRun').mockResolvedValue({ id: 'run1' } as never);
-    const add = vi.spyOn(slackInboxApi, 'addMediaRun').mockResolvedValue({ runs: [] });
+    const start = vi.spyOn(apiClient, 'post').mockResolvedValue({ project: 'p1' });
+
     const boxes = host.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
     expect(boxes).toHaveLength(2);
     await act(async () => { boxes[0].click(); boxes[1].click(); });
@@ -101,8 +101,11 @@ describe('RepostView', () => {
     await act(async () => button('交给字幕 Agent').click());
     await settle();
     expect(start).toHaveBeenCalledTimes(2);
-    expect(start.mock.calls[0][0]).toMatchObject({ skill: 'video-bilingual-subber', title: '短视频：reel.mp4' });
-    expect(add).toHaveBeenCalledWith(CID, '1797129376.007669', expect.objectContaining({ action: 'short', target: 'F0VIDEO01' }));
+    expect(start.mock.calls.map(c => c[1])).toMatchObject([
+      { action: 'short', target: 'F0VIDEO01', harness: 'codex' },
+      { action: 'short', target: 'F0VIDEO02', harness: 'codex' },
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
     expect(host.textContent).not.toContain('选了');
   });
 });

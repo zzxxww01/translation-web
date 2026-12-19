@@ -37,7 +37,7 @@ const FILTERS: { id: Filter; label: string; hint: string; match: (i: SlackActivi
   { id: 'dm', label: '私信', hint: '私信和群聊私信', match: i => i.type === 'dm' },
   { id: 'following', label: '我参与的', hint: '你发起、回复过或被 @ 的 thread', match: i => i.type === 'thread' && !!i.following },
   { id: 'translated', label: '我翻译的', hint: '在 Slack 页翻过的帖子；帖子翻译页翻的在「全部翻译记录」', match: isTranslated },
-  { id: 'unsent', label: '未发送', hint: '7 天内翻过、还没标已发送的帖子（超过 7 天自动算已发送）', match: i => isTranslated(i) && !isSent(i.draft!) },
+  { id: 'unsent', label: '未发送', hint: '近期未登记发送的帖子', match: i => isTranslated(i) && !i.draft?.sent_auto && !isSent(i.draft!) },
 ];
 
 const FILTER_KEY = 'slack-activity-filter';

@@ -36,7 +36,7 @@ async def test_stop_waits_for_close_and_preserves_resume_history(runner, store, 
 
 
 async def test_stop_cancels_pending_confirmation_and_automatic_reply(runner, factory, store):
-    meta = runner.create('four-step-translate', 'waiting', auto_reply_s=600)
+    meta = runner.create('four-step-translate', 'waiting', harness='claude', auto_reply_s=600)
     await runner.begin(meta.id, 'translate', [])
     session = factory.last
     question = asyncio.create_task(session.spec.on_permission('AskUserQuestion', {'questions': []}, 'q1'))
@@ -69,7 +69,7 @@ async def test_stop_failure_is_not_reported_as_success(runner, factory):
 
 
 async def test_expired_auto_reply_queued_behind_stop_cannot_reopen_session(runner, factory):
-    meta = runner.create('four-step-translate', 'waiting', auto_reply_s=600)
+    meta = runner.create('four-step-translate', 'waiting', harness='claude', auto_reply_s=600)
     await runner.begin(meta.id, 'translate', [])
     session = factory.last
     session.push({'type': 'text', 'text': AWAIT_MARK})

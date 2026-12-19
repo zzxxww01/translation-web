@@ -13,8 +13,9 @@ function when(ts: number): string {
 }
 
 function statusText(item: Pick<DraftSummary, 'status' | 'auto' | 'seen' | 'sent' | 'sent_at' | 'sent_auto' | 'sent_changed'>): string {
+  if (item.sent_auto) return '历史待核实';
   if (item.sent ?? item.sent_at) {
-    if (item.sent_auto) return '已发送（超过 7 天自动算）';
+
     return item.sent_changed ? '已发送 · 发送后有改动' : '已发送';
   }
   return item.auto && !item.seen ? '未发送 · 自动翻好' : '未发送 · 草稿';
@@ -22,8 +23,9 @@ function statusText(item: Pick<DraftSummary, 'status' | 'auto' | 'seen' | 'sent'
 
 const SENT_FILTERS: { id: SentFilter; label: string; hint: string }[] = [
   { id: '', label: '全部', hint: '全部翻译记录' },
-  { id: 'no', label: '未发送', hint: '7 天内还没标已发送的；超过 7 天自动算已发送' },
-  { id: 'yes', label: '已发送', hint: '标了已发送的，加上超过 7 天自动算的' },
+  { id: 'no', label: '未发送', hint: '近期未手动登记的稿件' },
+  { id: 'yes', label: '已发送', hint: '手动标为已发送的稿件' },
+  { id: 'history', label: '历史待核实', hint: '超过七天且没有手动登记的稿件' },
 ];
 
 /**

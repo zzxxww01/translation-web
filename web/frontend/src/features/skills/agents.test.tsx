@@ -31,7 +31,7 @@ describe('normalizeCatalog', () => {
   it('keeps the general agent first and fills fields an older server does not send', () => {
     const catalog = normalizeCatalog([{ name: 'x', description: 'X 的简介', available: true }]);
     expect(catalog[0]).toEqual(CHAT_AGENT);
-    expect(catalog[1]).toMatchObject({ name: 'x', title: 'x', icon: 'skill', hint: '', examples: [], harness: 'claude' });
+    expect(catalog[1]).toMatchObject({ name: 'x', title: 'x', icon: 'skill', hint: '', examples: [], harness: 'codex' });
     expect(normalizeCatalog(SERVER).map(a => a.name)).toEqual(['', 'four-step-translate', 'video-bilingual-subber', 'podcast-cn-dubber']);
   });
 
@@ -223,4 +223,14 @@ describe('NewRunForm', () => {
     expect(startRun).toHaveBeenCalledWith(expect.objectContaining({ harness: 'antigravity' }), expect.any(Function));
     expect(startRun.mock.calls[0][0]).not.toHaveProperty('model');
   });
+});
+
+it('migrates Claude once, preserves Gemini and allows a subsequent manual switch', async () => {
+  const { loadHarness, saveHarness } = await import('./harness');
+  localStorage.clear();
+  localStorage.setItem('translation.agent.model', JSON.stringify({ a: 'claude', b: 'antigravity', c: 'codex' }));
+  expect(['a','b','c'].map(id => loadHarness(id,'claude'))).toEqual(['codex','antigravity','codex']);
+  saveHarness('a','claude');
+  expect(loadHarness('a','codex')).toBe('claude');
+  localStorage.clear();
 });

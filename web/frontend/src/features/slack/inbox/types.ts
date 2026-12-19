@@ -158,7 +158,7 @@ export interface SlackDraftBadge {
   seen: boolean;
   versions: number;
   no_post: boolean;
-  /** 算不算已发送：手动标过，或没标过但建了超过两周。旧后端没有 */
+  /** 手动标过才算已发送，sent_auto 表示历史待核实 */
   sent?: boolean;
   sent_at?: number | null;
   sent_auto?: boolean;

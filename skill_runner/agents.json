@@ -3,6 +3,7 @@
     "skill": "",
     "title": "通用 Agent",
     "icon": "general",
+    "harness": "codex",
     "description": "什么都能问，也能在服务器上动手：查资料、处理文件、看翻译服务的情况",
     "hint": "想问什么、要做什么直接说，也可以附文件或贴链接",
     "examples": [
@@ -27,6 +28,7 @@
     "skill": "video-bilingual-subber",
     "title": "字幕 Agent",
     "icon": "subtitle",
+    "harness": "codex",
     "description": "给视频加中文或中英双语字幕，也能只出双语文稿；长视频分段转写",
     "hint": "贴视频链接或传视频文件，说要中文字幕还是中英双语",
     "examples": [
@@ -38,6 +40,7 @@
     "skill": "podcast-cn-dubber",
     "title": "播客 Agent",
     "icon": "podcast",
+    "harness": "codex",
     "description": "把英文播客或访谈做成自然的中文播客 mp3，带章节和节目简介",
     "hint": "贴播客或视频链接，或传音频文件",
     "examples": [
@@ -49,6 +52,7 @@
     "skill": "server-dev",
     "title": "研发 Agent",
     "icon": "dev",
+    "harness": "codex",
     "description": "在这台服务器上改代码、测试、发版、排查故障：翻译服务、Claude 页、health、静态站都归它管",
     "hint": "说要改哪个服务、改成什么样，或贴报错；测试通过后它会自己提交并发版",
     "examples": [

@@ -50,7 +50,7 @@ def _card(name: str, card: dict[str, Any], fallback: dict[str, Any], available: 
         "hint": str(card.get("hint") or fallback.get("hint", "")),
         "examples": [str(e) for e in examples if isinstance(e, str)] if isinstance(examples, list) else [],
         # 新对话默认用哪个运行工具跑（翻译 Agent 默认 Codex，只是默认值）；页面上可以改
-        "harness": card.get("harness") if card.get("harness") in HARNESSES else "claude",
+        "harness": card.get("harness") if card.get("harness") in HARNESSES else "codex",
         "available": available,
     }
 
