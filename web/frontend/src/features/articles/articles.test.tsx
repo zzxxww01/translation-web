@@ -559,6 +559,8 @@ describe('Workbench', () => {
     await flush();
     await act(async () => { (host.querySelector('button[aria-label="用 Agent 再翻一版"]') as HTMLButtonElement).click(); });
     await flush();
+    expect(buttonIn(inPopover(), '开始翻译').disabled).toBe(true);
+    await act(async () => { inPopover().querySelector<HTMLButtonElement>('[role="radio"][value="antigravity"]')!.click(); });
     await act(async () => { buttonIn(inPopover(), '开始翻译').click(); });
     expect(claude.startClaudeTrack).toHaveBeenCalledTimes(1);
     expect(inPopover()?.textContent ?? '').not.toContain('运行不存在');
@@ -572,6 +574,8 @@ describe('Workbench', () => {
     await flush();
     await act(async () => { (host.querySelector('button[aria-label="用 Agent 再翻一版"]') as HTMLButtonElement).click(); });
     await flush();
+    expect(buttonIn(inPopover(), '开始翻译').disabled).toBe(true);
+    await act(async () => { inPopover().querySelector<HTMLButtonElement>('[role="radio"][value="antigravity"]')!.click(); });
     await act(async () => { buttonIn(inPopover(), '开始翻译').click(); });
     expect(claude.startClaudeTrack).not.toHaveBeenCalled();
     // 失败写在还开着的弹框里，不弹 toast

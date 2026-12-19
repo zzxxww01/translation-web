@@ -20,13 +20,15 @@ export function rememberedModel(harness: Harness): string {
   return loadModel(CLAUDE_SKILL, harness);
 }
 
-/** 打开选择框时默认选谁：指定的 → 上次用的 → Codex → 可选里的第一个；模型取它上次用的 */
-export function loadAgentChoice(preferred?: Harness, allowed: Harness[] = ARTICLE_HARNESSES.map(item => item.id)): AgentChoice {
+// 对照栏里可能已经有 Codex 译本。这时等用户选择其他工具，不能自动启动 Claude。
+export function loadAgentChoice(preferred?: Harness): AgentChoice;
+export function loadAgentChoice(preferred: Harness | undefined, allowed: Harness[]): AgentChoice | null;
+export function loadAgentChoice(preferred?: Harness, allowed: Harness[] = ARTICLE_HARNESSES.map(item => item.id)): AgentChoice | null {
   const saved = loadHarness(CLAUDE_SKILL, DEFAULT_HARNESS);
-  const harness = [preferred, saved, DEFAULT_HARNESS, ...allowed].find(
-    (id): id is Harness => Boolean(id) && allowed.includes(id as Harness),
-  ) ?? allowed[0] ?? DEFAULT_HARNESS;
-  return { harness, model: rememberedModel(harness) };
+  const harness = [preferred, saved, DEFAULT_HARNESS].find(
+    (id): id is Harness => id !== undefined && allowed.includes(id),
+  );
+  return harness ? { harness, model: rememberedModel(harness) } : null;
 }
 
 /** 真正开始翻译时才记下来 */

@@ -1,6 +1,6 @@
 """运行生命周期。
 
-每次运行对应一个 Claude 会话（由会话工厂创建，生产环境是 sdk_session.SdkSession）。状态：
+每次运行对应一个由所选工具创建的会话。状态：
 
     running  一轮正在进行
     waiting  有提问等用户在页面上回答（AskUserQuestion 挂起在 can_use_tool 回调里）
@@ -127,7 +127,7 @@ class SessionSpec:
     on_permission: PermissionHandler
     # 按任务追加到系统提示词的说明（见 agents.prompt_note）
     prompt_note: str = ""
-    harness: str = "claude"
+    harness: str = "codex"
     model: str | None = None
     effort: str | None = None
 
@@ -208,7 +208,7 @@ def is_image(path: str) -> bool:
 
 
 def build_prompt(
-    skill: str | None, message: str, attachments: list[str], harness: str = "claude", skills_dir: Path | None = None
+    skill: str | None, message: str, attachments: list[str], harness: str = "codex", skills_dir: Path | None = None
 ) -> str:
     text = message.strip()
     if skill and harness in {"codex", "antigravity"}:
@@ -414,6 +414,9 @@ class Runner:
             raise RunnerError(f"不支持的 harness：{harness}")
         try:
             model = validate_model(model)
+            # 旧客户端切换后可能仍提交上次的 Claude 型号，改用 Codex 自己的默认型号。
+            if harness == "codex" and model and re.match(r"(?:anthropic/)?(?:claude|opus|sonnet|haiku)\b", model, re.I):
+                model = None
         except ValueError as exc:
             raise RunnerError(str(exc)) from exc
         if source and not SOURCE_RE.fullmatch(source) and not re.fullmatch(r"leaf:[a-f0-9]{32}", source):

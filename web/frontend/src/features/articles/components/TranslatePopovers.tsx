@@ -27,8 +27,8 @@ function Warnings({ items }: { items: (string | false | null | undefined)[] }) {
   );
 }
 
-function Shell({ title, sub, children, confirmLabel, busy, onCancel, onConfirm }: {
-  title: string; sub: string; children: ReactNode; confirmLabel: string; busy: boolean; onCancel: () => void; onConfirm: () => void;
+function Shell({ title, sub, children, confirmLabel, busy, disabled, onCancel, onConfirm }: {
+  title: string; sub: string; children: ReactNode; confirmLabel: string; busy: boolean; disabled?: boolean; onCancel: () => void; onConfirm: () => void;
 }) {
   return (
     <>
@@ -38,7 +38,7 @@ function Shell({ title, sub, children, confirmLabel, busy, onCancel, onConfirm }
       <div className="mt-[18px] flex justify-end gap-1.5">
         <button type="button" onClick={onCancel}
           className={cn('h-[34px] rounded-full px-3.5 text-[13px] text-text-secondary transition-colors hover:bg-ink-wash hover:text-text-primary', FOCUS_RING)}>取消</button>
-        <button type="button" disabled={busy} onClick={onConfirm} className={cn(PRIMARY_BUTTON, 'h-[34px] px-[18px] text-[13px]')}>
+        <button type="button" disabled={busy || disabled} onClick={onConfirm} className={cn(PRIMARY_BUTTON, 'h-[34px] px-[18px] text-[13px]')}>
           {busy && <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" strokeWidth={STROKE} />}
           {busy ? '开始中…' : confirmLabel}
         </button>
@@ -104,15 +104,15 @@ export function AddAgentPopover({ options, stopping, busy, error, onConfirm, onO
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [choice, setChoice] = useState<AgentChoice>(() => loadAgentChoice(undefined, options));
+  const [choice, setChoice] = useState<AgentChoice | null>(() => loadAgentChoice(undefined, options));
   const confirm = async () => {
-    if (await onConfirm(choice)) setOpen(false);
+    if (choice && await onConfirm(choice)) setOpen(false);
   };
   return (
     <Popover open={open} onOpenChange={next => { setOpen(next); if (next) { setChoice(loadAgentChoice(undefined, options)); onOpen?.(); } }}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent align="start" sideOffset={6} collisionPadding={12} className={CONTENT}>
-        <Shell title="用 Agent 再翻一版" sub="只列出还没有译本的 Agent" confirmLabel="开始翻译"
+        <Shell title="用 Agent 再翻一版" sub="只列出还没有译本的 Agent" disabled={!choice} confirmLabel="开始翻译"
           busy={busy} onCancel={() => setOpen(false)} onConfirm={() => void confirm()}>
           <AgentChoiceFields options={options} value={choice} onChange={setChoice} disabled={busy} />
           <Warnings items={[stopping && `会先停掉正在跑的 ${stopping}。`]} />

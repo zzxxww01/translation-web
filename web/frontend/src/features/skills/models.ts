@@ -7,6 +7,7 @@ renameStorageKey('momo.agent.concrete-model', STORAGE_KEY);
 export function loadModel(agent: string, harness: Harness): string {
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')[`${agent}:${harness}`];
+    if (harness === 'codex' && typeof value === 'string' && /^(?:anthropic\/)?(?:claude|opus|sonnet|haiku)\b/i.test(value.trim())) return '';
     return typeof value === 'string' ? value : '';
   } catch {
     return '';
