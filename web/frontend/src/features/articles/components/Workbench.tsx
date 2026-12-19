@@ -667,6 +667,14 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
         <TermCheck key={primary.id} project={primary.id} sent={!!data.sent}
           rows={rows.map((r, i) => ({
             key: r.key, source: r.source, label: '第 ' + (i + 1) + ' 段',
+            markdown: (text: string) => {
+              if (r.kind === 'image') return '![](' + r.source + ')';
+              if (r.kind === 'section') return '## ' + text;
+              if (r.heading_level) return '#'.repeat(r.heading_level) + ' ' + text;
+              if (r.kind === 'li') return '- ' + text;
+              if (r.kind === 'blockquote') return '> ' + text;
+              return text;
+            },
             text: primary.text(r) || '', manual: primary.readOnly || !r.paragraph_id ||
               r.kind === 'code' || !!r.manual_targets?.includes(primary.id),
           }))}

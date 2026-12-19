@@ -91,6 +91,10 @@ def review(glossary, rows, short=False):
                         if re.match(r"[\d一-鿿]", text[end:end + 1]):
                             replacement += " "
                     edits.append((start, end, replacement, key))
+            if key in ("MW", "GW", "MWh", "GWh") and re.search(
+                re.escape(key) + r"[（(](?:" + alt + r")[）)]", visible
+            ):
+                hints.append(f"{key} 已含单位，请核对重复括注")
             if any(e[3] == key for e in edits):
                 continue
             if strategy == "preserve":
@@ -136,8 +140,9 @@ def candidates(gm, glossary):
     def collect(doc, title, text, entries):
         source = _prose_only(text)
         found = {m[0]: m.start() for m in WORD.finditer(source)}
+        folded = source.casefold()
         for word, value in entries:
-            pos = source.casefold().find(word.casefold())
+            pos = folded.find(word.casefold())
             if pos >= 0:
                 found[word] = pos
         values = {k.casefold(): v for k,v in entries}

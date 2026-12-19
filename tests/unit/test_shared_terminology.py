@@ -98,3 +98,35 @@ def test_failed_export_preserves_previous_copy(tmp_path, monkeypatch):
         assert not publish(tmp_path, g)
         assert path.read_bytes() == snapshot
     assert publish(tmp_path, g) and in_sync(tmp_path, g)
+
+
+def test_address_and_domain_are_not_brand_mentions():
+    g = sample()
+    g.terms.append(GlossaryTerm(original="Example", strategy="preserve"))
+    text = "Reach team+ABC@example.com (mailto:press@example.com) example.com/…/200MW/ARR"
+    assert select_glossary_terms_for_text(g, text) == []
+    assert review(g, [{"key": "contact", "source": text, "text": "请来信"}])["rows"] == []
+    assert list(resolve(g, {"source": "Example writes to " + text})["terms"]) == ["Example"]
+
+
+def test_redundant_power_annotation_is_deferred_to_human():
+    row = dict(key="unit", source="10 MW", text="10 MW（兆瓦）")
+    warning = review(sample(), [row])["rows"][0]
+    assert warning["after"] == row["text"]
+    assert "重复括注" in warning["issues"][0]
+
+
+def test_user_text_copied_into_another_version_stays_protected():
+    from types import SimpleNamespace
+    from src.api.routers.workbench import _protected_targets
+
+    def paragraph(text, manual=False):
+        return SimpleNamespace(confirmed=text if manual else None,
+                               best_translation_text=lambda: text, element_type="p")
+
+    assert _protected_targets({
+        "initial": paragraph("保留这一段", True),
+        "new": paragraph("保留这一段"),
+        "other": paragraph("不同的稿件"),
+        "missing": None,
+    }) == ["initial", "new"]
