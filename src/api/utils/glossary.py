@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Iterable, Optional
 
 from src.core.constants import MAX_GLOSSARY_TERMS_IN_PROMPT
@@ -37,8 +38,12 @@ def build_glossary_context(
         # short_form：这是帖子（社媒短文）链路的唯一词表入口。词表在这里只负责
         # 统一用词写法，不能把长文的"首现括注"规则灌进 80 字的短帖——那会让
         # 一条帖子里塞进四五个英文括注，与帖子提示词"注释克制"直接冲突。
-        return build_glossary_context_from_terms(selected_terms, short_form=True)
+        block = build_glossary_context_from_terms(selected_terms, short_form=True)
+        logging.getLogger(__name__).info("short form glossary v%s selected=%d rendered=%s",
+                                         glossary.version, len(selected_terms), bool(block))
+        return block
     except Exception:
+        logging.getLogger(__name__).exception("Short form glossary unavailable")
         return ""
 
 
@@ -64,7 +69,7 @@ def build_glossary_context_from_terms(
 
 
 def get_combined_glossary(project_id: str) -> Glossary:
-    """Load the merged glossary where project terms override global terms."""
+    """Load the merged glossary where global terms override project terms."""
     try:
         return _gm.load_merged(project_id)
     except Exception:

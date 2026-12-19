@@ -56,7 +56,7 @@ def test_plural_forms_match():
 
 
 def test_es_plural_matches():
-    assert _count_term_occurrences("the foundries expanded", "foundry") == 0  # 变形不还原
+    assert _count_term_occurrences("the foundries expanded", "foundry") == 1  # consonant + y → ies
     assert _count_term_occurrences("the processes improved", "process") == 1
 
 

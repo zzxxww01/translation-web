@@ -24,7 +24,7 @@ export const articlesApi = {
     apiClient.put<{ ok: boolean; sent: Workbench['sent'] }>(
       `/projects/${projectId}/workbench/sent`, { sent }, { retry: false }),
 
-  saveText: (projectId: string, body: { target: string; section_id: string; paragraph_id: string | null; text: string }) =>
+  saveText: (projectId: string, body: { target: string; section_id: string; paragraph_id: string | null; text: string; expected_text?: string }) =>
     apiClient.put<{ ok: boolean }>(`/projects/${projectId}/workbench/text`, body, { retry: false }),
 
   changes: (projectId: string, target: string) =>

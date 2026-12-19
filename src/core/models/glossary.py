@@ -11,6 +11,8 @@ class GlossaryTerm(BaseModel):
     """术语表条目"""
 
     original: str
+    aliases: List[str] = Field(default_factory=list)
+    short_name: Optional[str] = None
     translation: Optional[str] = None
     strategy: TranslationStrategy = TranslationStrategy.TRANSLATE
     note: Optional[str] = None
@@ -26,6 +28,7 @@ class Glossary(BaseModel):
     """术语表"""
 
     version: int = 1
+    decisions: dict = Field(default_factory=dict)
     terms: List[GlossaryTerm] = Field(default_factory=list)
 
     def get_term(self, original: str) -> Optional[GlossaryTerm]:

@@ -10,6 +10,7 @@ export interface EditingTerm {
   original: string;
   translation: string;
   strategy: TranslationStrategy;
+  short_name?: string | null;
   note: string;
   tags: string[];
   status: 'active' | 'disabled';
@@ -68,6 +69,7 @@ export function toEditor(term: GlossaryTerm): EditingTerm {
     original: term.original,
     translation: term.translation || '',
     strategy: term.strategy,
+    short_name: term.short_name,
     note: term.note || '',
     tags: [...(term.tags || [])],
     status: (term.status as 'active' | 'disabled') || 'active',

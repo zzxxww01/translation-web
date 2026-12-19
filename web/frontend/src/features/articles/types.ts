@@ -53,6 +53,7 @@ export interface WorkbenchVariant {
 }
 
 export interface WorkbenchRow {
+  manual_targets?: string[];
   /** "section:<章节 id>" 或 "<章节 id>/<段落 id>" */
   key: string;
   /** section（章节标题）或段落的 element_type：p / h1–h4 / li / blockquote / code / table / image */

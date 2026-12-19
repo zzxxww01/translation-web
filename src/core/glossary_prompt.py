@@ -26,6 +26,12 @@ MAX_GLOSSARY_NOTE_CHARS_IN_PROMPT = 160
 
 # 词义栏里的括注部分（多为英文全称），取中文全称时先掐掉。
 _CJK_ANNOTATION_PARENS = re.compile(r"[（(][^）)]*[)）]")
+LEGACY_NAMES = {
+    "HBM": "高带宽内存", "GPU": "图形处理器", "CPU": "中央处理器", "AI": "人工智能",
+    "LLM": "大语言模型", "NPU": "神经网络处理器", "TPU": "张量处理器", "SRAM": "静态随机存取存储器",
+    "DRAM": "动态随机存取存储器", "EUV": "极紫外光刻", "DUV": "深紫外光刻", "SoC": "系统级芯片",
+    "HPC": "高性能计算", "FLOPS": "每秒浮点运算次数", "TOPS": "每秒万亿次运算",
+}
 _CJK_CHAR_RE = re.compile(r"[一-鿿]")
 
 
@@ -64,8 +70,14 @@ def _term_word_pattern(term: str) -> "re.Pattern | None":
     # 词尾是字母时才追加复数后缀，避免给 "3D" "5.0" 这类加上无意义的 s。
     plural = r"(?:e?s)?" if stripped[-1].isalpha() else ""
 
+    body = re.escape(stripped)
+    if stripped.lower() == "data center":
+        body = r"data[ -]?center"
+    elif flags and re.search(r"[^aeiou]y$", stripped, re.I):
+        body = re.escape(stripped[:-1]) + "(?:y|ies)"
+        plural = ""
     return re.compile(
-        rf"{lookbehind}{re.escape(stripped)}{plural}(?![A-Za-z0-9])",
+        rf"{lookbehind}{body}{plural}(?![A-Za-z0-9])",
         flags,
     )
 
@@ -101,6 +113,14 @@ def _count_glossary_occurrences(text: str, original: str, tags: Iterable[str] = 
     if "company" in tags and len(stripped) >= 5 and stripped.isalpha() and stripped.isupper():
         count = max(count, _count_term_occurrences(text, stripped.capitalize()))
     return count
+
+
+def count_matches(text: str, term: Any) -> int:
+    if isinstance(term, dict):
+        names = [term.get("original") or term.get("term", ""), *(term.get("aliases") or [])]
+    else:
+        names = [getattr(term, "original", None) or getattr(term, "term", ""), *getattr(term, "aliases", [])]
+    return max(_count_glossary_occurrences(text, name, _term_tags(term)) for name in names)
 
 
 def _normalize_whitespace(value: Any) -> str:
@@ -180,7 +200,7 @@ def select_prompt_terms_for_text(
         if not normalized_source:
             continue
 
-        occurrences = _count_glossary_occurrences(normalized_source, payload["original"], _term_tags(term))
+        occurrences = count_matches(normalized_source, term)
         if occurrences <= 0:
             continue
 
@@ -316,6 +336,7 @@ def _build_requirement_text(
     first_occurrence_note: bool = False,
     already_used: bool = False,
     note: str = "",
+    short_name: Optional[str] = None,
     short_form: bool = False,
 ) -> str:
     # 短帖模式：词表只约束"用哪个写法"，首现括注/已首现之类的长文规则一概不发。
@@ -323,12 +344,15 @@ def _build_requirement_text(
     # 完成首现括注"在没有前文的单条帖子里毫无意义。
     if short_form:
         if strategy == "preserve" or not translation or translation == original:
-            # 「不加注释」会压过帖子提示词「缩写首现展开」的规则，让面向普通
-            # 中文读者的短帖裸写 HBM/UBI 一类缩写。这里改为允许首现展开，但
-            # 只在词义栏确实给出了中文全称时才给建议——词义栏也可能是纯英文
-            # （CoWoS = "Chip on Wafer on Substrate"），照搬会写出英文全称括注。
-            chinese_name = _CJK_ANNOTATION_PARENS.sub("", note or "").strip()
-            if chinese_name and _CJK_CHAR_RE.search(chinese_name):
+            # Legacy entries only qualify if they carry a known, unambiguous name.
+            name = _CJK_ANNOTATION_PARENS.sub("", note or "").strip()
+            if short_name is None:
+                short_name = name if LEGACY_NAMES.get(original) == name else ""
+            chinese_name = short_name.strip()
+            if (re.fullmatch(r"[一-鿿A-Za-z0-9 ]{2,32}", chinese_name)
+                    and _CJK_CHAR_RE.search(chinese_name)
+                    and not re.search(r"禁译|禁展开|严禁|禁止|不展开|不得展开", note)
+                    and not re.search(r"保留|严禁|禁译|禁止|不要|展开|一律", chinese_name)):
                 return (
                     f"保留英文写法；若该缩写对普通中文读者不自明，首次出现可写"
                     f"“{chinese_name}（{original}）”，后文只写“{original}”"
@@ -385,6 +409,7 @@ def _render_glossary_prompt_line(
         first_occurrence_note=payload["first_occurrence_note"],
         already_used=already_used,
         note=payload["note"],
+        short_name=term.get("short_name") if isinstance(term, dict) else getattr(term, "short_name", None),
         short_form=short_form,
     )
     # 写法本身是一串候选时不能自称「标准写法」，否则与提示词里的「强制采用」
@@ -425,10 +450,11 @@ def select_glossary_terms_for_text(
     if not source_text or not source_text.strip():
         return active_terms[:max_terms]
 
+    source_text = _prose_only(source_text)
     # 使用 _count_term_occurrences（带边界匹配）作为统一标准筛选命中术语
     candidates: List[tuple[int, int, int, GlossaryTerm]] = []
     for index, term in enumerate(active_terms):
-        occurrences = _count_glossary_occurrences(source_text, term.original, _term_tags(term))
+        occurrences = count_matches(source_text, term)
         if occurrences > 0:
             candidates.append((occurrences, len(term.original), index, term))
 
@@ -488,7 +514,7 @@ def render_glossary_prompt_block(
             continue
 
         line = _render_glossary_prompt_line(
-            payload,
+            term,
             already_used=payload["original"].lower() in used_keys,
             max_note_chars=max_note_chars,
             short_form=short_form,
@@ -566,7 +592,7 @@ def build_term_usage_from_project(
                 key = term.original.lower()
                 if key in usage:
                     continue  # already recorded
-                if _count_term_occurrences(source, term.original) > 0:
+                if count_matches(source, term) > 0:
                     usage[key] = [term.translation or term.original]
 
             # 所有 tracked 术语都已找到首次出现，后续段落不会改变结果，提前返回
@@ -590,7 +616,7 @@ def build_annotation_plan(sections, terms, current_section_id: str, paragraph_id
             source = _prose_only(paragraph.source or "")
             for term in candidates:
                 key = term["original"].lower()
-                if not _count_term_occurrences(source, term["original"]):
+                if not count_matches(source, term):
                     continue
                 owners.setdefault(key, (section.section_id, paragraph.id))
                 if section.section_id == current_section_id and (not selected or paragraph.id in selected):

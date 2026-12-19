@@ -1,3 +1,4 @@
+import { TermCheck } from '@/features/glossary/TermCheck';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -616,6 +617,16 @@ function Studio({
               <option key={v}>{v}</option>
             ))}
           </select>
+          <TermCheck key={p.id} short rows={rows.flatMap((r, i) =>
+            (['zh', 'screen'] as const).map(field => ({ key: i + '-' + field,
+              source: r.en, text: r[field] || '', label: clock(r.start) + (field === 'zh' ? ' 全文' : ' 上屏稿') })))}
+            locate={key => { search(''); only(false); requestAnimationFrame(() =>
+              document.getElementById('cue-' + key.split('-')[0])?.scrollIntoView({ block: 'center' })); }}
+            apply={changes => {
+              const changed = new Map(changes.map(c => [c.key, c.after]));
+              set(rows.map((r, i) => ({ ...r, zh: changed.get(i + '-zh') ?? r.zh, screen: changed.get(i + '-screen') ?? r.screen })));
+              review(false);
+            }} />
           <input placeholder="搜索双语稿" value={q} onChange={(e) => search(e.target.value)} />
           <input placeholder="替换为" value={replacement} onChange={(e) => replace(e.target.value)} />
           <button
@@ -637,7 +648,7 @@ function Studio({
         {!rows.length && <p className="empty">取回素材后生成双语稿，或从当前时间添加第一句。</p>}
         {rows.map((r, i) =>
           q && !(r.en + r.zh + r.speaker).includes(q) ? null : (
-            <div key={i} className={'cue ' + (active === r ? 'playing' : '')}>
+            <div id={'cue-' + i} key={i} className={'cue ' + (active === r ? 'playing' : '')}>
               <div className="buttons">
                 <button disabled={offset == null} onClick={() => play(r.start)}>
                   {clock(r.start)} ▶

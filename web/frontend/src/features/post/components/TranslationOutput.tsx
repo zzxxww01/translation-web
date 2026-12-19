@@ -1,3 +1,4 @@
+import { TermCheck } from '@/features/glossary/TermCheck';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/badge';
@@ -132,6 +133,13 @@ export function TranslationOutput({
   );
   const actions = (
     <>
+      <TermCheck key={currentVersionId || 'new'} short
+        rows={[{ key: 'post', label: '帖子译文', source: originalText, text: currentContent }]}
+        locate={() => document.getElementById('translationEditor')?.focus()}
+        apply={changes => {
+          if (changes[0].after.length > POST_CONTENT_MAX_LENGTH) throw new Error('修正后超过篇幅上限');
+          handleChange(changes[0].after);
+        }} />
       {extraActions}
       {isEdited && (
         <>

@@ -1,3 +1,4 @@
+import { TermCheck } from '@/features/glossary/TermCheck';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -221,8 +222,8 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
     });
   };
 
-  const save = useCallback(async (target: string, row: WorkbenchRow, text: string) => {
-    await articlesApi.saveText(project.id, { target, section_id: row.section_id, paragraph_id: row.paragraph_id, text });
+  const save = useCallback(async (target: string, row: WorkbenchRow, text: string, expected_text?: string) => {
+    await articlesApi.saveText(project.id, { target, section_id: row.section_id, paragraph_id: row.paragraph_id, text, expected_text });
     // 修改记录里有 9 段是改写时把 [文字](链接) 一起删了，用户自己没发觉
     const lost = linkCount(target === project.id ? row.web : row.alt[target]) - linkCount(text);
     if (lost > 0) toast.warning(`这段比原来少了 ${lost} 个链接。不是有意删的话，按 Ctrl+Z 撤销`);
@@ -662,6 +663,37 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
           exportNotice={exportNotice} sent={data.sent ?? null} onSetSent={sent => void setSent(sent)} sentBusy={sentBusy}
           onImmersive={enterImmersive} legacyHref={`/document/${project.id}`} originalUrl={project.original_url} />
       )}
+      {!immersive && <div className="mx-4 mt-1 flex shrink-0 justify-end">
+        <TermCheck key={primary.id} project={primary.id} sent={!!data.sent}
+          rows={rows.map((r, i) => ({
+            key: r.key, source: r.source, label: '第 ' + (i + 1) + ' 段',
+            text: primary.text(r) || '', manual: primary.readOnly || !r.paragraph_id ||
+              r.kind === 'code' || !!r.manual_targets?.includes(primary.id),
+          }))}
+          locate={key => {
+            setMobilePane('main');
+            requestAnimationFrame(() => document.querySelector('[data-pane-body="main"] [data-rows~="' + CSS.escape(key) + '"]')
+              ?.scrollIntoView({ block: 'center' }));
+          }}
+          apply={async changes => {
+            if (unsavedEdits.any()) throw new Error('请先保存正在编辑的段落');
+            const changed = [];
+            try {
+              for (const change of changes) {
+                const row = rows.find(r => r.key === change.key);
+                if (!row) throw new Error('段落已变更');
+                await save(primary.id, row, change.after, change.before);
+                changed.push(change);
+              }
+            } catch (error) {
+              for (const c of changed.reverse()) {
+                const row = rows.find(r => r.key === c.key);
+                if (row) await save(primary.id, row, c.before, c.after);
+              }
+              throw error;
+            } finally { void queryClient.invalidateQueries({ queryKey: articleKeys.workbench(project.id) }); }
+          }} />
+      </div>}
       {/* 从 Slack thread 里点「翻译长文 / Claude 精翻」导入的：一点回到原 thread */}
       {!immersive && <SlackSourceLink projectId={project.id} className="mx-4 mt-2 w-auto max-w-sm shrink-0 self-start" />}
 
