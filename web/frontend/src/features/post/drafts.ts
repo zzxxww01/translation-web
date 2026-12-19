@@ -6,6 +6,7 @@ import { postSnapshot, type PostSnapshot, type PostStoreHook } from '@/shared/st
 
 /** 翻译记录列表里的一行（后端 summarize） */
 export interface DraftSummary {
+  rev?: number;
   id: string;
   source: 'manual' | 'slack';
   status: 'draft' | 'done';

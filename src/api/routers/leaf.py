@@ -13,6 +13,10 @@ from src.services.slack_inbox import SlackInboxError
 from .slack_inbox import get_slack_inbox
 from .automation import get_skill_runner
 from .post_drafts import get_draft_store
+from ..dependencies import ProjectManagerDep
+from src.services.leaf_delivery import Handoff, transition
+from src.services.post_drafts import DraftError
+from src.services.translation_run_registry import translation_run_registry
 
 router = APIRouter(prefix="/leaf")
 log = logging.getLogger(__name__)
@@ -42,13 +46,16 @@ async def loop(method, interval):
 
 @router.get("")
 def snapshot():
-    return workspace().snapshot()
+    board = workspace().snapshot()
+    board["translations"] = {r.project_id: r.current_step or "翻译中"
+                             for r in translation_run_registry.list_active_runs()}
+    return board
 
 
 @router.get("/incoming")
-def incoming():
+def incoming(picker: bool = False):
     try:
-        return {"items": workspace().sources["slack"].incoming()}
+        return {"items": workspace().sources["slack"].incoming(picker=picker)}
     except SlackInboxError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc
 
@@ -60,6 +67,18 @@ def choices(channel: str, thread: str):
         return {"items": items}
     except SlackInboxError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc
+
+
+@router.post("/delivery")
+def handoff(body: Handoff, pm: ProjectManagerDep):
+    try:
+        return transition(workspace(), body, pm, get_draft_store())
+    except DraftError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "稿件不存在，请刷新清单") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("")

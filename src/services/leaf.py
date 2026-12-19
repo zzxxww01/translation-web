@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from src.core.file_utils import read_json, write_json_atomic
 from . import leaf_media as media, slack_media_runs
+from .leaf_delivery import text_version
 from .agent_translate import AgentRunError
 from .leaf_sources import SlackSource, updates, RESERVE
 
@@ -192,6 +193,8 @@ class Workspace:
             data = deepcopy(self.data)
             # Old full scripts stay on disk and can be restored by revision.
             for p in data["projects"].values():
+                if not p["assets"]:
+                    p["delivery_version"] = text_version(p)
                 for event in p["history"]:
                     event.pop("rows", None)
             for a in data["assets"].values():

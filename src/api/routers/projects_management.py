@@ -28,6 +28,7 @@ from ..middleware.rate_limit import limiter
 from .projects_models import CreateProjectRequest, ProjectResponse
 from .translate_utils import validate_path_component
 from src.services import article_sent
+from src.services.leaf_delivery import article_version
 from src.services.article_variants import delete_with_variants, list_variants
 from src.services.translation_run_registry import translation_run_registry
 
@@ -123,7 +124,7 @@ def _build_project_response(meta) -> ProjectResponse:
 
 
 @router.get("/projects", response_model=List[ProjectResponse])
-async def list_projects(pm: ProjectManagerDep):
+async def list_projects(pm: ProjectManagerDep, with_delivery: bool = False):
     # Read only list fields; full metadata can include megabytes of legacy
     # section snapshots and total=0 must not trigger a sections scan here.
     projects = await asyncio.to_thread(pm.list_summaries)
@@ -132,6 +133,11 @@ async def list_projects(pm: ProjectManagerDep):
         response = _build_project_response(summary)
         sent = article_sent.read(pm, summary.id)
         response.sent_at = sent["at"] if sent else None
+        if with_delivery and not sent:
+            try:
+                response.delivery_version = article_version(pm._project_dir(summary.id))
+            except (ValueError, OSError):
+                pass  # A concurrently moved project cannot be submitted for review.
         return response
 
     return await asyncio.to_thread(lambda: [build(p) for p in projects])

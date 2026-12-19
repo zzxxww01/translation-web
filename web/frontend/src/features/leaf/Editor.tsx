@@ -1,3 +1,6 @@
+import { Delivery } from './Delivery';
+import { jobName, jobProgress, jobSubject, textSubject, staleOutputs } from './workflow';
+import type { DeliveryMap } from './api';
 import { TermCheck } from '@/features/glossary/TermCheck';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -36,12 +39,14 @@ function Thread({ c, t }: { c: string; t: string }) {
 export function Editor({
   p,
   assets,
+  deliveries,
   busy,
   edit,
   next,
 }: {
   p: Project;
   assets: Record<string, Asset>;
+  deliveries?: DeliveryMap;
   busy: boolean;
   edit: Edit;
   next?: () => void;
@@ -52,8 +57,15 @@ export function Editor({
     [skip, hide] = useState(p.skip);
   const [version, choose] = useState(''),
     [url, setUrl] = useState('');
-  const valid = p.jobs.filter((j) => j.files.length && !j.stale && j.state === 'done').reverse();
+  const valid = p.jobs
+    .filter((j) => p.assets.includes(j.asset) && j.files.length && !j.stale && j.state === 'done')
+    .reverse();
   const a = assets[p.primary];
+  const blocked = !!(p.hold || p.attention || p.correction);
+  const text = textSubject(p);
+  const dirty = title !== p.title || body !== p.body || skip.join() !== p.skip.join();
+  const stale = staleOutputs(p);
+
   return (
     <>
       <div className="line">
@@ -65,13 +77,26 @@ export function Editor({
         {next && <button onClick={next}>下一条 →</button>}
       </div>
       <h1>{p.title}</h1>
+      {stale.length > 0 && (
+        <div className="warn card">
+          <strong>{stale.length} 版需更新</strong>
+          {stale.map((j) => (
+            <a key={j.id} href={'#job-' + j.id}>
+              {jobName(j)} · v{j.rev} · {j.id.slice(0, 8)} ↓
+            </a>
+          ))}
+        </div>
+      )}
       {p.hold && (
         <div className="warn card">
           <strong>暂停发布 {p.correction ? '· 检查是否需要更正' : ''}</strong>
           <p>
             {p.hold.author} · {time(+p.hold.ts)} · <a href={p.hold.link}>原帖 ↗</a>
           </p>
-          <details><summary>查看暂停依据</summary><p>{p.hold.text}</p></details>
+          <details>
+            <summary>查看暂停依据</summary>
+            <p>{p.hold.text}</p>
+          </details>
           <button
             onClick={() => {
               const evidence = prompt('请先查看后续讨论，填写解除暂停的依据');
@@ -89,7 +114,7 @@ export function Editor({
           <button onClick={() => void run({ op: 'ack' })}>已核对</button>
         </div>
       )}
-      <div className={a ? "columns" : "columns text-only"}>
+      <div className={a ? 'columns' : 'columns text-only'}>
         <div>
           {a && (
             <Studio
@@ -105,17 +130,23 @@ export function Editor({
           {!a && <Link to={'/workbench?pick=1&p=' + p.id}>补关联音视频或英文稿 +</Link>}
           <details className="card" open={!a}>
             <summary>原帖更新 · 选题与术语</summary>
-            <div className="discussion">{p.discussion.map((n, i) => (
-              <p key={i}>
-                <small>
-                  {time(+n.ts)} · {n.author} {n.flag}
-                </small>
-                <br />
-                {n.text} {n.files.join('、')}
-              </p>
-            ))}</div>
+            <div className="discussion">
+              {p.discussion.map((n, i) => (
+                <p key={i}>
+                  <small>
+                    {time(+n.ts)} · {n.author} {n.flag}
+                  </small>
+                  <br />
+                  {n.text} {n.files.join('、')}
+                </p>
+              ))}
+            </div>
             <input aria-label="标题" value={title} onChange={(e) => rename(e.target.value)} />
-            <textarea placeholder="正文、术语和排期备注" value={body} onChange={(e) => write(e.target.value)} />
+            <textarea
+              placeholder="正文、术语和排期备注"
+              value={body}
+              onChange={(e) => write(e.target.value)}
+            />
             <div className="buttons">
               {['正文', '图片', '视频'].map((k) => (
                 <label key={k}>
@@ -129,7 +160,17 @@ export function Editor({
               ))}
             </div>
             <div className="buttons">
-              <button className="primary" disabled={busy} onClick={() => void run({ op: 'notes', title, body, skip })}>保存</button>
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => void run({ op: 'notes', title, body, skip })}
+              >
+                保存
+              </button>
+              {text && !dirty && (
+                <Delivery subject={text} entries={deliveries} title={p.title} blocked={blocked} />
+              )}
+              {!p.assets.length && (dirty || !text) && <small>保存正文后可提交审核</small>}
               <button onClick={() => void copy(title)}>复制标题</button>
               <button onClick={() => void copy(body)}>复制正文</button>
             </div>
@@ -141,7 +182,7 @@ export function Editor({
               .slice()
               .reverse()
               .map((j) => (
-                <div className="job" key={j.id}>
+                <div className="job" id={'job-' + j.id} key={j.id}>
                   <div className="line">
                     <b>
                       {ACTION_LABEL[j.action as keyof typeof ACTION_LABEL] ??
@@ -151,7 +192,8 @@ export function Editor({
                     <em>{j.stale ? '需更新' : states[j.state]}</em>
                   </div>
                   <small>
-                    {assets[j.asset]?.label} · {j.stage} {j.finished ? time(j.finished) : ''}{' '}
+                    {assets[j.asset]?.label} · {jobProgress(j, { assets, projects: {} })}{' '}
+                    {j.finished ? time(j.finished) : ''}{' '}
                     {j.options.end ? clock(j.options.start ?? 0) + ' – ' + clock(j.options.end) : ''}
                   </small>
                   {j.files.length > 0 && (
@@ -162,6 +204,14 @@ export function Editor({
                   {j.error && <p role="alert">{j.error}</p>}
                   {j.sample && <audio controls src={address(p, j, j.sample) + '?preview=true'} />}
                   <div className="buttons">
+                    {valid.includes(j) && (
+                      <Delivery
+                        subject={jobSubject(p, j)}
+                        entries={deliveries}
+                        title={jobName(j) + ' · v' + j.rev + ' · ' + j.files[0]}
+                        blocked={blocked}
+                      />
+                    )}
                     {j.run_id && (
                       <Link to={'/skills?run=' + j.run_id}>
                         {j.harness} · {j.state === 'waiting' ? '审稿与确认' : '打开对话'} ↗
@@ -242,7 +292,13 @@ export function Editor({
                   <button
                     disabled={busy || (!record && (!!p.hold || !version))}
                     onClick={() =>
-                      void run({ op: record ? 'undo' : 'publish', platform, url, job: a ? version : '', version })
+                      void run({
+                        op: record ? 'undo' : 'publish',
+                        platform,
+                        url,
+                        job: a ? version : '',
+                        version,
+                      })
                     }
                   >
                     {record ? '撤销' : '已手动发布'}
@@ -592,7 +648,11 @@ function Studio({
               </button>
             )}
             {!!a.width && (
-              <button className="primary" disabled={disabled || !checked} onClick={() => void exportFile('video')}>
+              <button
+                className="primary"
+                disabled={disabled || !checked}
+                onClick={() => void exportFile('video')}
+              >
                 原画幅中文字幕 MP4
               </button>
             )}
@@ -617,16 +677,36 @@ function Studio({
               <option key={v}>{v}</option>
             ))}
           </select>
-          <TermCheck key={p.id} short rows={rows.flatMap((r, i) =>
-            (['zh', 'screen'] as const).map(field => ({ key: i + '-' + field,
-              source: r.en, text: r[field] || '', label: clock(r.start) + (field === 'zh' ? ' 全文' : ' 上屏稿') })))}
-            locate={key => { search(''); only(false); requestAnimationFrame(() =>
-              document.getElementById('cue-' + key.split('-')[0])?.scrollIntoView({ block: 'center' })); }}
-            apply={changes => {
-              const changed = new Map(changes.map(c => [c.key, c.after]));
-              set(rows.map((r, i) => ({ ...r, zh: changed.get(i + '-zh') ?? r.zh, screen: changed.get(i + '-screen') ?? r.screen })));
+          <TermCheck
+            key={p.id}
+            short
+            rows={rows.flatMap((r, i) =>
+              (['zh', 'screen'] as const).map((field) => ({
+                key: i + '-' + field,
+                source: r.en,
+                text: r[field] || '',
+                label: clock(r.start) + (field === 'zh' ? ' 全文' : ' 上屏稿'),
+              })),
+            )}
+            locate={(key) => {
+              search('');
+              only(false);
+              requestAnimationFrame(() =>
+                document.getElementById('cue-' + key.split('-')[0])?.scrollIntoView({ block: 'center' }),
+              );
+            }}
+            apply={(changes) => {
+              const changed = new Map(changes.map((c) => [c.key, c.after]));
+              set(
+                rows.map((r, i) => ({
+                  ...r,
+                  zh: changed.get(i + '-zh') ?? r.zh,
+                  screen: changed.get(i + '-screen') ?? r.screen,
+                })),
+              );
               review(false);
-            }} />
+            }}
+          />
           <input placeholder="搜索双语稿" value={q} onChange={(e) => search(e.target.value)} />
           <input placeholder="替换为" value={replacement} onChange={(e) => replace(e.target.value)} />
           <button
@@ -680,7 +760,11 @@ function Studio({
                   onChange={(e) => update(i, { en: e.target.value })}
                 />
               )}
-              <textarea aria-label="中文全文" value={r.zh} onChange={(e) => update(i, { zh: e.target.value })} />
+              <textarea
+                aria-label="中文全文"
+                value={r.zh}
+                onChange={(e) => update(i, { zh: e.target.value })}
+              />
               <details>
                 <summary>
                   时间与上屏稿 · {r.start} – {r.end}

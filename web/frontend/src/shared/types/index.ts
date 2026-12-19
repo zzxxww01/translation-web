@@ -28,6 +28,7 @@ export interface TranslationCompleteness {
 }
 
 export interface Project {
+  delivery_version?: string;
   translation_completeness?: TranslationCompleteness;
   id: string;
   title: string;

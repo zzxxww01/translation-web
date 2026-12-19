@@ -8,6 +8,8 @@ import { Desk, SourcesMenu } from './Desk';
 import { apiClient } from '@/shared/api/client';
 import { slackInboxApi } from '../slack/inbox/api';
 import { list, change, type Asset, type Project } from './api';
+import { connections, searchFiles } from './picker';
+import type { Incoming } from './queue';
 import { Editor } from './Editor';
 import './leaf.css';
 
@@ -74,13 +76,18 @@ export default function Leaf() {
                 key={current.id}
                 p={current}
                 assets={board.data.assets}
+                deliveries={board.data.deliveries}
                 busy={busy}
                 edit={edit}
                 next={visible.length > 1 ? () => select(visible[nextIndex % visible.length].id) : undefined}
               />
             ) : (
               <div className="empty">
-                {board.isLoading ? '正在读取…' : board.isError ? '项目暂时不可用，请稍后重试' : '找不到该项目'}{' '}
+                {board.isLoading
+                  ? '正在读取…'
+                  : board.isError
+                    ? '项目暂时不可用，请稍后重试'
+                    : '找不到该项目'}{' '}
                 <Link to="/workbench">返回工作台</Link>
               </div>
             )}
@@ -88,7 +95,13 @@ export default function Leaf() {
         </div>
       )}
       {picking && (
-        <Picker key={params.get('thread') || 'choose'} projects={projects} busy={busy} submit={edit} />
+        <Picker
+          key={params.get('thread') || 'choose'}
+          projects={projects}
+          assets={board.data?.assets ?? {}}
+          busy={busy || !board.data}
+          submit={edit}
+        />
       )}
     </>
   );
@@ -96,10 +109,12 @@ export default function Leaf() {
 
 function Picker({
   projects,
+  assets,
   busy,
   submit,
 }: {
   projects: Project[];
+  assets: Record<string, Asset>;
   busy: boolean;
   submit: (x: object) => Promise<boolean>;
 }) {
@@ -108,7 +123,18 @@ function Picker({
   const thread = params.get('thread') ?? '';
   const [project, choose] = useState(params.get('p') ?? '');
   const [q, search] = useState('');
-  const activity = useQuery({ queryKey: ['leaf-activity'], queryFn: slackInboxApi.activity, enabled: !thread });
+  const activity = useQuery({
+    queryKey: ['leaf-activity'],
+    queryFn: slackInboxApi.activity,
+    enabled: !thread,
+  });
+  const lookup = useQuery({
+    queryKey: ['leaf-attachments'],
+    enabled: !thread,
+    staleTime: 30000,
+    queryFn: () => apiClient.get<{ items: Incoming[] }>('/leaf/incoming?picker=true'),
+  });
+  const files = searchFiles(lookup.data?.items ?? [], q);
   const sources = useQuery({
     queryKey: ['leaf-sources', channel, thread],
     enabled: !!thread,
@@ -119,6 +145,7 @@ function Picker({
   });
   const close = () => set(params.get('p') ? { p: params.get('p')! } : {});
   const target = params.get('target');
+  const version = params.get('version');
   const matches = (activity.data?.items ?? []).filter(
     (m) =>
       m.thread_ts &&
@@ -171,18 +198,6 @@ function Picker({
               <p className="pick-info">
                 {project ? '关联附件后会取回素材并检查时间差。' : '仅登记素材，稍后可选择字幕或播客制作。'}
               </p>
-              {sources.data?.items
-                .filter((i) => i.file_id)
-                .map((a) => {
-                  const match = projects.find(
-                    (p) => p.title.split('.')[0].toLowerCase() === a.label.split('.')[0].toLowerCase(),
-                  );
-                  return match ? (
-                    <button key={a.target} onClick={() => choose(match.id)}>
-                      同名候选 · {match.title}（待校时）
-                    </button>
-                  ) : null;
-                })}
               {!project && (
                 <button disabled={busy} onClick={() => void add()}>
                   收取图文和讨论
@@ -196,23 +211,65 @@ function Picker({
               {sources.data?.items
                 .slice()
                 .sort((a, b) => Number(b.target === target) - Number(a.target === target))
-                .map((a) => (
-                  <div className="line pick" key={a.target} aria-current={params.get('target') === a.target}>
-                    <span>
-                      {a.label} <small>{a.size ? (a.size / 1048576).toFixed(1) + ' MiB' : ''}</small>
-                    </span>
-                    {a.kind === 'external' ? (
-                      <a href={a.target} target="_blank" rel="noreferrer">
-                        查看原址
-                      </a>
-                    ) : (
-                      <button className="primary" disabled={busy} onClick={() => void add(a)}>
-                        {project ? '确认关联' : '加入工作台'}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              <button onClick={() => set({ pick: '1', ...(project ? { p: project } : {}) })}>← 另选讨论</button>
+                .map((a) => {
+                  const related = connections(a, projects, assets, channel, thread);
+                  const owner = related.find((v) => v.exact && (!project || v.p.id === project));
+                  const changed = target === a.target && !!version && version !== a.version;
+                  return (
+                    <div className="line pick" key={a.target} aria-current={target === a.target}>
+                      <span>
+                        {a.label}{' '}
+                        <small>
+                          {a.size ? (a.size / 1048576).toFixed(1) + ' MiB' : ''}
+                          {a.file_id ? ' · 版本 ' + a.version : ''}
+                        </small>
+                      </span>
+                      {a.kind === 'external' ? (
+                        <a href={a.target} target="_blank" rel="noreferrer">
+                          查看原址
+                        </a>
+                      ) : changed ? (
+                        <p role="alert">原帖版本已变，请核对后从讨论中重新选取。</p>
+                      ) : owner ? (
+                        <Link
+                          className="existing-link"
+                          to={(owner.p.assets.length ? '/media' : '/workbench') + '?p=' + owner.p.id}
+                        >
+                          打开已有项目 ↗
+                        </Link>
+                      ) : (
+                        <button className="primary" disabled={busy} onClick={() => void add(a)}>
+                          {project ? '确认关联' : '加入工作台'}
+                        </button>
+                      )}
+                      {related.length > 0 && (
+                        <div className="related">
+                          {related.map(({ p, exact, reason }) => (
+                            <div key={p.id}>
+                              {exact ? (
+                                <Link to={'/media?p=' + p.id}>
+                                  {reason} · {p.title} ↗
+                                </Link>
+                              ) : (
+                                <button
+                                  disabled={busy || changed}
+                                  aria-pressed={project === p.id}
+                                  onClick={() => choose(p.id)}
+                                >
+                                  {reason} · {p.title}
+                                  {project === p.id ? ' · 已选中' : ' · 选为目标'}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              <button onClick={() => set({ pick: '1', ...(project ? { p: project } : {}) })}>
+                ← 另选讨论
+              </button>
             </>
           ) : (
             <>
@@ -222,9 +279,39 @@ function Picker({
                 value={q}
                 onChange={(e) => search(e.target.value)}
               />
+              {lookup.isLoading && q && <p>正在查找回复附件…</p>}
+              {lookup.isError && <p role="alert">回复附件暂时无法检索，仍可从讨论中选取。</p>}
+              {files.length > 0 && (
+                <>
+                  <h3>素材与附件 · {files.length}</h3>
+                  {files.map((f) => (
+                    <button
+                      className="topic file-result"
+                      key={JSON.stringify([f.channel, f.thread, f.target, f.version])}
+                      onClick={() =>
+                        set({
+                          channel: f.channel,
+                          thread: f.thread,
+                          target: f.target,
+                          ...(f.target !== f.version ? { version: f.version } : {}),
+                          ...(project ? { p: project } : {}),
+                        })
+                      }
+                    >
+                      <small>
+                        #{f.name} · {new Date(f.at * 1000).toLocaleString('zh-CN')}
+                      </small>
+                      <strong>{f.label}</strong>
+                    </button>
+                  ))}
+                </>
+              )}
+              {q && matches.length > 0 && <h3>相关讨论 · {matches.length}</h3>}
               {activity.isLoading && <p>正在读取讨论…</p>}
               {activity.error && <p role="alert">{activity.error.message}</p>}
-              {activity.data && !matches.length && <p>没有匹配的讨论</p>}
+              {activity.data && !matches.length && !lookup.isLoading && !files.length && (
+                <p>没有匹配的讨论</p>
+              )}
               {matches.map((m) => (
                 <button
                   className="topic"

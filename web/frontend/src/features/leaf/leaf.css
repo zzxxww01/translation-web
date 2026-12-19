@@ -442,3 +442,82 @@
 .leaf .frame video {
   object-fit: contain;
 }
+.leaf .delivery-link {
+  color: var(--berry);
+  background: #fcf2f6;
+  border-color: #edd5df;
+}
+.leaf [data-delivery='delivered'] {
+  color: #356457;
+  background: #ecf5f0;
+  border-color: #d7eae4;
+}
+.leaf .job:target {
+  background: #fff9f0;
+  scroll-margin-top: 20px;
+}
+.leaf.handoff {
+  max-width: min(94vw, 500px);
+}
+.leaf.handoff p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.leaf.handoff textarea {
+  min-height: 72px;
+}
+.leaf.handoff .review-path {
+  display: flex;
+  gap: 6px;
+  margin: 18px 0;
+}
+.review-path span {
+  flex: 1;
+  text-align: center;
+  padding: 8px 0;
+  border-radius: 8px;
+  color: #776c74;
+  background: #f7f5f4;
+}
+.review-path [aria-current] {
+  background: #f8eaf0;
+  color: var(--berry);
+  font-weight: 600;
+}
+.handoff-log {
+  margin-top: 20px;
+}
+.handoff-log > div {
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+}
+.leaf .pick .related {
+  flex: 1 0 100%;
+  border-top: 1px solid var(--rule);
+  padding-top: 6px;
+}
+.leaf .pick .related :is(a, button) {
+  font-weight: 400;
+  font-size: 13px;
+  margin: 4px 0;
+  white-space: normal;
+  text-align: left;
+}
+.leaf .pick a.existing-link {
+  margin: 3px 0;
+}
+.leaf-dialog h3 {
+  margin-top: 14px;
+}
+.leaf-dialog .topic.file-result strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.leaf .history-item {
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}
+.leaf .history-item summary {
+  color: var(--ink);
+  font-size: 14px;
+}
