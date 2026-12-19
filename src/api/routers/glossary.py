@@ -21,6 +21,7 @@ class TermRequest(BaseModel):
     original: str
     translation: Optional[str] = None
     strategy: TranslationStrategy = TranslationStrategy.TRANSLATE
+    short_name: Optional[str] = Field(None, max_length=32)
     note: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
     status: str = "active"
@@ -29,15 +30,18 @@ class TermRequest(BaseModel):
 class TermUpdateRequest(BaseModel):
     translation: Optional[str] = None
     strategy: Optional[TranslationStrategy] = None
+    short_name: Optional[str] = Field(None, max_length=32)
     note: Optional[str] = None
     tags: Optional[List[str]] = None
     status: Optional[str] = None
 
 
 class TermResponse(BaseModel):
+    aliases: List[str] = Field(default_factory=list)
     original: str
     translation: Optional[str] = None
     strategy: str
+    short_name: Optional[str] = Field(None, max_length=32)
     note: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
     scope: str
@@ -106,6 +110,8 @@ def _apply_term_updates(
         updated.translation = body.translation
     if "strategy" in fields_set and body.strategy is not None:
         updated.strategy = body.strategy
+    if "short_name" in fields_set:
+        updated.short_name = body.short_name
     if "note" in fields_set:
         updated.note = body.note
     if "tags" in fields_set:
@@ -186,6 +192,8 @@ async def add_global_term(request: Request, body: TermRequest, gm: GlossaryManag
                 translation=body.translation,
                 strategy=body.strategy,
                 note=body.note,
+                short_name=body.short_name,
+                aliases=glossary.get_term(body.original).aliases if replaced else [],
                 tags=_initial_tags(body.original, body.tags),
                 scope="global",
                 source="manual",
@@ -297,3 +305,122 @@ async def batch_update_global_glossary(
         }
 
     return await run_blocking(update_batch)
+
+
+class AuditRow(BaseModel):
+    key: str = Field(max_length=512)
+    source: str = Field(max_length=200000)
+    text: str = Field(max_length=200000)
+
+
+class AuditRequest(BaseModel):
+    rows: list[AuditRow] = Field(max_length=12000)
+    project: Optional[str] = Field(None, max_length=200)
+    short: bool = False
+
+
+@router.post("/check")
+@limiter.limit("100/minute")
+async def check_terms(request: Request, body: AuditRequest, gm: GlossaryManagerDep):
+    from src.services.glossary_review import review
+    if sum(len(r.source) + len(r.text) for r in body.rows) > 4000000:
+        raise BadRequestException(detail="请分批检查")
+    def run():
+        try:
+            glossary = gm.load_merged(body.project) if body.project else gm.load_global()
+        except ValueError as exc:
+            raise BadRequestException(detail="项目或词库无效") from exc
+        result = review(glossary, [r.model_dump() for r in body.rows], body.short)
+        result["version"] = gm.load_global().version
+        return result
+    return await run_blocking(run)
+
+
+@router.get("/insights")
+@limiter.limit("15/minute")
+async def term_insights(request: Request, gm: GlossaryManagerDep):
+    from src.core.glossary_exports import in_sync
+    from src.services.glossary_review import candidates
+    def scan():
+        glossary = gm.load_global()
+        return {**candidates(gm, glossary), "version": glossary.version,
+                "synced": in_sync(gm.global_path, glossary),
+                "history": list(reversed(list(glossary.decisions.values())))}
+    return await run_blocking(scan)
+
+
+@router.post("/sync")
+@limiter.limit("10/minute")
+async def sync_terms(request: Request, gm: GlossaryManagerDep):
+    from src.core.glossary_exports import publish
+    def sync():
+        with gm.global_lock():
+            glossary = gm.load_global()
+            return {"version": glossary.version, "synced": publish(gm.global_path, glossary)}
+    return await run_blocking(sync)
+
+
+class Decision(BaseModel):
+    version: int
+    action: Literal["add", "alias", "ignore", "undo"]
+    original: str = Field(min_length=1, max_length=160)
+    value: str = Field("", max_length=160)
+
+
+def decide(gm, body):
+    from src.api.middleware import ConflictException
+    from src.core.glossary_exports import in_sync
+    with gm.global_lock():
+        g = gm.load_global()
+        word, value = body.original.strip(), body.value.strip()
+        k = word.casefold()
+        if not word or any(c in word + value for c in "\n\r|"):
+            raise BadRequestException(detail="词条无效")
+        if body.version != g.version:
+            raise ConflictException(detail="词库已变化，请刷新后重试")
+        entry = {"original": word, "value": value, "action": body.action,
+                 "time": datetime.now().isoformat(timespec="seconds")}
+        if body.action == "undo":
+            prior = g.decisions.get(k)
+            if not prior:
+                raise ConflictException(detail="该决定已撤销")
+            if prior["action"] == "add":
+                added = g.get_term(word)
+                if not added or added.model_dump(mode="json") != prior["saved"]:
+                    raise ConflictException(detail="该词已被修改，已保留最新版本")
+                g.terms.remove(added)
+            elif prior["action"] == "alias":
+                term = g.get_term(prior["value"])
+                if not term or prior["original"] not in term.aliases:
+                    raise ConflictException(detail="别名已变化")
+                term.aliases.remove(prior["original"])
+            del g.decisions[k]
+        else:
+            if k in g.decisions:
+                raise ConflictException(detail="该词已处理")
+            if body.action != "ignore":
+                if not value:
+                    raise BadRequestException(detail="请填写译名或目标术语")
+                if any(k in {x.casefold() for x in [t.original, *t.aliases]} for t in g.terms):
+                    raise ConflictException(detail="已有同名词条，请在全局词库编辑")
+                if body.action == "alias":
+                    target = _find_existing_term(g, value)
+                    target.aliases.append(word)
+                else:
+                    from src.core.glossary import normalize_glossary_term
+                    term = normalize_glossary_term(GlossaryTerm(
+                        original=word, translation=value, source="cross_document",
+                        strategy=TranslationStrategy.PRESERVE if word == value else TranslationStrategy.TRANSLATE,
+                    ), default_scope="global")
+                    g.add_term(term)
+                    entry["saved"] = term.model_dump(mode="json")
+            g.decisions[k] = entry
+        gm.save_global(g)
+        saved = gm.load_global()
+        return {"version": saved.version, "synced": in_sync(gm.global_path, saved)}
+
+
+@router.post("/decisions")
+@limiter.limit("60/minute")
+async def term_decision(request: Request, body: Decision, gm: GlossaryManagerDep):
+    return await run_blocking(decide, gm, body)

@@ -1,3 +1,4 @@
+import { TermInsights } from './TermInsights';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
@@ -150,6 +151,7 @@ function GlossaryCenterScope({ projectId, projectTitle, defaultScope = 'global',
         (!query ||
           term.original.toLowerCase().includes(query) ||
           (term.translation || '').toLowerCase().includes(query) ||
+          (term.aliases ?? []).some(alias => alias.toLowerCase().includes(query)) ||
           (term.note || '').toLowerCase().includes(query) ||
           tags.some(tag => tag.toLowerCase().includes(query))) &&
         (statusFilter === 'all' || (term.status || 'active') === statusFilter) &&
@@ -256,6 +258,7 @@ function GlossaryCenterScope({ projectId, projectTitle, defaultScope = 'global',
       original: editor.original.trim(),
       translation: editor.translation.trim() || null,
       strategy: editor.strategy,
+      short_name: editor.short_name?.trim() ?? null,
       note: editor.note.trim() || null,
       tags: editor.tags,
       status: editor.status,
@@ -586,6 +589,7 @@ function GlossaryCenterScope({ projectId, projectTitle, defaultScope = 'global',
           title="术语库"
           actions={
             <>
+              <TermInsights refresh={loadData} />
               {onBack ? (
                 <Button size="sm" variant="ghost" leftIcon={<ArrowLeft className="h-4 w-4" />} onClick={onBack}>
                   {projectId ? `回到「${projectLabel}」` : '返回'}

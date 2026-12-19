@@ -194,7 +194,11 @@ def _import_claude_translation(pm: ProjectManager, main_id: str, *, zh_markdown:
     meta.update_progress(pm.get_sections(new_id))
     meta.status = ProjectStatus.REVIEWING
     pm.save_meta(meta)
-    _write_import_record(pm, new_id, {"run_id": run_id, "agent": agent, "model": model, **alignment.stats})
+    from src.services.glossary_review import record
+    audit = record("agent-import", [{"source": t.source, "key": t.key, "text": alignment.texts[t.key]}
+                                    for t in targets if t.kind != "image" and t.key in alignment.texts], new_id)
+    _write_import_record(pm, new_id, {"run_id": run_id, "agent": agent, "model": model,
+                                      "terminology": audit, **alignment.stats})
     return {"variant_id": new_id, "title": alignment.title, **alignment.stats}
 
 

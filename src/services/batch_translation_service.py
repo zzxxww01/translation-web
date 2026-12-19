@@ -1529,6 +1529,11 @@ class BatchTranslationService:
                 if self._count_translated_paragraphs(section) == len(section.paragraphs)
                 and len(section.paragraphs) > 0
             )
+            from src.services.glossary_review import record
+            export_report["terminology"] = record("article", [
+                {"key": f"{s.section_id}/{p.id}", "source": p.source, "text": p.best_translation_text()}
+                for s in project.sections for p in s.paragraphs if p.element_type.value != "image"
+            ], project_id)
             progress.final_status = "completed" if is_complete else "incomplete"
             self._touch_progress(
                 progress,

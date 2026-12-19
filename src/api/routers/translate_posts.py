@@ -206,6 +206,8 @@ async def translate_post(request: Request, body: PostTranslateRequest):
             translation = _without_hashtags(translation)
     except Exception:
         logger.exception("Post-processing failed for /translate/post; returning raw model output")
+    from src.services.glossary_review import record
+    await run_blocking(record, "post-Translate", [{"key": "post", "source": body.content, "text": translation}], None, True)
     return PostTranslateResponse(
         translation=translation,
         model_used=model_metadata.get("model_used"),
@@ -309,6 +311,8 @@ async def optimize_post_translation(request: Request, body: PostOptimizeRequest)
         logger.exception(
             "Post-processing failed for /translate/post/optimize; returning raw model output"
         )
+    from src.services.glossary_review import record
+    await run_blocking(record, "post-Optimize", [{"key": "post", "source": body.original_text, "text": optimized}], None, True)
     return PostOptimizeResponse(
         optimized_translation=optimized,
         model_used=model_metadata.get("model_used"),

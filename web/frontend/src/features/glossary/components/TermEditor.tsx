@@ -148,6 +148,17 @@ export function TermEditor({
           </div>
         </div>
 
+        {activeScope === 'global' && editor.strategy === 'preserve' && <div>
+          <Label className="mb-1 block">允许在短帖首次展开的中文全称</Label>
+          <Input maxLength={32} value={editor.short_name ?? ''}
+            placeholder="只填全称，如高带宽内存"
+            onChange={event => onEditorChange(current => ({ ...current, short_name: event.target.value }))} />
+          <label className="mt-1 flex gap-2 text-sm">
+            <input type="checkbox" checked={editor.short_name === ''}
+              onChange={event => onEditorChange(current => ({ ...current, short_name: event.target.checked ? '' : null }))} />
+            禁止短帖展开（未勾选且留空时只采用已核准的旧全称）
+          </label>
+        </div>}
         <div>
           <Label className="mb-1 block">词义说明</Label>
           <Textarea

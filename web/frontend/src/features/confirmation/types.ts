@@ -14,6 +14,8 @@ export interface GlossaryTerm {
   original: string;
   translation?: string | null;
   strategy: TranslationStrategy;
+  short_name?: string | null;
+  aliases?: string[];
   note?: string | null;
   tags?: string[] | null;
   first_occurrence?: string | null;

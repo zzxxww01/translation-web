@@ -201,6 +201,8 @@ class GlossaryManager:
             file_path = self._get_global_glossary_file_path()
             self._atomic_write_json(file_path, glossary.model_dump(mode="json"))
             self._store_cached(file_path, "global", glossary)
+            from .glossary_exports import publish
+            publish(self.global_path, glossary)
 
     def load_project(self, project_id: str) -> Glossary:
         """
@@ -666,7 +668,7 @@ def normalize_glossary(
     *,
     default_scope: Optional[str] = None,
 ) -> Glossary:
-    normalized = Glossary(version=glossary.version)
+    normalized = glossary.model_copy(update={"terms": []})
     for term in glossary.terms:
         normalized.add_term(normalize_glossary_term(term, default_scope=default_scope))
     return normalized

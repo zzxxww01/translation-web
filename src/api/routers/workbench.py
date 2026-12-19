@@ -34,6 +34,7 @@ class SaveTextRequest(BaseModel):
     section_id: str = Field(..., min_length=1, max_length=200)
     paragraph_id: Optional[str] = Field(None, max_length=200)  # 不填 = 章节标题
     text: str = Field(..., max_length=50_000)
+    expected_text: Optional[str] = Field(None, max_length=50_000)
 
 
 class CreateVariantRequest(BaseModel):
@@ -150,6 +151,9 @@ def _build_rows(project_id: str, sections: List[Section], variants: Dict[str, Li
                 "block": paragraph.parent_block_id,  # 导入时拆开的长段，几行同属原文一段
                 "source": paragraph.source,
                 "image": _project_asset_url(project_id, paragraph.source) if is_image else None,
+                "manual_targets": [target for target, item in [(project_id, paragraph), *(
+                    (vid, parts.get(paragraph.id)) for vid, parts in twin_paragraphs.items()
+                )] if item and item.confirmed],
                 "web": _paragraph_text(paragraph),
                 "alt": alt,
             })
@@ -385,6 +389,23 @@ async def save_text(request: Request, project_id: str, body: SaveTextRequest, pm
 
     def save():
         _check_target(pm, project_id, body.target)
+        if body.expected_text is not None:
+            from src.core.project import ConcurrentParagraphUpdateError
+            from src.core.models import ParagraphStatus
+            with article_variants.variant_lock(project_id):
+                if article_sent.read(pm, project_id):
+                    raise ConflictException(detail="已发送的稿件仅支持导出修订版")
+                section = pm.get_section(body.target, body.section_id)
+                para = next((p for p in section.paragraphs if p.id == body.paragraph_id), None) if section else None
+                if not para or _paragraph_text(para) != body.expected_text:
+                    raise ConflictException(detail="段落已变化，请刷新复核")
+                try:
+                    pm.update_paragraph_locked(body.target, body.section_id, body.paragraph_id,
+                                               translation=text, status=ParagraphStatus.APPROVED,
+                                               model="manual", expected_paragraph=para)
+                except ConcurrentParagraphUpdateError as exc:
+                    raise ConflictException(detail="段落已变化，请刷新复核") from exc
+                return
         if body.paragraph_id is None:
             section = pm.get_section(body.target, body.section_id)
             if section is None:
@@ -400,6 +421,8 @@ async def save_text(request: Request, project_id: str, body: SaveTextRequest, pm
 
     try:
         await run_blocking(save)
+        from src.services.glossary_review import audit_saved
+        await run_blocking(audit_saved, pm, body.target, body.section_id, body.paragraph_id, text)
     except FileNotFoundError as exc:
         raise NotFoundException(detail="Paragraph not found") from exc
     return {"ok": True}

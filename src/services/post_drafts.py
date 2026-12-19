@@ -167,6 +167,12 @@ class PostDraftStore:
     def _write(self, doc: Dict[str, Any]) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         path = self._path(doc["id"])
+        state = doc.get("state") or {}
+        content = current_translation(state)
+        if content:
+            from src.services.glossary_review import record
+            doc["terminology"] = record("draft", [{"key": "post", "source": state.get("originalText") or "",
+                                                  "text": content}], short=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)

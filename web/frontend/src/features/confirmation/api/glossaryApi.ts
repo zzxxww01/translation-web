@@ -29,6 +29,8 @@ export interface TermMatch {
   original: string;
   translation?: string | null;
   strategy: TranslationStrategy;
+  short_name?: string | null;
+  aliases?: string[];
   note?: string | null;
   score: number;
   match_type: 'exact' | 'partial';
@@ -47,6 +49,7 @@ export interface MatchTermsResponse {
  * 添加术语请求
  */
 export interface AddTermRequest {
+  short_name?: string | null;
   original: string;
   translation?: string | null;
   strategy?: TranslationStrategy;
