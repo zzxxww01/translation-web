@@ -26,7 +26,7 @@ export function FeatureNav({ orientation = 'horizontal', onNavigate }: FeatureNa
   return (
     <nav aria-label="主要功能" className={cn(
       'flex',
-      isVertical ? 'flex-col gap-1' : 'h-full items-stretch gap-1'
+      isVertical ? 'flex-col gap-1' : 'site-tabs items-center'
     )}>
       {navItems.map((item) => (
         <NavLink
@@ -54,7 +54,7 @@ export function FeatureNav({ orientation = 'horizontal', onNavigate }: FeatureNa
             )
           }
         >
-          {isVertical && <item.icon className="h-4 w-4" />}
+          <item.icon aria-hidden className={isVertical?'h-4 w-4':'site-nav-icon'} />
           <span>{item.label}</span>
         </NavLink>
       ))}

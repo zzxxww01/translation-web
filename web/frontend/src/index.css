@@ -472,3 +472,29 @@
     font-size: 16px;
   }
 }
+
+/* Leaf 全站导航及编辑纸张 */
+.leaf-shell { --surface-line: #e8e2e1; background: #f9f7f5; }
+.leaf-masthead { background: #fffefd; border-color: var(--surface-line); }
+.leaf-masthead > div { height: 64px; }
+.leaf-masthead .site-tabs {
+  gap: 1px; border-radius: 12px; padding: 4px; background: #f5f2f1;
+}
+.leaf-masthead .site-tabs a {
+  height: 34px; border-radius: 9px; gap: 6px; white-space: nowrap;
+  padding: 0 clamp(9px, .94vw, 17px); color: #635962; font-size: 13px; font-weight: 500;
+}
+.leaf-masthead .site-tabs a:hover { color: var(--color-primary-700); background-color: #fcfafa; }
+.leaf-masthead .site-tabs [aria-current='page'] {
+  color: var(--color-primary-600); background: white; box-shadow: 0 1px 4px #38213219, 0 0 0 1px #37202e07;
+}
+.site-nav-icon { width: 15px; height: 15px; stroke-width: 1.7; }
+.leaf-shell main { min-width: 0; scrollbar-gutter: auto; }
+@media (max-width: 1279px) {
+  .site-nav-icon { display: none; }
+  .leaf-masthead .site-tabs a { padding: 0 10px; }
+}
+@media (max-width: 1023px) {
+  .leaf-masthead > div { height: 56px; }
+}
+.leaf-masthead .site-tabs { align-self: center; }
