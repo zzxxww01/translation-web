@@ -21,7 +21,7 @@ async def start(runner, message="翻译这篇", files=None, skill="four-step-tra
 
 
 def test_prompt_dispatches_skill_and_lists_attachments():
-    assert build_prompt("four-step-translate", "精翻", ["input/a.html"]) == (
+    assert build_prompt("four-step-translate", "精翻", ["input/a.html"], "claude") == (
         "/four-step-translate 精翻\n\n附件（已保存在当前运行目录）：\n- input/a.html"
     )
     assert build_prompt(None, "  继续 ", []) == "继续"
@@ -33,7 +33,7 @@ def test_prompt_dispatches_skill_and_lists_attachments():
 async def test_turn_runs_to_idle_and_records_session(runner, store, factory):
     run_id = await start(runner, files=["input/a.html"])
     session = factory.last
-    assert session.sent == [build_prompt("four-step-translate", "翻译这篇", ["input/a.html"])]
+    assert session.sent == [build_prompt("four-step-translate", "翻译这篇", ["input/a.html"], "claude")]
     assert session.spec.resume is None
     assert runner.meta(run_id).status == "running"
 
@@ -82,7 +82,7 @@ async def test_composer_text_answers_pending_question_as_free_text(runner, store
     await runner.send_message(run_id, "fleet 改成机队", [])
     outcome = await asked
     assert outcome.updated_input == {"questions": [], "response": "fleet 改成机队"}
-    assert session.sent == [build_prompt("four-step-translate", "翻译这篇", [])]  # 没有另发一条消息
+    assert session.sent == [build_prompt("four-step-translate", "翻译这篇", [], "claude")]  # 没有另发一条消息
     assert kinds(store, run_id)[-3:] == ["user", "answer", "status"]
 
 

@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from .config import HARNESSES, Config
+from .config import Config
 from .store import iter_skill_catalog
 
 logger = logging.getLogger(__name__)
@@ -49,8 +49,8 @@ def _card(name: str, card: dict[str, Any], fallback: dict[str, Any], available: 
         "description": str(card.get("description") or fallback.get("description", "")),
         "hint": str(card.get("hint") or fallback.get("hint", "")),
         "examples": [str(e) for e in examples if isinstance(e, str)] if isinstance(examples, list) else [],
-        # 新对话默认用哪个运行工具跑（翻译 Agent 默认 Codex，只是默认值）；页面上可以改
-        "harness": card.get("harness") if card.get("harness") in HARNESSES else "codex",
+        # 旧目录也不能把 Claude 设为新任务默认值，明确手选仍可使用
+        "harness": "antigravity" if card.get("harness") == "antigravity" else "codex",
         "available": available,
     }
 

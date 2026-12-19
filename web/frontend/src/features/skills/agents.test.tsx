@@ -26,7 +26,7 @@ describe('normalizeCatalog', () => {
   });
   it('describes each harness without mentioning paid articles', () => {
     for (const item of HARNESSES) expect(item.note).not.toMatch(/付费/);
-    expect(HARNESSES.map(item => item.label)).toEqual(['Claude', 'Codex', 'Gemini']);
+    expect(HARNESSES.map(item => item.label)).toEqual(['Codex', 'Claude', 'Gemini']);
   });
   it('keeps the general agent first and fills fields an older server does not send', () => {
     const catalog = normalizeCatalog([{ name: 'x', description: 'X 的简介', available: true }]);
@@ -110,16 +110,17 @@ describe('NewRunForm', () => {
     expect(host.textContent).toContain('交给 字幕 Agent');
   });
 
-  it('uses each agent\'s default model and remembers a change per agent', async () => {
-    expect(radio('模型', 'Claude')!.getAttribute('aria-checked')).toBe('true');
+  it('only uses Claude when explicitly selected for this run', async () => {
+    expect(radio('模型', 'Codex')!.getAttribute('aria-checked')).toBe('true');
     await click(radio('选 Agent', '翻译 Agent'), '翻译卡片');
     expect(radio('模型', 'Codex')!.getAttribute('aria-checked')).toBe('true'); // 翻译默认 Codex
 
     await click(radio('模型', 'Claude'), 'Claude');
-    expect(JSON.parse(localStorage.getItem('translation.agent.model')!)).toEqual({ 'four-step-translate': 'claude' });
+    expect(radio('模型', 'Claude')!.getAttribute('aria-checked')).toBe('true');
+    expect(JSON.parse(localStorage.getItem('translation.agent.model')!)).toEqual({ 'four-step-translate': 'codex' });
     await click(radio('选 Agent', '通用 Agent'), '通用卡片');
     await click(radio('选 Agent', '翻译 Agent'), '翻译卡片');
-    expect(radio('模型', 'Claude')!.getAttribute('aria-checked')).toBe('true');
+    expect(radio('模型', 'Codex')!.getAttribute('aria-checked')).toBe('true');
   });
 
   it('fills an example and starts the conversation with the picked agent', async () => {
@@ -129,7 +130,7 @@ describe('NewRunForm', () => {
 
     await click(button('开始'), '开始');
     expect(startRun).toHaveBeenCalledWith(
-      { skill: 'video-bilingual-subber', message: '这个视频加中英双语字幕：', files: [], harness: 'claude', autoReplyMinutes: 10 },
+      { skill: 'video-bilingual-subber', message: '这个视频加中英双语字幕：', files: [], harness: 'codex', autoReplyMinutes: 10 },
       expect.any(Function)
     );
   });
@@ -202,7 +203,7 @@ describe('NewRunForm', () => {
 
   it('forces runtime discovery when refreshing and explains the Codex cache source', async () => {
     await click(button('刷新模型'), '刷新模型');
-    expect(models).toHaveBeenLastCalledWith('claude', true);
+    expect(models).toHaveBeenLastCalledWith('codex', true);
     await click(radio('模型', 'Codex'), 'Codex');
     // 清单来源写在「刷新模型」按钮的悬停提示里
     expect(button('刷新模型')!.title).toContain('Codex CLI 本地缓存');
@@ -225,12 +226,15 @@ describe('NewRunForm', () => {
   });
 });
 
-it('migrates Claude once, preserves Gemini and allows a subsequent manual switch', async () => {
+it('overrides even post-migration Claude defaults and preserves Gemini', async () => {
   const { loadHarness, saveHarness } = await import('./harness');
   localStorage.clear();
+  localStorage.setItem('translation.agent.model.codex-v1', '1');
   localStorage.setItem('translation.agent.model', JSON.stringify({ a: 'claude', b: 'antigravity', c: 'codex' }));
   expect(['a','b','c'].map(id => loadHarness(id,'claude'))).toEqual(['codex','antigravity','codex']);
   saveHarness('a','claude');
-  expect(loadHarness('a','codex')).toBe('claude');
+  expect(loadHarness('a','codex')).toBe('codex');
+  localStorage.setItem('translation.agent.model', 'invalid');
+  expect(loadHarness('a', 'claude')).toBe('codex');
   localStorage.clear();
 });

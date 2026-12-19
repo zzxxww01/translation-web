@@ -51,7 +51,7 @@ class RunMeta:
     updated_at: float
     session_id: str | None = None
     error: str | None = None
-    harness: str = "claude"  # claude / codex；旧任务没有这个字段，按 Claude 处理
+    harness: str = "codex"
     model: str | None = None  # 用户选择；None 沿用服务器默认
     actual_model: str | None = None  # 运行工具报告的型号，可能是别名解析后的值
     effort: str | None = None  # 页面上 /effort 设的推理强度；None 沿用 CLI 默认
@@ -142,6 +142,8 @@ class RunStore:
             raw = json.loads((self.run_dir(run_id) / META_FILE).read_text(encoding="utf-8"))
         except (KeyError, OSError, ValueError):
             return None
+        # 早期保存的会话全部来自 Claude，不能把旧 session_id 交给 Codex 续跑。
+        raw.setdefault("harness", "claude")
         fields = RunMeta.__dataclass_fields__
         return RunMeta(**{k: v for k, v in raw.items() if k in fields})
 

@@ -39,12 +39,12 @@ nginx ── /api/skills/* ──► skill-runner（127.0.0.1:18090，本目录�
    cp src/skill_runner/deploy/env.example ~/.config/skill-runner/env
    chmod 600 ~/.config/skill-runner/env   # 然后填口令、密钥、白名单路径
    ```
-5. **自检**（真实起一个 Claude 会话，走提问→作答→沙箱内 Bash→写文件，消耗少量额度）：
+5. **自检**（默认用 Codex 测试提问、作答和文件写入，消耗少量额度）：
    ```bash
    cd ~/skill-runner && set -a && . ~/.config/skill-runner/env && set +a
    PATH=~/skill-runner/tools/bin:$PATH PYTHONPATH=src venv/bin/python -m skill_runner.smoke
    ```
-   输出「自检通过」才继续。沙箱起不来时这里会直接失败（`failIfUnavailable`），不会在沙箱外偷偷跑。
+   输出「自检通过」才继续。单独验证 Claude SDK 的沙箱时在命令末尾加 `--harness claude`。
 6. **常驻**：按 `deploy/skill-runner.service` 顶部的注释安装用户服务。
 7. **nginx**：把 `deploy/nginx-skill-runner.conf` 加进 momo.beauty 的 443 server 块，`sudo nginx -t && sudo systemctl reload nginx`。
 8. **前端**：Skill 页随翻译服务正常发版上线（替换了原来的「终端」页，旧的 `/terminal` 链接会跳到 `/skills`）。

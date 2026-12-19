@@ -18,13 +18,13 @@ const AVATAR: Record<Harness, string> = {
 /** Agent 单选卡片：首字母方块头像 + 名字 + 一句说明。窄处（弹框）一张一行，宽处（导入页）三张并排。 */
 export function AgentCards({ options, value, onChange, disabled = false }: {
   options: Harness[];
-  value: Harness;
+  value: Harness | null;
   onChange: (harness: Harness) => void;
   disabled?: boolean;
 }) {
   return (
     <div className="@container">
-      <RadioGroup.Root aria-label="Agent" value={value} disabled={disabled} onValueChange={next => onChange(next as Harness)}
+      <RadioGroup.Root aria-label="Agent" value={value ?? ''} disabled={disabled} onValueChange={next => onChange(next as Harness)}
         className="grid grid-cols-1 gap-1.5 @min-[34rem]:grid-cols-3 @min-[34rem]:gap-2">
         {options.map(id => {
           const item = HARNESSES.find(harness => harness.id === id)!;
@@ -50,17 +50,19 @@ export function AgentCards({ options, value, onChange, disabled = false }: {
 /** Agent 卡片 + 模型列表；换 Agent 时模型换成它上次用的 */
 export function AgentChoiceFields({ options, value, onChange, disabled = false }: {
   options: Harness[];
-  value: AgentChoice;
+  value: AgentChoice | null;
   onChange: (choice: AgentChoice) => void;
   disabled?: boolean;
 }) {
   return (
     <div>
-      <AgentCards options={options} value={value.harness} disabled={disabled}
+      <AgentCards options={options} value={value?.harness ?? null} disabled={disabled}
         onChange={harness => onChange({ harness, model: rememberedModel(harness) })} />
-      <FieldLabel className="mt-4">模型</FieldLabel>
-      <ModelList key={value.harness} harness={value.harness} value={value.model} lastUsed={rememberedModel(value.harness)}
-        disabled={disabled} onChange={model => onChange({ ...value, model })} />
+      {value && <>
+        <FieldLabel className="mt-4">模型</FieldLabel>
+        <ModelList key={value.harness} harness={value.harness} value={value.model} lastUsed={rememberedModel(value.harness)}
+          disabled={disabled} onChange={model => onChange({ ...value, model })} />
+      </>}
     </div>
   );
 }

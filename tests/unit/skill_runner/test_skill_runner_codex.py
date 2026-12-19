@@ -69,7 +69,8 @@ def test_command_skips_confirmations_and_resumes_by_thread(tmp_path):
 def test_codex_skill_prompt_points_at_the_shared_skill(tmp_path):
     prompt = build_prompt("four-step-translate", "精翻这篇", [], "codex", tmp_path / "skills")
     assert str(tmp_path / "skills" / "four-step-translate" / "SKILL.md") in prompt and prompt.endswith("精翻这篇")
-    assert build_prompt("four-step-translate", "精翻这篇", []).startswith("/four-step-translate ")
+    assert "SKILL.md" in build_prompt("four-step-translate", "精翻这篇", [])
+    assert build_prompt("four-step-translate", "精翻这篇", [], "claude").startswith("/four-step-translate ")
 
 
 FAKE_CODEX = textwrap.dedent('''

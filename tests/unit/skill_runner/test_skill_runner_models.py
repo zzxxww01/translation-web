@@ -189,3 +189,14 @@ def test_antigravity_model_route_keeps_selected_model_in_run(tmp_path, monkeypat
         assert response.json()["harness"] == "antigravity"
         assert factory.last.spec.harness == "antigravity"
         assert factory.last.spec.model == "gemini-test"
+
+
+@pytest.mark.parametrize("model", ["opus", "claude-sonnet-4", "anthropic/claude-haiku-4"])
+def test_default_run_discards_an_old_claude_model(tmp_path, model):
+    factory = FakeFactory()
+    with TestClient(create_app(make_config(tmp_path), session_factory=factory)) as client:
+        client.post(f"{PREFIX}/login", json={"password": "s3cret"})
+        response = client.post(f"{PREFIX}/runs", data={"message": "hello", "model": model})
+        assert response.status_code == 200
+        assert response.json()["harness"] == "codex"
+        assert factory.last.spec.harness == "codex" and factory.last.spec.model is None

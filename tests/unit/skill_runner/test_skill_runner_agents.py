@@ -67,3 +67,18 @@ async def test_runner_passes_note_to_chat_sessions_only(config, runner, factory)
     skill = runner.create("four-step-translate", "精翻")
     await runner.begin(skill.id, "精翻这篇", [])
     assert factory.last.spec.prompt_note == ""
+
+
+def test_legacy_default_only_applies_to_existing_sessions(tmp_path, store):
+    cards = tmp_path / "agents.json"
+    cards.write_text(json.dumps([{"skill": "", "harness": "claude"}, {"skill": "x", "harness": "antigravity"}]))
+    assert [a["harness"] for a in build_catalog(make_config(tmp_path, skills=("x",), agents_file=cards))] == [
+        "codex", "antigravity",
+    ]
+    meta = store.create("", "test")
+    assert meta.harness == "codex"
+    path = store.run_dir(meta.id) / "meta.json"
+    data = json.loads(path.read_text())
+    del data["harness"]
+    path.write_text(json.dumps(data))
+    assert store.load_meta(meta.id).harness == "claude"
