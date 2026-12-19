@@ -138,6 +138,10 @@ _NON_PROSE_SPANS = re.compile(
     r"|\]\([^)]*\)"            # 链接地址（锚文本保留，它属于正文）
     r"|<[^>\s]+>"              # 裸尖括号 URL / HTML 标签
     r"|(?:https?://|www\.)\S+"  # 裸 URL
+    # Protect addresses, bare links with a path and standalone .com hostnames.
+    # Do not mask brand names that also look like domains (e.g. x.ai).
+    r"|(?i:(?<![a-z0-9._%+-])[a-z0-9._%+-]{1,128}@[a-z0-9.-]{1,253}\.[a-z]{2,24}\b)"
+    r"|(?i:(?<![a-z0-9.-])(?:[a-z0-9-]{1,63}\.){1,8}(?:[a-z]{2,24}/[^\s，。；）)]*|com\b))"
 )
 
 

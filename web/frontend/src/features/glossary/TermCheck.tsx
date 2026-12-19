@@ -4,7 +4,7 @@ import { apiClient } from '@/shared/api/client';
 import { Button } from '@/components/ui/Button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 
-type Line = { key: string; source: string; text: string; label?: string; manual?: boolean };
+type Line = { key: string; source: string; text: string; label?: string; manual?: boolean; markdown?: (text: string) => string };
 type Issue = { key: string; issues: string[]; after: string };
 type Report = { version: number; matched: number; rows: Issue[] };
 type Change = { key: string; before: string; after: string };
@@ -60,7 +60,10 @@ export function TermCheck({ rows, project, short, sent, apply, locate }: Props) 
   }
   function exportCopy() {
     const revised = new Map(fixes.map(r => [r.key, r.after]));
-    const md = rows.map(r => revised.get(r.key) ?? r.text).join('\n\n');
+    const md = rows.map(r => {
+      const text = revised.get(r.key) ?? r.text;
+      return r.markdown ? r.markdown(text) : text;
+    }).join('\n\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
     a.download = '术语修订副本.md'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -77,9 +80,10 @@ export function TermCheck({ rows, project, short, sent, apply, locate }: Props) 
         <div className="mb-4 flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => { ignore([]); reload(n => n + 1); }}>重新检查</Button>
           {sent ? <Button size="sm" disabled={!fixes.length} onClick={exportCopy}>导出修订副本</Button> :
-            <><Button size="sm" disabled={busy || !fixes.length} onClick={() => void run(fixes)}>应用下列 {fixes.length} 段修正</Button>
+            <>{fixes.length > 0 && <Button size="sm" disabled={busy} onClick={() => void run(fixes)}>应用下列 {fixes.length} 段修正</Button>}
             {undo.length > 0 && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(undo, true)}>撤销上次修正</Button>}</>}
         </div>
+        {audit && !fixes.length && flagged.length > 0 && <p className="mb-3 text-sm text-text-muted">以下仅提示人工核对，不会自动改写。</p>}
         {error ? '检查失败，请重新检查。' : !audit ? '检查中…' : flagged.length === 0 && '未发现其他待核对项。'}
         {flagged.map(({ key, row, id, issues, after }) => <section key={key} className="mb-3 break-words rounded-xl border border-border p-4 text-sm">
           <div className="mb-2 font-medium">{row.label || key}{row.manual && ' · 保护中，仅提示'}</div>
