@@ -81,6 +81,11 @@ test('workbench popovers at 1440px', async ({ page }) => {
   await page.getByRole('button', { name: '用 Agent 再翻一版' }).click();
   const add = page.getByRole('dialog');
   await expect(add.getByRole('radiogroup', { name: 'Agent' })).toBeVisible();
+  // 已有 Codex 译本时，必须主动选择另一个工具。
+  await expect(add.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(add.getByRole('button', { name: '开始翻译' })).toBeDisabled();
+  await add.getByRole('radio', { name: /Gemini/ }).click();
+  await expect(add.getByRole('button', { name: '开始翻译' })).toBeEnabled();
   await expect(add.getByRole('radiogroup', { name: '模型' })).toBeVisible();
   await shoot(page, 'workbench-popover-add-agent-1440');
   await page.keyboard.press('Escape');
