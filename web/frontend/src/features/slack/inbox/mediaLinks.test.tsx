@@ -74,7 +74,7 @@ it('labels run states', () => {
   expect(runStateLabel(run({ status: 'running' })).text).toBe('进行中');
   expect(runStateLabel(run({ status: 'idle', busy: true })).text).toBe('进行中');
   expect(runStateLabel(run({ status: 'idle', awaiting_reply: true })).text).toBe('等你确认');
-  expect(runStateLabel(run({ status: 'idle' })).text).toBe('已完成');
+  expect(runStateLabel(run({ status: 'idle' })).text).toBe('待核验成品');
   expect(runStateLabel(run({ status: 'error' })).text).toBe('出错了');
 });
 
@@ -105,6 +105,7 @@ describe('MediaButtons', () => {
         <MemoryRouter initialEntries={['/slack']}>
           <Routes>
             <Route path="/slack" element={<MediaButtons links={[link]} channelId="C07BZ1KFT29" threadTs="1797129376.007669" />} />
+            <Route path="/media" element={<Where />} />
             <Route path="/skills" element={<Where />} />
           </Routes>
         </MemoryRouter>
@@ -113,22 +114,18 @@ describe('MediaButtons', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   }
 
-  it('starts the subtitle agent, remembers it on the thread and opens the Claude page', async () => {
+  it('starts the subtitle agent, remembers it on the thread and opens the project', async () => {
     vi.spyOn(slackInboxApi, 'mediaRuns').mockResolvedValue({ runs: [] });
-    const add = vi.spyOn(slackInboxApi, 'addMediaRun').mockResolvedValue({ runs: [] });
-    const start = vi.spyOn(skillsApiModule, 'startRun').mockResolvedValue({ id: 'run1' } as never);
+
+    const start = vi.spyOn(apiClient, 'post').mockResolvedValue({ project: 'p1' });
     await render();
     const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('加中英字幕：keynote'))!;
     await act(async () => { button.click(); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-    expect(start).toHaveBeenCalledWith(expect.objectContaining({
-      skill: 'video-bilingual-subber', files: [], autoReplyMinutes: 10,
-      message: '给这个视频加中英双语字幕，烧进视频：https://youtu.be/dQw4w9WgXcQ',
-    }));
-    expect(add).toHaveBeenCalledWith('C07BZ1KFT29', '1797129376.007669', {
-      run_id: 'run1', action: 'subtitle', target: 'https://youtu.be/dQw4w9WgXcQ', label: 'keynote',
+    expect(start.mock.calls[0][1]).toMatchObject({
+      op:'start', action:'subtitle', target:link.url, harness:'codex',
     });
-    expect(host.textContent).toBe('at /skills?run=run1');
+    expect(host.textContent).toBe('at /media?p=p1');
   });
 
   it('shows the state of a task already started from this thread', async () => {

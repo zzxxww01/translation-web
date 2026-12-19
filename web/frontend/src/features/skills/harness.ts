@@ -17,10 +17,21 @@ export function harnessLabel(harness: string | undefined): string {
 const STORAGE_KEY = 'translation.agent.model';
 renameStorageKey('momo.agent.model', STORAGE_KEY);
 
+function preferences(): Record<string, string> {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, string>;
+  const key = STORAGE_KEY + '.codex-v1';
+  if (!localStorage.getItem(key)) {
+    for (const name of Object.keys(saved)) if (saved[name] === 'claude') saved[name] = 'codex';
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+    localStorage.setItem(key, '1');
+  }
+  return saved;
+}
+
 /** 每个 Agent 记住上次选的模型；没选过就用它的默认 */
 export function loadHarness(agent: string, fallback: Harness): Harness {
   try {
-    const saved = (JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, string>)[agent];
+    const saved = preferences()[agent];
     return saved === 'codex' || saved === 'claude' || saved === 'antigravity' ? saved : fallback;
   } catch {
     return fallback;
@@ -29,7 +40,7 @@ export function loadHarness(agent: string, fallback: Harness): Harness {
 
 export function saveHarness(agent: string, harness: Harness): void {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, string>;
+    const saved = preferences();
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...saved, [agent]: harness }));
   } catch {
     // 拿不到存储时只是下次不记得

@@ -6,7 +6,8 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { DEFAULT_TRANSLATION_METHOD } from '@/shared/constants';
 import { documentApi } from '@/features/document/api';
-import { rememberedModel, saveAgentChoice } from '@/features/articles/lib/agentChoice';
+import { loadAgentChoice } from '@/features/articles/lib/agentChoice';
+import { harnessLabel } from '@/features/skills/harness';
 import { startClaudeTrack } from '@/features/articles/lib/claude';
 import {
   errorText, isCookieError, substackApi, type ArticleStatus, type SlackSource,
@@ -29,6 +30,8 @@ export function ArticleImportButtons({ links, source, size = 'md' }: {
   source?: SlackSource;
   size?: 'sm' | 'md';
 }) {
+  const choice = loadAgentChoice();
+  const tool = harnessLabel(choice.harness);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<{ url: string; mode: Mode } | null>(null);
@@ -58,13 +61,13 @@ export function ArticleImportButtons({ links, source, size = 'md' }: {
         return;
       }
       if (mode === 'claude') {
-        const choice = { harness: 'claude' as const, model: rememberedModel('claude') };
+
         try {
           await startClaudeTrack(project.id, choice, project.title);
-          saveAgentChoice(choice);
-          toast.success(`已交给 Claude 精翻：${project.title}`);
+
+          toast.success(`已交给 ${tool} 精翻：${project.title}`);
         } catch (error) {
-          toast.error(`已导入，但没能交给 Claude：${errorText(error, '在文章工作台里再点一次「交给 Agent」')}`);
+          toast.error(`已导入，但没能交给 ${tool}：${errorText(error, '在文章工作台里再点一次「交给 Agent」')}`);
         }
         navigate(`/articles/${project.id}`);
         return;
@@ -140,10 +143,10 @@ export function ArticleImportButtons({ links, source, size = 'md' }: {
               onClick={() => void run(link, 'claude')}
               disabled={busy !== null}
               className={cn(base, 'shrink-0 border-border-subtle bg-white text-text-secondary hover:bg-bg-hover')}
-              title="导入后交给 Claude 精翻（four-step-translate），在文章工作台看进度、导回译本"
+              title={`导入后交给 ${tool} 精翻，在文章工作台看进度、导回译本`}
             >
               {working && busy?.mode === 'claude' ? <Loader2 className={cn('shrink-0 animate-spin', icon)} /> : <Sparkles className={cn('shrink-0', icon)} />}
-              <span>{working && busy?.mode === 'claude' ? '交给 Claude…' : 'Claude 精翻'}</span>
+              <span>{working && busy?.mode === 'claude' ? `交给 ${tool}…` : `${tool} 精翻`}</span>
             </button>
           </span>
         );

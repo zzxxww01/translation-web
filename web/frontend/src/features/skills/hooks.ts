@@ -119,12 +119,15 @@ export function useRunEvents(runId: string) {
       flush();
     };
 
+    const probe = new AbortController();
     const connect = () => {
+      if (disposed) return;
       // 重连前把还没渲染的事件并进去，after 才是真正收到的最后一条
       if (buffer.length) flush();
       const after = eventsRef.current.length ? eventsRef.current[eventsRef.current.length - 1].seq : 0;
       lastActivity = Date.now();
       source = new EventSource(eventsUrl(runId, after));
+      const current = source;
       source.onopen = () => {
         lastActivity = Date.now();
         // 浏览器自己断线重连时也会走到这里，服务端同样先回放再发 ready
@@ -148,15 +151,26 @@ export function useRunEvents(runId: string) {
         // 攒一小批再渲染：子代理并行时一秒能来几十条
         flushTimer ??= replaying ? setTimeout(endReplay, REPLAY_MAX_MS) : setTimeout(flush, FLUSH_MS);
       };
-      source.onerror = () => {
+      source.onerror = async () => {
+        if (disposed || current !== source) return;
         setConnected(false);
-        if (source?.readyState === EventSource.CLOSED && !disposed) {
-          source.close();
-          retryTimer = setTimeout(() => {
-            retryTimer = undefined;
-            connect();
-          }, RECONNECT_MS);
-        }
+        current.close();
+        source = null;
+        try {
+          const response = await fetch('/api/skills/runs/' + encodeURIComponent(runId), {
+            signal: probe.signal, cache: 'no-store',
+          });
+          if (disposed) return;
+          if (response.status === 404) {
+            stop();
+            eventCache.delete(runId);
+            return;
+          }
+        } catch { /* 断网时重试 */ }
+        if (!disposed) retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          connect();
+        }, RECONNECT_MS);
       };
     };
 
@@ -169,13 +183,23 @@ export function useRunEvents(runId: string) {
         connect();
       }
     }, WATCHDOG_MS);
-    return () => {
+    const removed = (event: Event) => {
+      if ((event as CustomEvent).detail === runId) {
+        stop();
+        eventCache.delete(runId);
+      }
+    };
+    window.addEventListener('agent-removed', removed);
+    function stop() {
       disposed = true;
+      window.removeEventListener('agent-removed', removed);
+      probe.abort();
       source?.close();
       clearInterval(watchdog);
       clearTimeout(flushTimer);
       clearTimeout(retryTimer);
-    };
+    }
+    return stop;
   }, [runId]);
 
   return { events, connected };

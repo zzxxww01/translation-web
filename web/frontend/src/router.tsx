@@ -5,6 +5,7 @@ import { AppLayout } from './components/layout/AppLayout';
 import { AuthGate } from './components/layout/AuthGate';
 import { NotFoundPage, RouteErrorPage } from './components/layout/NotFoundPage';
 
+const Leaf = lazy(() => import('./features/leaf'));
 const DocumentFeature = lazy(() =>
   import('./features/document/index.tsx').then(module => ({ default: module.DocumentFeature }))
 );
@@ -77,6 +78,8 @@ const router = createBrowserRouter([
         // 页面出错时只替换内容区，顶栏和导航还在，可以直接点去别处
         errorElement: <RouteErrorPage />,
         children: [
+          { path: 'workbench', element: <LazyPage><Leaf /></LazyPage> },
+          { path: 'media', element: <LazyPage><Leaf /></LazyPage> },
           {
             index: true,
             element: <Navigate to="/articles" replace />,

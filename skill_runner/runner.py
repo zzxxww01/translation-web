@@ -359,6 +359,8 @@ class Runner:
         if event.get("type") in ("user", "result"):
             # 列表按最近活跃排序：运行中插话、一轮结束就接着发挂起的消息时状态一直是 running，
             # 只靠 _set_status 刷新的话，正在聊的会话会被挤到后面
+            run.meta.result_ok = None if event["type"] == "user" else not event.get("is_error", False)
+            run.meta.cancelled = event.get("subtype") == "interrupted"
             run.meta.updated_at = stamped["ts"]
             self.store.save_meta(run.meta)
         for queue in list(run.subscribers):
@@ -401,7 +403,7 @@ class Runner:
             for run in self._runs.values()
         )
 
-    def create(self, skill: str, title: str, harness: str = "claude", auto_reply_s: int = 0,
+    def create(self, skill: str, title: str, harness: str = "codex", auto_reply_s: int = 0,
                model: str | None = None, source: str = "") -> RunMeta:
         if self._runtime_maintenance:
             raise Conflict("正在更新运行工具，请完成后再开始对话")
@@ -414,7 +416,7 @@ class Runner:
             model = validate_model(model)
         except ValueError as exc:
             raise RunnerError(str(exc)) from exc
-        if source and not SOURCE_RE.match(source):
+        if source and not SOURCE_RE.fullmatch(source) and not re.fullmatch(r"leaf:[a-f0-9]{32}", source):
             raise RunnerError("source 格式不对")
         # 名额满了不拒绝：begin 时进队列，有空位自动开始
         # 服务器内存小：Slack 页自动启动的 agent 一次只跑一个，其余在页面上排队

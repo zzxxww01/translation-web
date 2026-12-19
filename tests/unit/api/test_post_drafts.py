@@ -88,7 +88,7 @@ def test_sent_is_separate_from_done_and_survives_saves_and_reruns(tmp_path):
     assert exc.value.code == "DRAFT_NOT_FOUND"
 
 
-def test_drafts_older_than_a_week_count_as_sent_unless_unmarked(tmp_path, monkeypatch):
+def test_drafts_older_than_a_week_are_unverified_unless_marked(tmp_path, monkeypatch):
     import src.services.post_drafts as drafts_mod
 
     store = PostDraftStore(tmp_path)
@@ -101,12 +101,13 @@ def test_drafts_older_than_a_week_count_as_sent_unless_unmarked(tmp_path, monkey
     store.set_sent("m_00000000000c", True)
 
     items = {i["id"]: i for i in store.list()}
-    assert items["m_00000000000a"]["sent"] and items["m_00000000000a"]["sent_auto"]
+    assert not items["m_00000000000a"]["sent"] and items["m_00000000000a"]["sent_auto"]
     assert items["m_00000000000a"]["sent_at"] is None
     assert not items["m_00000000000b"]["sent"] and not items["m_00000000000b"]["sent_auto"]
     assert items["m_00000000000c"]["sent"] and not items["m_00000000000c"]["sent_auto"]
     assert [i["id"] for i in store.list(sent="no")] == ["m_00000000000b"]
-    assert {i["id"] for i in store.list(sent="yes")} == {"m_00000000000a", "m_00000000000c"}
+    assert {i["id"] for i in store.list(sent="yes")} == {"m_00000000000c"}
+    assert [i["id"] for i in store.list(sent="history")] == ["m_00000000000a"]
 
     # 超 7 天的手动撤销后按未发送算，存稿也不丢这个标记；再标一次就回到已发送
     store.set_sent("m_00000000000a", False)

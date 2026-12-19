@@ -114,7 +114,7 @@ function RepostCard({ item, onOpen, onTranslate, selected, onToggle, ran }: {
             <MediaButtons links={item.media_links} channelId={item.channel_id} threadTs={item.thread_ts} size="sm" />
           )}
         </div>
-        {!item.done && videos.filter(v => !ran.has(v.file_id as string)).map(video => (
+        {videos.filter(v => !ran.has(v.file_id as string)).map(video => (
           <label key={video.file_id} className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-text-secondary">
             <input type="checkbox" checked={selected.has(video.file_id as string)} onChange={() => onToggle(video.file_id as string)}
               className="h-3.5 w-3.5 accent-primary-500" />
@@ -129,7 +129,7 @@ function RepostCard({ item, onOpen, onTranslate, selected, onToggle, ran }: {
 /**
  * 「待搬运」（2026-12-15）：搬运频道里最近几天的每个新帖，后台已经提取、翻好、起好标题，
  * 带「发 / 发英文原文就行 / 不建议搬」的建议。逐条看译文 → 发了点「已发」，不搬点「跳过」。
- * Slack 里传的短视频可以勾选几条，一次交给字幕 Agent 做中文字幕 + 小红书 / 视频号文案（Claude 页一条条排队）。
+ * Slack 里传的短视频可以勾选几条，一次交给字幕 Agent 做中文字幕 + 小红书 / 视频号文案（工作台一条条排队）。
  */
 export function RepostView({ tabs, onOpen, onTranslate }: {
   tabs?: ReactNode;
@@ -162,8 +162,8 @@ export function RepostView({ tabs, onOpen, onTranslate }: {
       staleTime: 15_000,
     })),
   });
-  const ran = new Set(records.flatMap(r => (r.data?.runs ?? []).map(run => run.target)));
-  const videos: ShortVideo[] = batchShortVideos(pending, selected, ran);
+  const ran = new Set(records.flatMap(r => (r.data?.runs ?? []).filter(run => run.action === 'short').map(run => run.target)));
+  const videos: ShortVideo[] = batchShortVideos(items, selected, ran);
 
   const toggle = (fileId: string) => setSelected(prev => {
     const next = new Set(prev);
@@ -186,7 +186,7 @@ export function RepostView({ tabs, onOpen, onTranslate }: {
     setBatching(false);
     setSelected(new Set());
     void queryClient.invalidateQueries({ queryKey: ['slack-inbox', 'media-runs'] });
-    if (ok) toast.success(`已交给字幕 Agent ${ok} 条短视频，Claude 页会一条条排队做（中文字幕 + 小红书 / 视频号文案）`);
+    if (ok) toast.success(`已交给字幕 Agent ${ok} 条短视频，工作台会一条条排队做（中文字幕 + 小红书 / 视频号文案）`);
   };
 
   const channelNames = [...new Set(items.map(i => i.channel_name))];

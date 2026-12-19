@@ -282,3 +282,5 @@ MIT License
 ---
 
 **开始使用 Translation Agent，让翻译更智能！** 🚀
+
+Slack 音视频、节目校对和分平台登记见 [Leaf 工作台](docs/leaf-workbench.md)。

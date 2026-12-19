@@ -128,7 +128,7 @@ def media_kind(url: str) -> Optional[str]:
     return None
 
 
-def media_links(messages: Iterable[Dict[str, Any]], limit: int = TODO_MAX_ARTICLE_LINKS) -> List[Dict[str, str]]:
+def media_links(messages: Iterable[Dict[str, Any]], limit: Optional[int] = None) -> List[Dict[str, str]]:
     """消息里的视频 / 播客链接和 Slack 里直接传的音视频文件，按出现顺序去重。
 
     链接：{"kind": "video"|"podcast", "url", "label"}；文件：{"kind": "video"|"audio", "file_id", "label"}。
@@ -936,6 +936,8 @@ class SlackInbox:
             files.append({
                 "id": fid,
                 "name": meta["name"],
+                "size": int(f.get("size") or 0),
+                "version": str(f.get("updated") or f.get("timestamp") or f.get("created") or fid),
                 "mimetype": meta["mimetype"],
                 "is_image": meta["mimetype"].startswith("image/"),
                 "url": f"/api/slack-inbox/files/{fid}",

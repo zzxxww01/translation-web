@@ -105,4 +105,26 @@ describe('useRunEvents', () => {
     expect(rendered[0]).toBe(2);
     expect(FakeEventSource.instances.at(-1)!.url).toContain('after=2');
   });
+  it.each(['local','other tab','expired link','offline','switch'])('handles %s', async reason => {
+    const fetch = vi.fn().mockImplementation(async () => {
+      if (reason === 'offline') throw new Error('offline');
+      return { status: 404 };
+    });
+    vi.stubGlobal('fetch', fetch);
+    act(() => root.render(<Probe runId="gone" />));
+    const source = FakeEventSource.instances[0];
+    await act(async () => {
+      if (reason === 'local') window.dispatchEvent(new CustomEvent('agent-removed',{ detail:'gone' }));
+      else {
+        if (reason === 'other tab') source.open();
+        source.onerror?.();
+        if (reason === 'switch') root.render(<Probe key="new" runId="new" />);
+      }
+    });
+    act(() => vi.advanceTimersByTime(12000));
+    expect(source.readyState).toBe(2);
+    expect(FakeEventSource.instances).toHaveLength(['offline','switch'].includes(reason) ? 2 : 1);
+    if (reason === 'offline') act(() => FakeEventSource.instances[1].open());
+    if (reason === 'switch') expect(FakeEventSource.instances[1].url).toContain('/new/');
+  });
 });

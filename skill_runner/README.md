@@ -193,3 +193,7 @@ cd web/frontend && npm run dev   # vite 已把 /api/skills 代理到 18090
 
 测试：`pytest tests/unit/skill_runner`（不需要 SDK；装了 SDK 时会多跑消息映射那组），前端 `npx vitest run src/features/skills`。
 在 Claude Code 里开发时，启动前先清掉 `CLAUDECODE` 环境变量（`env -u CLAUDECODE ...`），否则会被当成嵌套会话。
+
+## Leaf 工作台与默认工具
+
+新任务缺省使用 Codex。旧任务缺少 harness 时继续使用 Claude，显式选择工具优先。工作台通过 leaf 来源标识去重，result_ok 记录最新一轮是否成功。交付仍需验证成品。部署顺序和共享目录见 [工作台说明](../docs/leaf-workbench.md)。

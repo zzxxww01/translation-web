@@ -26,7 +26,7 @@ def make_runner(tmp_path, factory, **overrides):
 
 
 async def start(runner, message="翻译这篇", skill="four-step-translate"):
-    meta = runner.create(skill, make_title(message, []))
+    meta = runner.create(skill, make_title(message, []), harness="claude")
     await runner.begin(meta.id, message, [])
     return meta.id
 
@@ -461,7 +461,7 @@ async def test_usage_and_context_answer_at_once_even_while_the_agent_works(tmp_p
 async def test_terminal_only_commands_explain_themselves_instead_of_reaching_the_cli(tmp_path, factory):
     config = make_config(tmp_path)
     runner = Runner(config, RunStore(config.runs_dir), factory, natives=FakeNatives())
-    meta = runner.create("", "t")
+    meta = runner.create("", "t", harness="claude")
     await runner.begin(meta.id, "/config", [])
     assert factory.sessions == []
     card = runner.store.read_events(meta.id)[-1]

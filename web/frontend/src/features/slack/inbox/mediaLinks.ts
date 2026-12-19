@@ -105,9 +105,10 @@ export function mediaTask(link: MediaLink, action: MediaAction): { skill: string
 /** Claude 页任务现在到哪一步了 */
 export function runStateLabel(run: RunMeta | null | undefined): { text: string; tone: 'busy' | 'wait' | 'done' | 'error' } {
   if (!run) return { text: '对话已删除', tone: 'error' };
-  if (run.status === 'error') return { text: '出错了', tone: 'error' };
+  if (run.error?.includes('已停止')) return { text: '已取消', tone: 'error' };
+  if (run.status === 'error' || run.result_ok === false) return { text: '出错了', tone: 'error' };
   if (run.status === 'queued') return { text: '排队中', tone: 'busy' };
-  if (run.status === 'running' || run.status === 'waiting' || run.busy) return { text: '进行中', tone: 'busy' };
-  if (run.awaiting_reply) return { text: '等你确认', tone: 'wait' };
-  return { text: '已完成', tone: 'done' };
+  if (run.status === 'running' || run.busy) return { text: '进行中', tone: 'busy' };
+  if (run.awaiting_reply || run.status === 'waiting') return { text: '等你确认', tone: 'wait' };
+  return { text: '待核验成品', tone: 'wait' };
 }

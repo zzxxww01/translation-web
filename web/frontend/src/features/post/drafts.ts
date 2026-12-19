@@ -11,7 +11,7 @@ export interface DraftSummary {
   status: 'draft' | 'done';
   /** 标记已发送的时间（秒）；和 status 无关。旧后端没有 */
   sent_at?: number | null;
-  /** 算不算已发送：手动标过，或没标过但建了超过两周（sent_auto） */
+  /** 算不算已发送：手动标过，sent_auto 表示历史待核实 */
   sent?: boolean;
   sent_auto?: boolean;
   /** 标了已发送之后当前译文又变了 */
@@ -122,15 +122,15 @@ export const draftsApi = {
   imagesZipUrl: (id: string) => `/api/post-drafts/${id}/images.zip`,
 };
 
-/** 「已发送」按钮的提示：手动标的写时间；没标过的是超过 7 天默认已发送 */
+/** 「已发送」按钮的提示：手动标的写时间；没标过的是历史待核实 */
 export function sentTitle(sent: boolean, sentAt: number | null): string {
   if (!sent) return '在 Slack 等地方发出去之后点一下';
-  if (!sentAt) return '超过 7 天自动算已发送；点一下改成未发送';
+  if (!sentAt) return '历史待核实';
   return `发送于 ${new Date(sentAt * 1000).toLocaleString('zh-CN')}，点一下撤销`;
 }
 
 /** 翻译记录筛选：yes 已发送（含超 7 天默认的），no 未发送（只剩 7 天内的） */
-export type SentFilter = '' | 'yes' | 'no';
+export type SentFilter = '' | 'yes' | 'no' | 'history';
 
 export const draftKeys = {
   list: (q: string, sent: SentFilter = '') => ['post-drafts', 'list', q, sent] as const,

@@ -246,11 +246,25 @@ def create_app(
                 ) from exc
         return saved
 
+    def _leaf_inputs(run_id: str, source: str) -> list[str]:
+        # The producer creates this immutable handoff after Slack authorization.
+        # The request contains only a random id, never a caller-supplied path.
+        folder = Path.home() / "translation-agent/data/leaf/handoff" / source[5:]
+        if folder.is_symlink() or not folder.is_dir():
+            raise HTTPException(409, "工作台素材尚未准备好")
+        saved = []
+        for path in sorted(folder.iterdir()):
+            if path.is_symlink() or not path.is_file():
+                raise HTTPException(409, "工作台素材无效")
+            with path.open("rb") as stream:
+                saved.append(store.save_upload(run_id, path.name, stream, 1024 ** 3))
+        return saved
+
     @api.post("/runs")
     async def create_run(
         request: Request,
         skill: str = Form(""),  # 留空即直接对话
-        harness: str = Form("claude"),  # claude / codex / antigravity
+        harness: str = Form("codex"),  # claude / codex / antigravity
         model: str = Form("", max_length=128),
         message: str = Form(""),
         # 等确认时多少分钟没回复就自动按推荐方案继续；0 = 一直等
@@ -269,7 +283,9 @@ def create_app(
                              model=model, source=source)
         try:
             saved = await asyncio.to_thread(_save_uploads, meta.id, files)
-        except HTTPException:
+            if source.startswith("leaf:"):
+                saved.extend(await asyncio.to_thread(_leaf_inputs, meta.id, source))
+        except (OSError, UploadTooLarge, HTTPException):
             await runner.delete(meta.id, reason="upload_failed", client_ip=_client_ip(request))
             raise
         meta = await runner.begin(meta.id, message, saved)

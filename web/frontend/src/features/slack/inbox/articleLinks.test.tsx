@@ -121,7 +121,7 @@ describe('ArticleImportButtons', () => {
     expect(host.textContent).toContain('长文工作台');
   });
 
-  it('hands a new article to Claude and opens the article workbench', async () => {
+  it('hands a new article to Codex and opens the article workbench', async () => {
     notImported();
     vi.spyOn(substackApi, 'importArticle').mockResolvedValue({ project, already_imported: false } as never);
     const html = new File(['<html></html>'], 'tpu-v8.html');
@@ -130,8 +130,8 @@ describe('ArticleImportButtons', () => {
     const setRun = vi.spyOn(articlesApi, 'setClaudeRun').mockResolvedValue({ ok: true });
     const start = vi.spyOn(documentApi, 'startLongformWorkflow');
     await render();
-    await click('Claude 精翻');
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ skill: 'four-step-translate', harness: 'claude', files: [html] }));
+    await click('Codex 精翻');
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ skill: 'four-step-translate', harness: 'codex', files: [html] }));
     expect(setRun).toHaveBeenCalledWith('tpu-v8', 'run1');
     expect(start).not.toHaveBeenCalled();
     expect(host.textContent).toContain('文章工作台');
@@ -144,7 +144,7 @@ describe('ArticleImportButtons', () => {
     const importArticle = vi.spyOn(substackApi, 'importArticle');
     await render();
     expect(host.textContent).toContain('翻译中 60% · TPU v8');
-    expect(host.textContent).not.toContain('Claude 精翻');
+    expect(host.textContent).not.toContain('Codex 精翻');
     await click('翻译中 60%');
     expect(importArticle).not.toHaveBeenCalled();
     expect(host.textContent).toContain('长文工作台');

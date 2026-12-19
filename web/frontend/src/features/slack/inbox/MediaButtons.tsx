@@ -1,3 +1,4 @@
+import { list, notice, states, toolName } from '@/features/leaf/api';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,12 +22,6 @@ async function getRun(runId: string): Promise<RunMeta | null> {
   }
 }
 
-/**
- * thread 里贴了 YouTube / 播客链接，或者直接传了音视频文件：
- * Slack 里传的视频「中文字幕+文案」（发小红书 / 视频号）或「加中英字幕」；YouTube「加中英字幕」（字幕 Agent）/「做中文播客」（播客 Agent）；播客和音频「双语文稿」/「做中文播客」。
- * 点了在 Claude 页开一个任务（等确认 10 分钟没人回会按推荐方案继续），记到这个 thread 上，跳到 Claude 页看。
- * 开过的任务在按钮位置显示「进行中 / 等你确认 / 已完成」，点了打开那段对话。
- */
 export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
   links: MediaLink[];
   channelId: string;
@@ -36,6 +31,9 @@ export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const board = useQuery({ queryKey:['leaf'], queryFn:list, refetchInterval: 10000, staleTime:5000 });
+  const projects = Object.values(board.data?.projects ?? {}).filter(p => p.threads.some(([c,t]) => c===channelId && t===threadTs));
   const recordsKey = ['slack-inbox', 'media-runs', channelId, threadTs];
   const records = useQuery({
     queryKey: recordsKey,
@@ -58,10 +56,10 @@ export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
     const key = `${link.url ?? link.file_id}:${action}`;
     setBusy(key);
     try {
-      const runId = await startMediaRun(link, action, channelId, threadTs);
+      const project = await startMediaRun(link, action, channelId, threadTs);
       void queryClient.invalidateQueries({ queryKey: recordsKey });
       toast.success(`已交给${action === 'podcast' ? '播客' : '字幕'} Agent：${link.label}`);
-      navigate(`/skills?run=${runId}`);
+      navigate(`/media?p=${project}`);
     } catch (error) {
       toast.error(mediaRunError(error));
     } finally {
@@ -78,7 +76,9 @@ export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
 
   return (
     <>
-      {links.map(link => {
+      <small className="basis-full text-text-muted">{notice}</small>
+      {links.length>3 && <button type="button" className="text-xs text-primary-700" onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'展开全部'} · {links.length} 项</button>}
+      {(expanded?links:links.slice(0,3)).map(link => {
         const target = link.url ?? link.file_id;
         const mine = (records.data ?? []).filter(record => record.target === target);
         return (
@@ -86,6 +86,12 @@ export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
             {actionsFor(link).map(action => {
               const record = [...mine].reverse().find(item => item.action === action);
               const Icon = ICON[action];
+              for (const project of projects) {
+                const job = [...project.jobs].reverse().find(j => j.action===action && board.data?.assets[j.asset]?.target===target);
+                if(job) return <button key={action} type="button" className={cn(base,'bg-primary-50 text-primary-700')} onClick={()=>navigate('/media?p='+project.id)}>
+                  {ACTION_LABEL[action]} · {job.stale?'需更新':states[job.state]} · {link.label}
+                </button>;
+              }
               if (record) {
                 const query = runOf(record);
                 const state = query?.isLoading ? null : runStateLabel(query?.data);
@@ -96,7 +102,7 @@ export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
                         : state?.tone === 'error' ? 'border-error/30 bg-error/5 text-error hover:bg-error/10'
                           : state?.tone === 'wait' ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
                             : 'border-primary-200 bg-primary-50 text-primary-700 hover:bg-primary-100')}
-                    title={`在 Claude 页打开这个任务：${link.label}`}>
+                    title={`在 Agent 页打开这个任务：${link.label}`}>
                     {!state || state.tone === 'busy' ? <Loader2 className={cn('shrink-0 animate-spin', icon)} />
                       : state.tone === 'done' ? <CheckCircle2 className={cn('shrink-0', icon)} />
                         : state.tone === 'error' ? <TriangleAlert className={cn('shrink-0', icon)} />
@@ -109,12 +115,13 @@ export function MediaButtons({ links, channelId, threadTs, size = 'md' }: {
               return (
                 <button key={action} type="button" onClick={() => void start(link, action)} disabled={busy !== null}
                   className={cn(base, 'border-border-subtle bg-white text-text-secondary hover:bg-bg-hover')}
-                  title={`在 Claude 页开一个任务：${mediaTask(link, action).message}`}>
+                  title={`使用 ${toolName(action)}：${mediaTask(link, action).message}`}>
                   {working ? <Loader2 className={cn('shrink-0 animate-spin', icon)} /> : <Icon className={cn('shrink-0', icon)} />}
-                  <span className="truncate">{working ? '交给 Agent…' : `${ACTION_LABEL[action]}：${link.label}`}</span>
+                  <span className="truncate">{working ? '交给 Agent…' : `${ACTION_LABEL[action]}：${link.label} · ${toolName(action)}`}</span>
                 </button>
               );
             })}
+            <button type="button" className="text-xs text-primary-700" onClick={()=>navigate('/workbench?'+new URLSearchParams({channel:channelId,thread:threadTs,target:target??''}))}>加入工作台 / 关联已有项目</button>
           </span>
         );
       })}

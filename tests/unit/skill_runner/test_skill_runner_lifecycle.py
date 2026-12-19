@@ -15,7 +15,7 @@ def kinds(store, run_id):
 
 async def start(runner, message="翻译这篇", files=None, skill="four-step-translate"):
     files = files or []
-    meta = runner.create(skill, make_title(message, files))
+    meta = runner.create(skill, make_title(message, files), harness="claude")
     await runner.begin(meta.id, message, files)
     return meta.id
 

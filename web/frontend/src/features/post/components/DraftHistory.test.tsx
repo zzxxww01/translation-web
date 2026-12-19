@@ -23,7 +23,7 @@ it('shows sent / unsent and filters by it', async () => {
     data: [
       item('a', { sent: false, status: 'done' }),
       item('b', { sent: true, sent_at: 100 }),
-      item('c', { sent: true, sent_at: null, sent_auto: true }),
+      item('c', { sent: false, sent_at: null, sent_auto: true }),
     ],
   });
   const host = document.createElement('div');
@@ -32,7 +32,7 @@ it('shows sent / unsent and filters by it', async () => {
     await act(async () => root.render(<DraftHistory activeId={null} onOpen={vi.fn()} />));
     expect(host.textContent).toContain('未发送 · 草稿');  // 不再区分「已完成」，只看发没发
     expect(host.textContent).not.toContain('已完成');
-    expect(host.textContent).toContain('已发送（超过 7 天自动算）');
+    expect(host.textContent).toContain('历史待核实');
     expect(useDraftList).toHaveBeenLastCalledWith('', '');
 
     const unsent = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '未发送')!;

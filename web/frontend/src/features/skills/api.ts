@@ -30,7 +30,11 @@ export const skillsApi = {
     apiClient.post<RunMeta>(`/skills/runs/${runId}/answer`, { qid, ...payload }, { retry: false }),
   interrupt: (runId: string) => apiClient.post<RunMeta>(`/skills/runs/${runId}/interrupt`, undefined, { retry: false }),
   stop: (runId: string) => apiClient.post<RunMeta>(`/skills/runs/${runId}/stop`, undefined, { retry: false, timeout: 90_000 }),
-  remove: (runId: string) => apiClient.delete<{ ok: boolean }>(`/skills/runs/${runId}`),
+  remove: async (runId: string) => {
+    const result = await apiClient.delete<{ ok: boolean }>(`/skills/runs/${runId}`);
+    window.dispatchEvent(new CustomEvent('agent-removed', { detail: runId }));
+    return result;
+  },
   pin: (runId: string, pinned: boolean) => apiClient.put<RunMeta>(`/skills/runs/${runId}/pin`, { pinned }, { retry: false }),
   /** 叉掉「等你确认」：这一轮不用确认，也不自动按建议继续 */
   dismissAwaiting: (runId: string) =>
@@ -91,7 +95,7 @@ export function startRun(
 ): Promise<RunMeta> {
   const form = new FormData();
   form.append('skill', input.skill);
-  form.append('harness', input.harness ?? 'claude');
+  form.append('harness', input.harness ?? 'codex');
   if (input.model) form.append('model', input.model);
   form.append('message', input.message);
   if (input.autoReplyMinutes) form.append('auto_reply_minutes', String(input.autoReplyMinutes));

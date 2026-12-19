@@ -153,6 +153,7 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
           {summary.isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : summaryTs ? <RefreshCw className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           {summaryTs ? '重新总结' : '总结一下'}
         </button>
+        <a href={`/workbench?channel=${channelId}&thread=${threadTs}`} className="text-sm text-primary-700">收取图文和附件</a>
         {articleLinks.length > 0 && (
           <ArticleImportButtons links={articleLinks}
             source={{ channel_id: channelId, thread_ts: threadTs, channel_name: channelName.replace(/^#/, '') }} />

@@ -198,7 +198,7 @@ def test_create_run_saves_upload_and_dispatches_skill(setup):
     assert response.status_code == 200, response.text
     run = response.json()
     assert run["status"] == "running" and run["title"] == "精翻这篇"
-    assert factory.last.sent[0].startswith("/four-step-translate 精翻这篇")
+    assert run["harness"] == "codex" and "four-step-translate/SKILL.md" in factory.last.sent[0]
     assert "- input/article.html" in factory.last.sent[0]
     saved = runner.store.run_dir(run["id"]) / "input" / "article.html"
     assert saved.read_bytes() == b"<html>x</html>"
@@ -408,3 +408,21 @@ def test_skill_files_are_listed_and_readable_but_not_hidden_or_outside(setup, tm
     for bad in (".env", "logo.bin", "../../outside.txt", "%2e%2e/%2e%2e/outside.txt"):
         assert client.get(f"{PREFIX}/catalog/four-step-translate/files/{bad}").status_code == 404, bad
     assert client.get(f"{PREFIX}/catalog/evil/files").status_code == 404
+
+
+def test_leaf_handoff_is_idempotent_and_uses_codex(tmp_path,monkeypatch,setup):
+    client,factory,runner=setup
+    login(client)
+    monkeypatch.setenv("HOME",str(tmp_path))
+    key="a"*32
+    folder=tmp_path/"translation-agent/data/leaf/handoff"/key
+    folder.mkdir(parents=True)
+    (folder/"clip.mp4").write_bytes(b"media")
+    data={"skill":"four-step-translate","message":"test","source":"leaf:"+key}
+    first=client.post(f"{PREFIX}/runs",data=data)
+    assert first.status_code==200
+    assert first.json()["harness"]=="codex"
+    assert "input/clip.mp4" in factory.last.sent[0]
+    assert client.post(f"{PREFIX}/runs",data=data).json()["id"]==first.json()["id"]
+    assert len(factory.sessions)==1
+    assert client.post(f"{PREFIX}/runs",data=dict(data,source="leaf:../foo")).status_code>=400

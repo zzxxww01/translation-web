@@ -1,4 +1,4 @@
-import { FileText, MessageCircle, MessageSquare, Newspaper, Sparkles, Wrench, type LucideIcon } from 'lucide-react';
+import { ListChecks, Clapperboard, FileText, MessageCircle, MessageSquare, Newspaper, Sparkles, Wrench, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   path: string;
@@ -14,6 +14,8 @@ export interface NavItem {
  * 术语库不占导航 tab：顶栏右侧单独一个按钮、工作台菜单最下面一项（2026-11-22 用户要回老入口）。
  */
 export const NAV_ITEMS: NavItem[] = [
+  { path: '/workbench', label: '工作台', icon: ListChecks, remember: true },
+  { path: '/media', label: '音视频', icon: Clapperboard, remember: true },
   { path: '/articles', label: '文章', icon: Newspaper },
   { path: '/post', label: '帖子翻译', icon: MessageSquare },
   { path: '/wechat', label: '微信排版', icon: FileText },

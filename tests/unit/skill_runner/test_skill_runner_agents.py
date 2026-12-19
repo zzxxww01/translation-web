@@ -18,7 +18,7 @@ def test_catalog_puts_chat_first_then_enabled_skills_with_cards(tmp_path):
     catalog = build_catalog(config)
     assert [a["name"] for a in catalog] == ["", "four-step-translate", "podcast-cn-dubber"]
     chat, article, podcast = catalog
-    assert chat["title"] == "通用 Agent" and chat["available"] and chat["examples"] and chat["harness"] == "claude"
+    assert chat["title"] == "通用 Agent" and chat["available"] and chat["examples"] and chat["harness"] == "codex"
     assert article["title"] == "翻译 Agent" and article["icon"] == "translate" and article["available"]
     assert article["harness"] == "codex"  # 翻译默认 Codex：Claude 不肯全文翻付费文章
     assert article["hint"]
@@ -35,7 +35,7 @@ def test_skill_without_card_falls_back_to_skill_md(tmp_path):
     assert chat["title"] == "聊天" and chat["icon"] == "general"
     assert x == {
         "name": "x", "title": "x", "icon": "skill", "description": "做 X 的 skill",
-        "hint": "", "examples": [], "harness": "claude", "available": True,
+        "hint": "", "examples": [], "harness": "codex", "available": True,
     }
 
 
