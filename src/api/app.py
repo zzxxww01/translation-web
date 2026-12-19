@@ -46,6 +46,7 @@ from .routers import (
     slack,
     slack_inbox,
     leaf,
+    leaf_intake,
     substack,
     tasks,
     tools,
@@ -63,6 +64,7 @@ async def lifespan(_app: FastAPI):
     if not os.environ.get("PYTEST_CURRENT_TEST") and Path(settings.slack_credentials_file).is_file():
         slack_inbox.get_slack_inbox()
         leaf_tasks = [asyncio.create_task(leaf.loop("tick", 3)), asyncio.create_task(leaf.loop("sync", 60))]
+        leaf_tasks.extend(asyncio.create_task(leaf_intake.loop(worker)) for worker in (False, True))
         # 有人在 thread 里直接 @我 时自动把那个帖子翻好（设置里可关）
         auto_task = asyncio.create_task(post_drafts.auto_translate_loop())
     if not os.environ.get("PYTEST_CURRENT_TEST"):
@@ -113,6 +115,7 @@ app.include_router(quality_report.router, tags=["quality-report"])
 app.include_router(slack.router, prefix="/api", tags=["slack"])
 app.include_router(slack_inbox.router, prefix="/api", tags=["slack-inbox"])
 app.include_router(leaf.router, prefix="/api", tags=["leaf"])
+app.include_router(leaf_intake.router, prefix="/api", tags=["leaf"])
 app.include_router(post_drafts.router, prefix="/api", tags=["post-drafts"])
 app.include_router(tools.router, prefix="/api", tags=["tools"])
 app.include_router(tasks.router, prefix="/api", tags=["tasks"])

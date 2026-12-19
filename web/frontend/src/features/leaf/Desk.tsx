@@ -38,6 +38,7 @@ import {
 import type { Board } from './api';
 import { Delivery, DeliveryHistory } from './Delivery';
 import { filters } from './workflow';
+import { Intake } from './Intake';
 import { StudioArt } from './StudioArt';
 import './desk.css';
 
@@ -211,125 +212,140 @@ export function Desk({
         </div>
       )}
       <div className="desk-grid">
-        <section className="desk-queue">
-          <div className="desk-line">
-            <h2>
-              {media ? '节目与素材' : '内容清单'}
-              <span className="desk-total">{rows.length}</span>
-            </h2>
-            <div className="desk-tools">
-              <label className="desk-search">
-                <Search size={16} />
-                <input
-                  autoComplete="off"
-                  aria-label="搜索工作台"
-                  placeholder={media ? '搜索节目或文件' : '搜索标题或来源'}
-                  value={search}
-                  onChange={(e) => find(e.target.value)}
-                />
-                {search && (
-                  <button aria-label="清空搜索" onClick={() => find('')}>
-                    <X size={14} />
-                  </button>
-                )}
-              </label>
-              <label className="desk-filter" data-on={!!stage}>
-                <ListFilter size={16} />
-                <span>{stage || '状态'}</span>
-                <ChevronDown size={13} />
-                <select
-                  aria-label="按状态筛选"
-                  value={stage}
-                  onChange={(e) => update('stage', e.target.value)}
-                >
-                  <option value="">所有状态</option>
-                  {Array.from(new Set([...stages, ...(stage ? [stage] : [])])).map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </div>
-          <div className="desk-tabs" role="group" aria-label="内容类型">
-            {tabs.map((t) => (
-              <button key={t} onClick={() => update('tab', t)} aria-pressed={tab === t}>
-                {t}
-                <small>{rows.filter((row) => matches(row, t)).length}</small>
-              </button>
-            ))}
-          </div>
-          <div className="desk-flow" role="group" aria-label="进度与交付">
-            {filters.map((k) => (
-              <button
-                key={k}
-                aria-pressed={stage === k}
-                onClick={() => update('stage', stage === k ? '' : k)}
-              >
-                {k}
-                <strong>{candidates.filter((t) => hasStage(t, k)).length}</strong>
-              </button>
-            ))}
-          </div>
-          {media && (
-            <p className="desk-hint">取自 Slack 频道最近同步的原帖和回复。选取后可新建项目或关联已有节目。</p>
+        <div className="desk-main">
+          {!media && (
+            <Intake
+              board={board}
+              filter={(s) => {
+                find('');
+                more(14);
+                set({ stage: s }, { replace: true });
+                document.querySelector('.desk-queue')?.scrollIntoView();
+              }}
+            />
           )}
-          {visible.slice(0, limit).map((t) => {
-            const Icon = t.group === '音频' ? AudioLines : icons[t.kind];
-            return (
-              <div className="desk-row" key={t.key}>
-                <Link className="row-target" to={t.to} title={t.title}>
-                  <span className="desk-icon" data-kind={t.kind}>
-                    <Icon size={19} />
-                  </span>
-                  <span className="desk-name">
-                    <strong>{t.title}</strong>
-                    <span>
-                      {t.kind} <i /> {t.info}
-                    </span>
-                  </span>
-                  <span className="desk-state" data-stage={t.stage}>
-                    {t.label}
-                  </span>
-                  <time title={t.at ? new Date(t.at * 1000).toLocaleString('zh-CN') : ''}>
-                    {updated(t.at, now)}
-                  </time>
-                  <ChevronRight size={15} className="row-arrow" />
-                </Link>
-                {t.subject && (
-                  <Delivery compact entries={board?.deliveries} subject={t.subject} title={t.title} />
-                )}
-                {t.collect && (
-                  <button
-                    className="add-topic"
-                    disabled={busy}
-                    title="加入项目并查看原帖讨论"
-                    aria-label={'加入工作台 · ' + t.title}
-                    onClick={() => collect(...t.collect!)}
+          <section className="desk-queue">
+            <div className="desk-line">
+              <h2>
+                {media ? '节目与素材' : '内容清单'}
+                <span className="desk-total">{rows.length}</span>
+              </h2>
+              <div className="desk-tools">
+                <label className="desk-search">
+                  <Search size={16} />
+                  <input
+                    autoComplete="off"
+                    aria-label="搜索工作台"
+                    placeholder={media ? '搜索节目或文件' : '搜索标题或来源'}
+                    value={search}
+                    onChange={(e) => find(e.target.value)}
+                  />
+                  {search && (
+                    <button aria-label="清空搜索" onClick={() => find('')}>
+                      <X size={14} />
+                    </button>
+                  )}
+                </label>
+                <label className="desk-filter" data-on={!!stage}>
+                  <ListFilter size={16} />
+                  <span>{stage || '状态'}</span>
+                  <ChevronDown size={13} />
+                  <select
+                    aria-label="按状态筛选"
+                    value={stage}
+                    onChange={(e) => update('stage', e.target.value)}
                   >
-                    <Plus size={16} />
-                  </button>
-                )}
+                    <option value="">所有状态</option>
+                    {Array.from(new Set([...stages, ...(stage ? [stage] : [])])).map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
               </div>
-            );
-          })}
-          {visible.length > limit && (
-            <button className="more-tasks" onClick={() => more((n) => n + 20)}>
-              显示更多 · 还剩 {visible.length - limit} 项 <ChevronDown size={14} />
-            </button>
-          )}
-          {!visible.length && (
-            <div className="desk-empty">
-              <Inbox size={30} />
-              <h3>{pending ? '正在读取清单…' : '没有符合条件的内容'}</h3>
-              {!pending &&
-                (search || stage || tab !== '全部' ? (
-                  <button onClick={reset}>清除筛选</button>
-                ) : (
-                  <Link to="/slack">前往 Slack 浏览原帖 →</Link>
-                ))}
             </div>
-          )}
-        </section>
+            <div className="desk-tabs" role="group" aria-label="内容类型">
+              {tabs.map((t) => (
+                <button key={t} onClick={() => update('tab', t)} aria-pressed={tab === t}>
+                  {t}
+                  <small>{rows.filter((row) => matches(row, t)).length}</small>
+                </button>
+              ))}
+            </div>
+            <div className="desk-flow" role="group" aria-label="进度与交付">
+              {filters.map((k) => (
+                <button
+                  key={k}
+                  aria-pressed={stage === k}
+                  onClick={() => update('stage', stage === k ? '' : k)}
+                >
+                  {k}
+                  <strong>{candidates.filter((t) => hasStage(t, k)).length}</strong>
+                </button>
+              ))}
+            </div>
+            {media && (
+              <p className="desk-hint">
+                取自 Slack 频道最近同步的原帖和回复。选取后可新建项目或关联已有节目。
+              </p>
+            )}
+            {visible.slice(0, limit).map((t) => {
+              const Icon = t.group === '音频' ? AudioLines : icons[t.kind];
+              return (
+                <div className="desk-row" key={t.key}>
+                  <Link className="row-target" to={t.to} title={t.title}>
+                    <span className="desk-icon" data-kind={t.kind}>
+                      <Icon size={19} />
+                    </span>
+                    <span className="desk-name">
+                      <strong>{t.title}</strong>
+                      <span>
+                        {t.kind} <i /> {t.info}
+                      </span>
+                    </span>
+                    <span className="desk-state" data-stage={t.stage}>
+                      {t.label}
+                    </span>
+                    <time title={t.at ? new Date(t.at * 1000).toLocaleString('zh-CN') : ''}>
+                      {updated(t.at, now)}
+                    </time>
+                    <ChevronRight size={15} className="row-arrow" />
+                  </Link>
+                  {t.subject && (
+                    <Delivery compact entries={board?.deliveries} subject={t.subject} title={t.title} />
+                  )}
+                  {t.collect && (
+                    <button
+                      className="add-topic"
+                      disabled={busy}
+                      title="加入项目并查看原帖讨论"
+                      aria-label={'加入工作台 · ' + t.title}
+                      onClick={() => collect(...t.collect!)}
+                    >
+                      <Plus size={16} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {visible.length > limit && (
+              <button className="more-tasks" onClick={() => more((n) => n + 20)}>
+                显示更多 · 还剩 {visible.length - limit} 项 <ChevronDown size={14} />
+              </button>
+            )}
+            {!visible.length && (
+              <div className="desk-empty">
+                <Inbox size={30} />
+                <h3>{pending ? '正在读取清单…' : '没有符合条件的内容'}</h3>
+                {!pending &&
+                  (search || stage || tab !== '全部' ? (
+                    <button onClick={reset}>清除筛选</button>
+                  ) : (
+                    <Link to="/slack">前往 Slack 浏览原帖 →</Link>
+                  ))}
+              </div>
+            )}
+          </section>
+        </div>
         <aside className="desk-rail">
           <section className="studio">
             <StudioArt />
