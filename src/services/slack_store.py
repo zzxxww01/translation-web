@@ -93,6 +93,11 @@ INSERT OR IGNORE INTO slack_seed VALUES (1, 0);
 """
 
 
+def thread_requirements(signature: str) -> tuple[int, str]:
+    count, _, latest = signature.partition(":")
+    return (int(count) if count.isdigit() else 0, "" if latest == "None" else latest)
+
+
 def _num(ts: Any) -> float:
     try:
         return float(ts)
@@ -330,14 +335,15 @@ class SlackStore:
 
     def _covered(self, channel: str, thread: str, signature: str, since: float = 0) -> bool:
         """只数未删除的回复，根本身不能抵一条回复。调用方持有数据库锁。"""
-        expected, _, latest = signature.partition(":")
-        count, found = self._db.execute(
-            """SELECT COUNT(*), MAX(ts=?) FROM messages
-               WHERE channel_id=? AND thread_ts=? AND ts!=thread_ts AND deleted=0"""
-            + (" AND updated_at>=?" if since else ""),
-            (latest, channel, thread, since) if since else (latest, channel, thread),
+        expected, latest = thread_requirements(signature)
+        args = (latest, channel, thread, channel, thread)
+        count, found, root = self._db.execute(
+            """SELECT COUNT(*), MAX(ts=?),
+                      EXISTS (SELECT 1 FROM messages WHERE channel_id=? AND ts=? AND deleted=0)
+               FROM messages WHERE channel_id=? AND thread_ts=? AND ts!=thread_ts AND deleted=0"""
+            + (" AND updated_at>=?" if since else ""), (*args, since) if since else args,
         ).fetchone()
-        return bool(count and (not expected.isdigit() or count >= int(expected)) and (not latest or found))
+        return bool(root and count >= max(expected, 1) and (not latest or found))
 
     def reconcile_thread(self, channel: str, thread: str) -> None:
         """增量接口可能只给根或最后几条。队列签名未变也要核对留下的本地回复。"""

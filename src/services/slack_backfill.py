@@ -8,6 +8,8 @@ from typing import Any, Dict
 
 from src.services.slack_inbox import CONVERSATION_ID_RE, HIDDEN_DM_USERS, SlackInbox, SlackInboxError
 
+from src.services.slack_store import thread_requirements
+
 logger = logging.getLogger(__name__)
 
 # 即使老根帖原来没有回复，也需要定期巡查。只在回复数或最后回复变化时重取讨论串。
@@ -95,8 +97,7 @@ def _page(inbox: SlackInbox, job: dict) -> None:
         first = not (job["edge"] or job["cursor"])
         if first and root not in stamps:
             raise SlackInboxError("ROOT_MISSING", "缺少讨论串根消息")
-        count, _, latest = job["signature"].partition(":")
-        expected = int(count) if count.isdigit() else 0
+        expected, latest = thread_requirements(job["signature"])
         header = next((m for m in rows if m["ts"] == root), None)
         if header and (int(header.get("reply_count") or 0) < expected
                        or (latest and str(header.get("latest_reply") or "") < latest)):

@@ -354,6 +354,19 @@ def test_short_multipage_does_not_reset_retry_counter_on_first_page(env):
     assert len([1 for m, _ in slack.calls if m == "conversations.replies"]) == 6
 
 
+def test_missing_root_is_not_hidden_by_all_locally_cached_replies(env):
+    inbox, slack, clock = env
+    root = slack.add(0, thread_ts=ts(0), reply_count=1, latest_reply=ts(1))
+    slack.threads[ts(0)] = [root, {"ts": ts(1), "thread_ts": ts(0)}]
+    assert tick(env, 2)["threads_complete"] == 1
+    inbox.db.mark_deleted(CID, [ts(0)])
+    slack.threads[ts(0)] = slack.threads[ts(0)][1:]
+    clock.t += 360
+    result = tick(env)
+    assert result["error"] == "ROOT_MISSING" and result["threads_complete"] == 0
+    assert result["gaps"] == 1
+
+
 def test_root_alone_cannot_satisfy_unknown_reply_count(env):
     inbox, slack, _ = env
     root = slack.add(0, thread_ts=ts(0), latest_reply=ts(1))
