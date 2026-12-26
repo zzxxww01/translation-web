@@ -6,7 +6,7 @@ import { renameStorageKey } from '@/shared/storageKeys';
 interface ChatState {
   /** 当前打开的会话；会话本身存在服务器上 */
   currentId: string | null;
-  /** 选的模型别名；默认 Gemini 4 Neon */
+  /** 空字符串表示自动选模，非空表示手动固定的模型 */
   model: string;
   /** 联网搜索：开着时模型自己决定要不要搜 */
   webSearch: boolean;
@@ -20,7 +20,7 @@ interface ChatState {
   clearLegacy: () => void;
 }
 
-export const DEFAULT_CHAT_MODEL = 'gemini-4-neon';
+export const DEFAULT_CHAT_MODEL = '';
 
 const STORAGE_KEY = 'translation-tools-chat';
 renameStorageKey('momo-tools-chat', STORAGE_KEY);
@@ -41,10 +41,11 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: STORAGE_KEY,
-      merge: (persisted, current) => {
+      version: 1,
+      migrate: persisted => {
+        // 旧版会自动存入 Neon，无法区分是否手选。只在首次升级时恢复自动模式。
         const saved = persisted as Partial<ChatState>;
-        const model = saved.model === 'gemini-4-hydrogen' ? saved.model : DEFAULT_CHAT_MODEL;
-        return { ...current, ...saved, model };
+        return { ...saved, model: saved.model === 'gemini-4-hydrogen' ? saved.model : DEFAULT_CHAT_MODEL };
       },
     }
   )

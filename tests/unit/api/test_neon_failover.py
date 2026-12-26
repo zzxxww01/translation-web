@@ -150,7 +150,7 @@ def test_missing_openai_key_keeps_two_attempts(transport):
     assert [m for m, _ in transport.calls] == [NEON, HYDROGEN]
 
 
-@pytest.mark.parametrize("task", ["post", "post_optimize", "slack"])
+@pytest.mark.parametrize("task", ["post", "post_optimize", "slack", "chat"])
 def test_two_timeouts_leave_time_for_official_openai(three_routes, task):
     state = three_routes
     state.error = TimeoutError("read timeout")
@@ -189,3 +189,116 @@ def test_failed_openai_does_not_restart_chain(three_routes):
     with pytest.raises(LLMUpstreamUnavailableError, match="Official OpenAI"):
         run()
     assert [m for m, _ in three_routes.calls] == [NEON, HYDROGEN, OPENAI]
+
+
+def batch_service(*, profile="default", override=None, scope="all"):
+    from src.core.model_config import ModelConfig
+    from src.services.batch_translation_service import BatchTranslationService
+
+    service = BatchTranslationService.__new__(BatchTranslationService)
+    service.llm = llm_factory.create_llm_provider(provider=override or HYDROGEN)
+    service.user_model_override = override
+    service.model_scope = scope
+    service.model_profile = profile
+    service.model_config = ModelConfig()
+    service._phase_provider_cache = {}
+    return service
+
+
+@pytest.mark.parametrize("phase,profile,first,second", [
+    ("phase0_prescan", "default", HYDROGEN, NEON),
+    ("phase1_draft", "default", HYDROGEN, NEON),
+    ("phase2_refine", "default", HYDROGEN, NEON),
+    ("phase3_review", "default", NEON, HYDROGEN),
+    ("phase1_draft", "premium", NEON, HYDROGEN),
+    ("phase3_review", "fast", HYDROGEN, NEON),
+])
+def test_longform_preserves_phase_primary_and_shares_deadline(three_routes, phase, profile, first, second):
+    state = three_routes
+    state.error = state.hydrogen_error = TimeoutError("read timeout")
+    state.use_full_budget = True
+    service = batch_service(profile=profile)
+    provider = service._get_provider_for_phase(phase)
+    assert service._get_provider_for_phase(phase) is provider
+    meta = {}
+    assert provider.generate("test", result_metadata=meta) == "third"
+    assert [m for m, _ in state.calls] == [first, second, OPENAI]
+    assert meta["attempt"] == 3 and meta["model_used"] == OPENAI
+    review = phase == "phase2_refine"
+    assert sum(t for _, t in state.calls) + 1.5 <= (360 if review else 120)
+    assert all(t > 20 for _, t in state.calls)
+    if review:
+        assert state.calls[0][1] == 180
+
+
+def test_longform_same_model_draft_pin_is_isolated_from_other_phases(three_routes):
+    service = batch_service(override=HYDROGEN, scope="draft")
+    draft = service._get_provider_for_phase("phase1_draft")
+    auto = service._get_provider_for_phase("phase0_prescan")
+    three_routes.hydrogen_error = LLMTimeoutError("timeout")
+    assert auto.generate("test") == "ok"
+    assert auto._route_fingerprint != draft._route_fingerprint
+    with pytest.raises(LLMTimeoutError):
+        draft.generate("test")
+    assert [m for m, _ in three_routes.calls] == [HYDROGEN, NEON, HYDROGEN, HYDROGEN]
+
+
+def test_longform_dependency_keeps_explicit_and_other_task_providers_isolated(three_routes):
+    from src.api.dependencies import get_longform_llm_provider, get_analysis_llm_provider
+
+    llm_factory.get_llm_provider.cache_clear()
+    try:
+        auto = get_longform_llm_provider()
+        pinned = llm_factory.get_llm_provider(HYDROGEN)
+        assert get_analysis_llm_provider() is pinned
+        three_routes.hydrogen_error = LLMTimeoutError("timeout")
+        assert auto.generate("test") == "ok"
+        with pytest.raises(LLMTimeoutError):
+            pinned.generate("test")
+        assert [m for m, _ in three_routes.calls] == [HYDROGEN, NEON, HYDROGEN, HYDROGEN]
+    finally:
+        llm_factory.get_llm_provider.cache_clear()
+
+
+def test_search_uses_one_transport_per_model_and_keeps_sources(three_routes, monkeypatch):
+    calls = []
+    def fail(**kwargs):
+        calls.append(kwargs["model"])
+        raise TimeoutError("read timeout")
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=fail))
+    monkeypatch.setattr(GeminiProvider, "_get_client", lambda *args: client)
+    monkeypatch.setattr(GeminiProvider, "_use_rest_transport", lambda *args: False)
+    monkeypatch.setattr(GeminiProvider, "_generate_with_timeout_fn", lambda self, fn, timeout: fn())
+    answer = {"text": "third", "sources": [{"title": "example", "url": "https://example.org"}]}
+    def search(self, prompt, model, **kwargs):
+        calls.append(model)
+        return answer
+    monkeypatch.setattr(OpenAIOfficialProvider, "generate_with_web_search", search)
+    meta = {}
+    assert run("chat", web_search=True, result_metadata=meta) == answer
+    assert calls == [NEON, HYDROGEN, OPENAI]
+    assert meta["model_used"] == OPENAI
+
+
+def test_pinned_offline_recovery_is_one_attempt(three_routes):
+    three_routes.error = LLMTimeoutError("timeout")
+    with pytest.raises(LLMTimeoutError):
+        run("chat", model=NEON, single_attempt=True)
+    assert [m for m, _ in three_routes.calls] == [NEON]
+
+
+def test_search_block_is_permanent(three_routes, monkeypatch):
+    calls = []
+
+    def blocked(**kwargs):
+        calls.append(kwargs["model"])
+        return SimpleNamespace(text=None, candidates=[], prompt_feedback=SimpleNamespace(block_reason="SAFETY"))
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=blocked))
+    monkeypatch.setattr(GeminiProvider, "_get_client", lambda *args: client)
+    monkeypatch.setattr(GeminiProvider, "_use_rest_transport", lambda *args: False)
+    monkeypatch.setattr(GeminiProvider, "_generate_with_timeout_fn", lambda self, fn, timeout: fn())
+    with pytest.raises(LLMConfigurationError):
+        run("chat", web_search=True)
+    assert calls == [NEON]

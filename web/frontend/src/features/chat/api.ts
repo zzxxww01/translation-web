@@ -39,12 +39,12 @@ export interface ChatSessionSummary {
 }
 
 export interface ReplyOptions {
-  /** 不传就用默认（GPT-6.2 Sol） */
+  /** 仅手动选定模型时传，省略时由后端按顺序尝试默认模型和备用模型 */
   model?: string;
   web_search: boolean;
 }
 
-// 联网回答常要 20~40 秒，失败后后端还会不联网再答一次：比一般的短文本请求多等一会儿
+// 后端各次尝试共享 170 秒，浏览器另给排队和网络传输留出时间。
 const REPLY_TIMEOUT = 240_000;
 
 /** 会话存在服务器上（data/chat_sessions），换浏览器、换设备都在 */

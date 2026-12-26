@@ -295,8 +295,11 @@ task_defaults:
   metadata: gemini-4-hydrogen
   slack: gemini-4-neon
   chat: gemini-4-neon
-# 默认短文本任务遇到可重试故障时依次切换，三次尝试共享总时限。手选模型不切换。
+# 默认任务遇到可重试故障时依次切换，三次尝试共享总时限。手选模型不切换。
 task_fallbacks:
   post: [gemini-4-hydrogen, gpt-6.2-sol]
   post_optimize: [gemini-4-hydrogen, gpt-6.2-sol]
   slack: [gemini-4-hydrogen, gpt-6.2-sol]
+  chat: [gemini-4-hydrogen, gpt-6.2-sol]
+  # 长文阶段首选 Neon 时，互换前两项，仍由 OpenAI 最后兜底。
+  longform: [gemini-4-neon, gpt-6.2-sol]

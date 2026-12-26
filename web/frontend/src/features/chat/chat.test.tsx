@@ -11,6 +11,7 @@ vi.mock('@/components/layout/HeaderSlot', () => ({ PageActions: ({ children }: {
 
 let host: HTMLDivElement;
 let root: Root;
+const storageKey = 'translation-tools-chat';
 
 const doc = (id: string, messages: Partial<ChatMessage>[] = [], title = '新对话'): ChatSession => ({
   id, title, created_at: 1, updated_at: 1,
@@ -40,6 +41,50 @@ const type = async (text: string) => {
   await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
 };
 const button = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(label))!;
+
+it('leaves the model to the server for default chat, web search and regeneration, and shows who answered', async () => {
+  useChatStore.setState({ model: useChatStore.getInitialState().model });
+  vi.spyOn(chatApi, 'create').mockResolvedValue(doc('c_auto'));
+  const response = doc('c_auto', [
+    { role: 'user', content: '今天有什么新闻' },
+    { role: 'assistant', content: '新闻摘要', model: 'gpt-6.2-sol' },
+  ]);
+  const send = vi.spyOn(chatApi, 'send').mockResolvedValue(response);
+  const reply = vi.spyOn(chatApi, 'reply').mockResolvedValue(response);
+  await act(async () => root.render(<ChatFeature />));
+  await type('今天有什么新闻');
+  expect(send.mock.calls[0][2]).toStrictEqual({ web_search: true });
+  expect(host.textContent).toContain('GPT-6.2 Sol');
+  await act(async () => button('联网').click());
+  await act(async () => button('重新回答').click());
+  expect(reply.mock.calls[0][1]).toStrictEqual({ web_search: false });
+  await type('再说说');
+  expect(send.mock.calls[1][2]).toStrictEqual({ web_search: false });
+});
+
+it('migrates the old Neon default to automatic once and preserves a new explicit Neon choice', async () => {
+  localStorage.setItem(storageKey, JSON.stringify({
+    version: 0, state: { model: 'gemini-4-neon', draft: '草稿', webSearch: false, currentId: 'saved' },
+  }));
+  await useChatStore.persist.rehydrate();
+  expect(useChatStore.getState()).toMatchObject({ model: '', draft: '草稿', webSearch: false, currentId: 'saved' });
+  useChatStore.getState().setModel('gemini-4-neon');
+  await useChatStore.persist.rehydrate();
+  expect(useChatStore.getState().model).toBe('gemini-4-neon');
+  vi.spyOn(chatApi, 'get').mockResolvedValue(doc('saved'));
+  const send = vi.spyOn(chatApi, 'send').mockResolvedValue(doc('saved'));
+  await act(async () => root.render(<ChatFeature />));
+  await type('你好');
+  expect(send).toHaveBeenCalledWith('saved', '你好', { model: 'gemini-4-neon', web_search: false });
+});
+
+it('retains an explicit Hydrogen preference from the old chat store', async () => {
+  localStorage.setItem(storageKey, JSON.stringify({
+    version: 0, state: { model: 'gemini-4-hydrogen' },
+  }));
+  await useChatStore.persist.rehydrate();
+  expect(useChatStore.getState().model).toBe('gemini-4-hydrogen');
+});
 
 it('creates a session on the first message, sends with model and web search, and shows sources', async () => {
   vi.spyOn(chatApi, 'create').mockResolvedValue(doc('c_1'));
