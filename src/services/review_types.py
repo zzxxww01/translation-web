@@ -18,6 +18,22 @@ _REPLY = re.compile(
 )
 
 
+_TOPICS = (
+    ("数据中心与能源", re.compile(r"数据中心|电力|电网|发电|供电|用电|电价|光伏|机房|园区|能源|datacenter|data center|\bgrid\b|solar|electricity", re.I)),
+    ("推理与评测", re.compile(r"推理|评测|榜|每瓦|实测|吞吐|性价比|每秒|inference|throughput|benchmark|gdpx|tilert|agentx|vllm|tok/s|flashinfer|sglang", re.I)),
+    ("芯片与供应链", re.compile(r"芯片|封装|制程|晶圆|设备|模组|铜箔|存储|显存|内存|英特尔|英伟达|台积电|半导体|芯片设计|光模块|rubin|nvidia|blackwell|gpu|tpu|serdes|cerebras|hbm|chips?|wafer|tsmc|dram", re.I)),
+    ("模型与应用", re.compile(r"模型|智能体|编程|语音|额度|订阅|应用|\bAI\b|GPT|Claude|Astra|Gemini|Anthropic|OpenAI|DeepSeek|Kimi|agent|Perplexity", re.I)),
+)
+
+
+def social_topic(title, source):
+    for text in (title or "", (source or "")[:680]):
+        for label, pattern in _TOPICS:
+            if pattern.search(text):
+                return label
+    return "行业与公司"
+
+
 def classify(kind, messages):
     """Explicit purpose wins over attachments. Don't infer an assignment from a later comment."""
     if kind == "文章":

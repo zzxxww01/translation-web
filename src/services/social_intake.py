@@ -50,11 +50,11 @@ OFFICIAL = re.compile(
     r"https?://(?:www\.|mobile\.)?(?:twitter|x)\.com/(?:semianalysis_?|semi_analysis)/status/(\d+)", re.I
 )
 PERMALINK = re.compile(
-    r"https://[\w-]+\.slack\.com/archives/([A-Z0-9]+)/p(\d{16})(?:\?thread_ts=(\d+\.\d+))?", re.I
+    r"https://(?:[\w-]+\.)+slack\.com/archives/([A-Z0-9]+)/p(\d{16})(?:\?thread_ts=(\d+\.\d+))?", re.I
 )
 RECEIPT = re.compile(
     r"(?:(?:already |have |just |i |we )*(?:poa?sted|published|sent)(?: it)?(?: on| in| to)?\s*(?:xhs|wechat|rednote|xiaohongshu)\b)|"
-    r"发过了|已发(?:布)?到|小红书已发|微信已发|https?://(?:www\.)?(?:xiaohongshu\.com/(?:explore|discovery)|xhslink\.com/)",
+    r"发过了|已发(?:布)?到|小红书已发|微信已发|https?://(?:www\.)?(?:xiaohongshu\.com/(?:explore|discovery)|xhslink\.com/|rednote\.com/(?:explore/|discovery/|m/))",
     re.I,
 )
 REPLY = re.compile(
@@ -185,9 +185,21 @@ def evaluate(raw, me, policy):
             and re.search(r"\b(?:please |pls |could you |can you )?translate\b|请翻译", txt, re.I)
             and not re.search(r"\b(?:into|to|in) (?!chinese|mandarin|a post)\w+|译成英", txt, re.I)
         )
+        # A follow-up after a Chinese preview may just say "please post @owner!".
+        # Require an unambiguous order, never a question, schedule or group mention.
+        named_order = bool(
+            tag
+            and body.count("<@") == 1
+            and re.fullmatch(
+                r"(?:(?:please|pls|plz|kindly|can you|could you)\s+(?:please\s+)?(?:re)?(?:poa?st|publish|share)"
+                r"(?:\s+(?:this|it|these|them))?(?:\s+(?:now|asap))?|"
+                r"(?:请|麻烦|帮我|请帮我)(?:转发|发布|发)(?:一下|这条|这篇)?)\s*[!！.。]*",
+                txt,
+                re.I,
+            )
+        )
         ask = bool(
-            (china or translation)
-            and PUBLISH.search(txt)
+            (named_order or (china or translation) and PUBLISH.search(txt))
             and (
                 tag
                 or nearby

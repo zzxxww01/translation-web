@@ -67,9 +67,11 @@ def _summary(r):
         "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
     }
     if s := r.get("social"):
+        origin = [s.get("viaCid",r["cid"]),s["via"]] if s.get("via") else s.get("origin")
         summary.update(platform=s["platform"], selection=s["why"], backfill=s.get("backfill",False),
+                       topic=s.get("topic") or review_types.social_topic(r["title"], r["source"]),
                        asset=s.get("asset",""), assetUrl=r.get("assetUrl",""), requestUrl="/slack?"+urlencode(
-                           dict(tc=r["cid"], t=s["via"])) if s.get("via") else "")
+                           dict(tc=origin[0], t=origin[1])) if origin else "")
     return summary
 
 
@@ -99,6 +101,7 @@ class Desk:
         self.rows = {}
         self._task_types = {}
         self.social_channels = set()
+        self.referrals = set()
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
         for file in path.glob("*.json"):
             row = json.loads(file.read_text(encoding="utf-8"))
@@ -184,7 +187,7 @@ class Desk:
                 candidates.add((c, t))
         if discover and select_social:
             candidates.update(social_feed.explicit_requests(
-                self.inbox.db, allowed, self.inbox.auth()["user_id"], _requested, time.time() - ACTIVE))
+                self.inbox.db, set(allowed) - self.referrals, self.inbox.auth()["user_id"], _requested, time.time() - ACTIVE))
         elif discover:
             # All visible conversations, including direct messages. Do not send arbitrary chat to a model.
             me = self.inbox.auth()["user_id"]
@@ -221,7 +224,8 @@ class Desk:
         if previous and (c in self.social_channels or previous.get("social") or previous.get("parked")):
             if previous.get("blocked") or previous["state"] in ("done","ignored"):
                 return previous, social_feed.messages(self, previous)
-            _require(not skipped and previous.get("social") and social_feed.latest(self.inbox.db,previous))
+            _require(not skipped and previous.get("social") and previous["social"].get("viaCid",c) in allowed
+                     and social_feed.latest(self.inbox.db,previous))
             return previous, social_feed.messages(self, previous)
         doc = self.drafts.get(slack_draft_id(c, t)) or {}
         ext = doc.get("extraction") or {}

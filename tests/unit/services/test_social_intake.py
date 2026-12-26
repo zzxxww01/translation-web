@@ -88,6 +88,33 @@ def test_receipt_and_delayed_media():
     assert evaluate(g, M, RULES)["state"] == "sent"
 
 
+def test_cache_refresh_ignores_server_layout_and_reactions_but_keeps_edits(tmp_path):
+    path = tmp_path / "slack.db"
+    db = SlackStore(path)
+    first = msg(0, COPY, blocks=[{"block_id": "old"}])
+    db.upsert(C, [first], True)
+    ((key, rev),) = db.social_changes(C)
+    assert db.social_checked(C, key, rev, {"state": "go"})
+    db.close()
+    db = SlackStore(path)
+    refreshed = dict(first, blocks=[{"block_id": "different"}], reactions=[{"name": "heart"}])
+    db.upsert(C, [refreshed], True)
+    assert db.thread(C, T)[0]["reactions"] == refreshed["reactions"]
+    assert not db.social_changes(C)
+    for patch in [
+        {"text": COPY + " See the correction."},
+        {"files": [{"id": "F234", "updated": 42}]},
+        {"attachments": [{"title": "New card"}]},
+        {"reply_count": 1},
+        {"user": "U44444444"},
+    ]:
+        refreshed.update(patch)
+        db.upsert(C, [refreshed], False)
+        ((key, rev),) = db.social_changes(C)
+        assert db.social_checked(C, key, rev, {"state": "wait"})
+    db.close()
+
+
 def test_incremental_history_restart_deletion_and_late_edit(tmp_path):
     path = tmp_path / "slack.db"
     db = SlackStore(path)

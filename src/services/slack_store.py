@@ -35,9 +35,10 @@ CREATE INDEX IF NOT EXISTS idx_thread ON messages (channel_id, thread_ts, ts_num
 CREATE INDEX IF NOT EXISTS idx_visible_replies ON messages (channel_id, thread_ts, ts)
     WHERE deleted=0 AND ts!=thread_ts;
 
--- Only the configured editorial channels have a cursor. Changes and invalidation
+-- Every authorized channel has its own cursor. Changes and invalidation
 -- commit atomically, including bulk history repair and soft deletion.
 CREATE TABLE IF NOT EXISTS social_channels (cid TEXT PRIMARY KEY, mode TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS social_imports (cid TEXT NOT NULL, batch TEXT NOT NULL, PRIMARY KEY(cid,batch));
 CREATE TABLE IF NOT EXISTS social_topics (
     cid TEXT NOT NULL, root TEXT NOT NULL, rev INTEGER NOT NULL DEFAULT 1,
     checked INTEGER NOT NULL DEFAULT 0, verdict TEXT NOT NULL DEFAULT '',
@@ -51,15 +52,25 @@ BEGIN
     INSERT INTO social_topics(cid,root) VALUES(NEW.channel_id,coalesce(nullif(NEW.thread_ts,''),NEW.ts))
     ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1;
 END;
-CREATE TRIGGER IF NOT EXISTS social_update AFTER UPDATE OF raw,deleted,thread_ts ON messages
-WHEN (OLD.deleted!=NEW.deleted OR OLD.raw!=NEW.raw OR OLD.thread_ts IS NOT NEW.thread_ts)
- AND EXISTS (SELECT 1 FROM social_channels WHERE cid=NEW.channel_id)
+-- Slack regenerates block_id on refresh. Keep the full cache up to date without
+-- invalidating decisions on layout, reactions or read position. Replace the old
+-- trigger atomically without resetting existing topic revisions or approvals.
+BEGIN IMMEDIATE;
+DROP TRIGGER IF EXISTS social_update;
+CREATE TRIGGER IF NOT EXISTS social_update_v2 AFTER UPDATE OF raw,deleted,thread_ts ON messages
+WHEN EXISTS (SELECT 1 FROM social_channels WHERE cid=NEW.channel_id)
+ AND (OLD.deleted!=NEW.deleted OR OLD.thread_ts IS NOT NEW.thread_ts OR
+      (OLD.raw!=NEW.raw AND
+       json_extract(OLD.raw,'$.user','$.text','$.edited.ts','$.reply_count','$.latest_reply','$.files','$.attachments')
+       IS NOT
+       json_extract(NEW.raw,'$.user','$.text','$.edited.ts','$.reply_count','$.latest_reply','$.files','$.attachments')))
 BEGIN
     INSERT INTO social_topics(cid,root) VALUES(NEW.channel_id,coalesce(nullif(NEW.thread_ts,''),NEW.ts))
     ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1;
     UPDATE social_topics SET rev=rev+1 WHERE cid=OLD.channel_id AND root=coalesce(nullif(OLD.thread_ts,''),OLD.ts)
         AND root!=coalesce(nullif(NEW.thread_ts,''),NEW.ts);
 END;
+COMMIT;
 CREATE TRIGGER IF NOT EXISTS social_delete AFTER DELETE ON messages
 BEGIN
     UPDATE social_topics SET rev=rev+1 WHERE cid=OLD.channel_id AND root=coalesce(nullif(OLD.thread_ts,''),OLD.ts);
@@ -169,6 +180,36 @@ class SlackStore:
             return [tuple(r) for r in self._db.execute(
                 "SELECT root,rev FROM social_topics WHERE cid=? AND checked!=rev ORDER BY root DESC LIMIT ?",
                 (cid, limit))]
+
+    def seed_topics(self, cid, batches):
+        """Install verified backfills by root once, without invalidating unrelated conversations."""
+        with self._lock:
+            for batch, roots in batches.items():
+                if self._db.execute("SELECT 1 FROM social_imports WHERE cid=? AND batch=?", (cid, batch)).fetchone():
+                    continue
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    if self._db.execute("INSERT OR IGNORE INTO social_imports VALUES (?,?)", (cid, batch)).rowcount:
+                        self._db.executemany("UPDATE social_topics SET rev=rev+1 WHERE cid=? AND root=?",
+                                             [(cid, t) for t in roots])
+                    self._db.execute("COMMIT")
+                except Exception:
+                    self._db.execute("ROLLBACK")
+                    raise
+
+    def social_jobs(self, cid, now):
+        with self._lock:
+            return [(cid, root, rev, json.loads(detail)) for root, rev, detail in self._db.execute(
+                """SELECT root,rev,detail FROM social_topics WHERE cid=? AND verdict='judge' AND checked=rev
+                   AND coalesce(json_extract(detail,'$.retry'),0)<=?
+                   ORDER BY json_extract(detail,'$.direct') DESC, root DESC LIMIT 3""", (cid, now))]
+
+    def social_resolve(self, cid, root, rev, result):
+        with self._lock:
+            return bool(self._db.execute(
+                """UPDATE social_topics SET verdict=?,detail=? WHERE cid=? AND root=?
+                   AND checked=rev AND rev=? AND verdict='judge'""",
+                (result["state"], json.dumps(result, ensure_ascii=False), cid, root, rev)).rowcount)
 
     def social_checked(self, cid, root, rev, result):
         with self._lock:

@@ -100,6 +100,7 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
             <span className="ag-meta">
               {t.direct && <b>@我</b>}
               {t.platform && <span>{t.platform}</span>}
+              {t.topic && <span>{t.topic}</span>}
               {showType && <span>{taskType(t)}</span>}
               {(t.who || t.channel) && (
                 <span className="ag-author" title={[t.who, t.channel && '#' + t.channel].filter(Boolean).join(' · ')}>
@@ -203,7 +204,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
   }, [active]);
   if (!active) return null;
   // Stage counts follow the chosen type. Type counts follow the current stage and search.
-  const inType = (t: Task) => !selectedType || taskType(t) === selectedType;
+  const inType = (t: Task) => !selectedType || taskType(t) === selectedType || t.topic === selectedType;
   const inScope = tasks.filter(inType);
   const mine = inScope.filter(actionable);
   const count = (key: Group) => inScope.filter((t) => groupOf(t) === key).length;
@@ -212,7 +213,11 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
   );
   const available = direct ? candidates.filter(t => t.direct) : candidates;
   const typeGroups = byType(available);
-  if (selectedType && !typeGroups.has(selectedType)) typeGroups.set(selectedType, []);
+  const topics = new Map<string, number>();
+  for (const row of available) {
+    if (row.topic) topics.set(row.topic, (topics.get(row.topic) ?? 0) + 1);
+  }
+  if (selectedType && !typeGroups.has(selectedType) && !topics.has(selectedType)) typeGroups.set(selectedType, []);
   const mentioned = candidates.filter(t => inType(t) && t.direct);
   const typed = available.filter(inType);
   const checks = typed.filter(t => groupOf(t) === 'check');
@@ -297,7 +302,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
             </div>
             <label className="ag-type-select" data-active={!!selectedType}>
               <Files />
-              <span>{selectedType || '任务类型'}</span>
+              <span>{selectedType || (topics.size ? '类型与主题' : '任务类型')}</span>
               <ChevronDown />
               <select
                 aria-label="筛选任务类型"
@@ -305,9 +310,16 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
                 onChange={e => chooseType(e.target.value)}
               >
                 <option value="">全部类型 · {available.length}</option>
-                {Array.from(typeGroups, ([type, rows]) => (
-                  <option key={type} value={type}>{type} · {rows.length}</option>
-                ))}
+                <optgroup label="任务类型">
+                  {Array.from(typeGroups, ([type, rows]) => (
+                    <option key={type} value={type}>{type} · {rows.length}</option>
+                  ))}
+                </optgroup>
+                {topics.size > 0 && <optgroup label="社媒主题">
+                  {Array.from(topics, ([topic, n]) => (
+                    <option key={topic} value={topic}>{topic} · {n}</option>
+                  ))}
+                </optgroup>}
               </select>
             </label>
             <button

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from src.services import repost_queue, review_editor, review_proof, review_source, review_translation, slack_backfill
 from src.services.review import Desk, Conflict
+from src.services import social_editor, social_feed
 from src.settings import settings
 from . import leaf, leaf_intake, post_drafts
 from .slack_inbox import get_slack_ai, get_slack_inbox, read_slack_settings
@@ -114,18 +115,38 @@ async def _work(desk, key, allowed, lane="translation"):
         log.warning("Review task unavailable (%s)", type(exc).__name__)
 
 
+async def _select_social(desk, allowed):
+    path = desk.path / "social"
+    rules = await asyncio.to_thread(social_feed.read, path / "policy.json")
+    profiles = await asyncio.to_thread(social_feed.read, path / "editor.json")
+    for c in desk.social_channels:
+        for referral in profiles.get(c, {}).get("channels", []):
+            if referral in desk.referrals:
+                rules[referral] = rules.get(c, {})
+    auth = await asyncio.to_thread(desk.inbox.auth)
+    channels = (desk.social_channels | desk.referrals).intersection(allowed)
+    return await social_editor.poll(desk.inbox.db, channels, path, auth["user_id"], rules)
+
+
 async def worker():
     running = {}
     next_scan = 0
+    selection = None
     try:
         while True:
             _wake.clear()
             try:
                 if _connected():
                     desk, allowed = await asyncio.to_thread(_current)
+                    if selection is not None and selection.done():
+                        done, selection = selection, None
+                        if done.result():
+                            next_scan = 0
                     if time.monotonic() >= next_scan:
                         await asyncio.to_thread(_scan, desk, allowed)
                         next_scan = time.monotonic() + 30
+                        if selection is None and desk.social_channels:
+                            selection = asyncio.create_task(_select_social(desk, allowed))
                     queues = {"rewrite": desk.editor_queue(allowed, rewrite=True),
                               "translation": desk.pending(allowed),
                               "proof": await asyncio.to_thread(desk.proof_queue, allowed)}
@@ -149,6 +170,9 @@ async def worker():
             except asyncio.TimeoutError:
                 pass
     finally:
+        if selection is not None:
+            selection.cancel()
+            await asyncio.gather(selection, return_exceptions=True)
         for task in running.values():
             task.cancel()
         await asyncio.gather(*running.values(), return_exceptions=True)
