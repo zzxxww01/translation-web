@@ -27,6 +27,7 @@ import {
   groups,
   issues,
   matches,
+  proofBrief,
   promptFor,
   titles,
   type Group,
@@ -71,7 +72,7 @@ function Row({ task: t, index, open }: { task: Task; index: number; open: Props[
   const context = Array.from(
     new Set(
       t.proof
-        ? [t.editor?.summary, t.proof.note, ...(t.proof.changes ?? []), ...(t.proof.options ?? [])]
+        ? [t.editor?.summary.trim(), t.proof.note, ...(t.proof.changes ?? []), ...(t.proof.options ?? [])]
         : [t.editor?.summary, ...(t.editor?.findings ?? []), ...(t.warnings ?? [])],
     ),
   ).filter((note) => note && note !== prompt);
@@ -111,7 +112,7 @@ function Row({ task: t, index, open }: { task: Task; index: number; open: Props[
             <span>
               {group === 'ready' &&
                 (t.proof?.status === 'verified' || (!t.editor?.focus && t.editor?.summary)) && (
-                  <strong className="ag-review-call">通读终稿</strong>
+                  <strong className="ag-review-call">{proofBrief(t)?.label || '通读终稿'}</strong>
                 )}
               {prompt}
             </span>

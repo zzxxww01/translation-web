@@ -184,6 +184,18 @@ export function Reader({
       (check && item.suggestion && item.body ? { title: item.title, body: item.suggestion } : null));
   const canCopy = canCopyDraft(item);
   const canRetry = !item.blocked && (item.state === 'ignored' || (check && (item.failed || !item.body)));
+  // A request to withdraw the post is a disposition, never a rewrite instruction.
+  const choices = item.proof?.options ?? [];
+  const disposition =
+    item.proof?.status === 'decision' &&
+    item.state === 'check' &&
+    canRewrite &&
+    !edit &&
+    !proposed &&
+    !item.revising &&
+    choices.length === 2 &&
+    choices.some((t) => /^(?:撤稿|撤下|作废|暂不发布|取消发布|收起本条)/.test(t)) &&
+    choices.some((t) => /^(?:保留|沿用)(?:当前|现有|原|这|本)/.test(t));
   const status = pending ? '自动校对中' : titles[group];
   const Icon = check || proofError ? CircleAlert : done ? CheckCheck : canCopy ? CircleCheck : Clock3;
   const title = done ? '再次复制' : '确认并复制';
@@ -211,6 +223,7 @@ export function Reader({
             item={item}
             source={source}
             busy={busy}
+            disposition={disposition ? act : undefined}
             rewrite={canRewrite && !edit && !proposed && !item.revising ? rewrite : undefined}
           />
           {!!item.body && !proposed && (
@@ -426,7 +439,7 @@ export function Reader({
               </button>
             )}
             <div className="row wrap">
-              {check && item.state !== 'ignored' && (
+              {check && !disposition && item.state !== 'ignored' && (
                 <button className="navbtn" disabled={busy} onClick={() => act('ignore')}>
                   收起
                 </button>
@@ -441,7 +454,7 @@ export function Reader({
                   手动补做
                 </button>
               )}
-              {check && item.body && !item.blocked && !item.failed && (
+              {check && !disposition && item.body && !item.blocked && !item.failed && (
                 <button className="primary" disabled={busy} onClick={() => act('resolve')}>
                   已核对，保留此稿
                 </button>

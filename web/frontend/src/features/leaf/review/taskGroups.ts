@@ -80,12 +80,24 @@ export function actionLabel(t: Task) {
       return '查看记录';
   }
 }
+/** Keep long verification details out of the reading path without truncating them. */
+export function proofBrief(t: Task) {
+  const summary = t.editor?.summary?.trim();
+  if (
+    t.proof?.status !== 'verified' ||
+    !summary ||
+    (!t.proof.preferSummary && Array.from(t.proof.note.trim()).length <= 60)
+  )
+    return null;
+  return { summary, label: t.proof.canUndo ? '已自动修正' : '已校对' };
+}
+
 export function promptFor(t: Task) {
   const focus = t.editor?.focus?.trim();
   switch (groupOf(t)) {
     case 'ready':
       if (t.proof?.status === 'verified')
-        return t.proof.note || t.editor?.summary || '校对完成，请通读终稿并复制。';
+        return proofBrief(t)?.summary || t.proof.note || t.editor?.summary || '校对完成，请通读终稿并复制。';
       return (
         focus ||
         t.editor?.summary ||

@@ -431,6 +431,32 @@ it('shows a specific decision and sends a selected option only as a revision req
   expect(writeText).not.toHaveBeenCalled();
 });
 
+it.each([
+  [true, '已自动修正'],
+  [false, '已校对'],
+] as const)('puts the article summary before long proof notes (%s)', async (canUndo, label) => {
+  const note = '已复核原文数字及原帖链接。'.repeat(6);
+  const summary = '新型电池有望延长续航时间。';
+  items = [
+    {
+      ...items[0],
+      editor: { summary, focus: '', findings: [], evidence: [] },
+      proof: { status: 'verified', note, canUndo, changes: ['检查产品型号'] },
+    },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(container.querySelector('.ag-prompt')?.textContent).toBe(label + summary);
+  expect(container.textContent).not.toContain(note);
+  await openTask();
+  const info = container.querySelector('.editor-note')!;
+  expect(info.textContent).toContain(label + summary);
+  expect(info.textContent).not.toContain(note);
+  await renderUpdates(() => btn('细节').click());
+  expect(info.textContent).toContain(note);
+  expect(info.textContent).toContain('检查产品型号');
+  expect(info.textContent?.split(summary)).toHaveLength(2);
+});
+
 it('keeps a reversible proof history and omits obsolete editor warnings from the final', async () => {
   items = [
     {
@@ -466,6 +492,35 @@ it('keeps a reversible proof history and omits obsolete editor warnings from the
   expect(apiClient.post).toHaveBeenCalledWith(
     '/review/a',
     { op: 'undo_proof', version: '1' },
+    expect.anything(),
+  );
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['从待办收起', 'ignore'],
+  ['保留稿件，进入审核', 'resolve'],
+])('handles a withdrawal question locally via %s', async (label, op) => {
+  items = [
+    {
+      ...items[0],
+      state: 'check',
+      proof: {
+        status: 'decision',
+        note: '对正文事实有分歧。',
+        question: '作者提出撤稿，是否保留？',
+        options: ['撤稿作废本条', '保留当前中文稿'],
+      },
+    },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await openTask('标题 a', label);
+  expect(container.textContent).toContain('不更改 Slack');
+  expect(btn('按此改稿')).toBeFalsy();
+  await renderUpdates(() => btn(label).click());
+  expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
+    '/review/a',
+    { op, version: '1' },
     expect.anything(),
   );
   expect(writeText).not.toHaveBeenCalled();
