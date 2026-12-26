@@ -38,6 +38,20 @@ export function byType(items: Task[]) {
   return buckets;
 }
 
+export function reviewLanes(items: Task[]) {
+  const lanes = new Map<string, Task[]>();
+  const social = items.some(t => t.selection);
+  const key = (t: Task) => !social ? taskType(t) : t.backfill ? '历史补稿' : t.direct ? '点名优先' : t.selection ? '主动选稿' : '其他译稿';
+  for (const row of items) {
+    const lane = key(row);
+    if (!lanes.has(lane)) lanes.set(lane, []);
+    lanes.get(lane)!.push(row);
+  }
+  if (!social) return lanes;
+  const order = ['点名优先', '主动选稿', '其他译稿', '历史补稿'];
+  return new Map([...lanes].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)));
+}
+
 export function orderedTasks(items: Task[]) {
   const sorted = [...items].sort(
     (a, b) =>
@@ -51,6 +65,7 @@ export function orderedTasks(items: Task[]) {
   // Keep the most urgent batch first, and use the displayed order for automatic progression.
   return groups.flatMap(group => {
     const rows = sorted.filter(row => groupOf(row) === group);
+    if (group === 'ready') return [...reviewLanes(rows).values()].flat();
     return actionableGroup(group) ? [...byType(rows).values()].flat() : rows;
   });
 }
@@ -116,6 +131,7 @@ export function promptFor(t: Task) {
   const focus = t.editor?.focus?.trim();
   switch (groupOf(t)) {
     case 'ready':
+      if (t.selection) return t.selection;
       if (t.proof?.status === 'verified')
         return proofBrief(t)?.summary || t.proof.note || t.editor?.summary || '校对完成，请通读终稿并复制。';
       return (
@@ -162,6 +178,8 @@ export function matches(t: Task, text: string) {
       t.title,
       t.who,
       t.channel,
+      t.platform,
+      t.selection,
       t.kind,
       taskType(t),
       ...(t.proof

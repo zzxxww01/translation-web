@@ -11,7 +11,7 @@ from threading import RLock
 from urllib.parse import urlencode
 
 from src.core.file_utils import write_json_atomic
-from src.services import leaf_inbox as triage, proof_state, review_types
+from src.services import leaf_inbox as triage, proof_state, review_types, social_feed
 from src.services import review_actions as actions
 from src.services.review_actions import Conflict, require as _require
 from src.services.post_drafts import current_translation, sent_view, slack_draft_id
@@ -62,10 +62,15 @@ def _draft(doc):
 
 
 def _summary(r):
-    return {k: r[k] for k in SUMMARY} | actions.fields(r) | {
+    summary = {k: r[k] for k in SUMMARY} | actions.fields(r) | {
         "proof": proof_state.public(r), "chars": len(r["body"]), "postedAt": float(r["ts"]), "warnings": r["warnings"],
         "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
     }
+    if s := r.get("social"):
+        summary.update(platform=s["platform"], selection=s["why"], backfill=s.get("backfill",False),
+                       asset=s.get("asset",""), requestUrl="/slack?"+urlencode(
+                           dict(tc=r["cid"], t=s["via"])) if s.get("via") else "")
+    return summary
 
 
 def _context(messages):
@@ -93,6 +98,7 @@ class Desk:
         self.lock = RLock()
         self.rows = {}
         self._task_types = {}
+        self.social_channels = set()
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
         for file in path.glob("*.json"):
             row = json.loads(file.read_text(encoding="utf-8"))
@@ -118,6 +124,8 @@ class Desk:
 
     def _typed_summary(self, row):
         summary = _summary(row)
+        if row.get("social",{}).get("asset"):
+            return dict(summary, taskType="视频配文")
         stamp = (row.get("fingerprint"), row["kind"])
         with self.lock:
             cached = self._task_types.get(row["id"])
@@ -160,14 +168,24 @@ class Desk:
         return any(float(m["ts"]) > cleared and (triage.blocked(m) or NEGATED.search(m["text"]))
                    for m in messages)
 
-    def scan(self, allowed, *, discover=True, skipped=(), busy=None, repost=()):
+    def scan(self, allowed, *, discover=True, skipped=(), busy=None, repost=(), select_social=False, proactive=True):
+        if select_social:
+            self.social_channels = set(allowed).intersection(repost)
+            social_feed.scan(self, allowed, self.social_channels, skipped, busy,
+                             mentions=discover, proactive=proactive)
+            allowed = {k:v for k,v in allowed.items() if k not in self.social_channels}
+            if not allowed:
+                return
         candidates = set()
         index = self.drafts.slack_index()
         for key, item in index.items():
             c, t = key.split(":", 1)
             if not (item["sent"] or item["sent_auto"] or item.get("no_post")):
                 candidates.add((c, t))
-        if discover:
+        if discover and select_social:
+            candidates.update(social_feed.explicit_requests(
+                self.inbox.db, allowed, self.inbox.auth()["user_id"], _requested, time.time() - ACTIVE))
+        elif discover:
             # All visible conversations, including direct messages. Do not send arbitrary chat to a model.
             me = self.inbox.auth()["user_id"]
             for m in self.inbox.db.messages_in(allowed, time.time() - ACTIVE, limit=-1):
@@ -180,13 +198,13 @@ class Desk:
                     continue
                 if info.get("sent") or info.get("sent_auto"):
                     continue
-                # Existing mention/repost worker owns first extraction. Allow for its settling interval.
+                # Allow for the settling interval when running the legacy scanner separately.
                 if not info and (c in repost or f"<@{me}" in text) and time.time() - float(m["ts"]) < 1200:
                     continue
                 candidates.add((c, t))
         with self.lock:
             candidates.update((r["cid"], r["ts"]) for r in self.rows.values()
-                              if r["state"] not in ("ignored", "done") or r["updated"] > time.time() - ACTIVE)
+                              if not r.get("social") and (r["state"] not in ("ignored", "done") or r["updated"] > time.time() - ACTIVE))
         for c, t in sorted(candidates):
             if c not in allowed or (busy and busy(c, t)):
                 continue
@@ -199,6 +217,12 @@ class Desk:
         if skipped is None and self.guard:
             skipped = self.guard(c, t)
         key = triage.digest([c, t])
+        previous = self.rows.get(key)
+        if previous and (c in self.social_channels or previous.get("social") or previous.get("parked")):
+            if previous.get("blocked") or previous["state"] in ("done","ignored"):
+                return previous, social_feed.messages(self, previous)
+            _require(not skipped and previous.get("social") and social_feed.latest(self.inbox.db,previous))
+            return previous, social_feed.messages(self, previous)
         doc = self.drafts.get(slack_draft_id(c, t)) or {}
         ext = doc.get("extraction") or {}
         raw = self.inbox.db.thread(c, t)

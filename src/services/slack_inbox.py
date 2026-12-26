@@ -955,7 +955,13 @@ class SlackInbox:
             sender = (msg.get("bot_profile") or {}).get("name") or msg.get("username") or "Bot"
         segments = parse_slack_text(blocks_to_mrkdwn(msg.get("blocks")) or msg.get("text", ""), self.user_name)
         files = []
-        for f in msg.get("files", []) or []:
+        # Forwarded posts can carry their only media in an embedded Slack attachment.
+        attached = list(msg.get("files") or [])
+        for card in msg.get("attachments") or []:
+            attached.extend(card.get("files") or [])
+        for f in attached:
+            if not isinstance(f, dict) or any(v["id"] == f.get("id") for v in files):
+                continue
             fid = self._register_file(f)
             if not fid:
                 continue
