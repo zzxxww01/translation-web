@@ -24,6 +24,58 @@
 }
 .review-desk .editor-note .note-copy {
   min-width: 0;
+  flex: 1;
+}
+.review-desk .proof-label {
+  margin-right: 8px;
+}
+.review-desk .proof-history {
+  margin-block: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.review-desk .proof-history button {
+  margin-top: 12px;
+}
+.review-desk .proof-history summary {
+  cursor: pointer;
+  margin-block: 8px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.review-desk .proof-history .revision p {
+  white-space: pre-wrap;
+  line-height: 1.8;
+}
+.review-desk .proof-options {
+  display: grid;
+  gap: 6px;
+  margin-top: 7px;
+}
+.review-desk .editor-note .proof-options button {
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  margin: 0;
+  padding: 7px 10px;
+  background: #fff;
+  border: 1px solid #eddfc7;
+  color: var(--ink);
+  font-size: 13px;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.review-desk .editor-note .proof-options button:hover:not(:disabled) {
+  background: #fff9f0;
+  border-color: #daae66;
+}
+.review-desk .proof-options button b {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
 }
 .review-desk .editor-focus {
   font-weight: 600;

@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, Check, RefreshCw, Search, X } from 'lucide-react';
 import { SlackMark } from './Artwork';
+import { groupOf, groups, titles } from './taskGroups';
 import type { ReviewBoard, ReviewItem } from './api';
 
 function Panel({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
@@ -190,15 +191,18 @@ export function Panels({ modal, board, show, autoNext, setAutoNext, refresh, fet
   return (
     <Panel title="自动化流程" close={close}>
       <div className="notice">
-        已准备好 {items.filter((i) => i.state === 'ready').length} 篇，处理中{' '}
-        {items.filter((i) => i.state === 'working').length} 篇，需核对{' '}
-        {items.filter((i) => i.state === 'check').length} 篇。
+        {groups
+          .map((key) => ({ label: titles[key], count: items.filter((i) => groupOf(i) === key).length }))
+          .filter((i) => i.count)
+          .map((i) => i.label + ' ' + i.count + ' 篇')
+          .join(' · ') || '暂无翻译任务'}
       </div>
       <div className="steps">
         {[
           ['读取 Slack 讨论', '根据已同步的原帖、回复和翻译要求识别任务。'],
           ['翻译与润色', '在「润色记录」中查看已完成的步骤，手动修改后保留你的版本。'],
-          ['核对异常', '遇到需要人工确认的问题，先查看「需核对」中的原文和提示。'],
+          ['自动校对', '对照原文和讨论复核数字、链接和更正，自动修正有明确依据的差异。'],
+          ['需要你决定', '遇到依据冲突或意图不明时，可以保留当前稿，也可以让 AI 按你的选择改稿。'],
           ['审核并复制', '默认只复制正文，也可选择标题和正文。已复制的译文可以再次复制或重新审核。'],
         ].map(([name, body], i) => (
           <div key={name} className="step">

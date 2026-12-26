@@ -1,5 +1,14 @@
 import { apiClient, ApiErrorWrapper } from '@/shared/api/client';
 
+export interface Proof {
+  status: 'pending' | 'verified' | 'decision' | 'error';
+  note: string;
+  question?: string;
+  options?: string[];
+  changes?: string[];
+  canUndo?: boolean;
+}
+
 export interface ReviewSummary {
   id: string;
   version: string;
@@ -32,6 +41,7 @@ export interface ReviewSummary {
   revisionNote?: string;
   revisionRequest?: string;
   canUndoRevision?: boolean;
+  proof?: Proof | null;
 }
 export const displayTime = (at: number) =>
   at
@@ -44,6 +54,7 @@ export const displayTime = (at: number) =>
     : '';
 
 export interface ReviewItem extends ReviewSummary {
+  beforeProof?: Draft | null;
   source: string;
   body: string;
   stages: string[];
@@ -78,6 +89,8 @@ export type ReviewOp =
   | 'reopen'
   | 'resolve'
   | 'retry'
+  | 'retry_proof'
+  | 'undo_proof'
   | 'ignore'
   | 'adopt'
   | 'restore'
@@ -103,23 +116,34 @@ export class CopyFailure extends Error {
 export const copyText = (item: Draft, format: Format) =>
   format === 'title' ? item.title : format === 'both' ? item.title + '\n\n' + item.body : item.body;
 
+export function canCopyDraft(item: ReviewItem) {
+  return (
+    !item.blocked &&
+    !item.revising &&
+    !item.hasRevision &&
+    !item.revision &&
+    (item.state === 'done' ||
+      (item.state === 'ready' &&
+        !item.failed &&
+        !item.suggestion &&
+        (!item.proof || item.proof.status === 'verified'))) &&
+    !!item.body.trim()
+  );
+}
+
 /** Re-read before touching the clipboard. The POST checks the same token again. */
 export async function confirmCopy(
   item: ReviewItem,
   format: Format,
   clipboard: Pick<Clipboard, 'writeText'> & Partial<Pick<Clipboard, 'write'>> = navigator.clipboard,
 ) {
+  if (!canCopyDraft(item)) throw new ApiErrorWrapper('译稿尚不能复制，请等待处理完成', 409);
   const text = copyText(item, format);
   const validate = loadItem(item.id).then((latest) => {
     if (
       latest.version !== item.version ||
-      latest.blocked ||
-      latest.revising ||
-      latest.hasRevision ||
-      latest.revision ||
+      !canCopyDraft(latest) ||
       latest.state !== item.state ||
-      !['ready', 'done'].includes(latest.state) ||
-      !latest.body.trim() ||
       copyText(latest, format) !== text
     ) {
       throw new ApiErrorWrapper('译稿已变化，请重新核对后复制', 409);

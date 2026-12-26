@@ -5,7 +5,7 @@ export type Group = (typeof groups)[number];
 export const titles: Record<Group, string> = {
   ready: '审核并复制',
   compare: '选择版本',
-  check: '核对细节',
+  check: '需要你决定',
   retry: '处理异常',
   working: 'AI 处理中',
   paused: '暂缓处理',
@@ -17,13 +17,14 @@ export function groupOf(t: Task): Group {
   if (t.state === 'ignored') return 'ignored';
   if (t.blocked) return 'paused';
   if (t.state === 'done') return 'done';
-  if (t.state === 'working' || t.revising) return 'working';
-  if (t.failed || !t.chars || t.revisionError) return 'retry';
+  if (t.state === 'working' || t.revising || t.proof?.status === 'pending') return 'working';
+  if (t.failed || !t.chars || t.revisionError || t.proof?.status === 'error') return 'retry';
   if (t.hasRevision || t.hasSuggestion) return 'compare';
+  if (t.proof?.status === 'decision') return 'check';
   return t.state;
 }
 
-export const actionable = (t: Task) => ['ready', 'check', 'compare', 'retry'].includes(groupOf(t));
+export const actionable = (t: Task) => ['ready', 'check', 'compare'].includes(groupOf(t));
 export function orderedTasks(items: Task[]) {
   return [...items].sort(
     (a, b) =>
@@ -41,14 +42,8 @@ export function nextAction(ordered: Task[], id?: string) {
   return ordered.slice(at + 1).find(actionable) ?? ordered.slice(0, Math.max(0, at)).find(actionable);
 }
 
-const issueActions: Record<string, string> = {
-  数字与单位: '核对数字',
-  原文变更: '核对更新',
-  链接: '核对链接',
-  术语与表达: '核对措辞',
-  原文提取: '核对原文',
-};
 const categories = [
+  ['日期与排期', /日期|排期|时区|时刻|哪天|周几|哪一天|何时|截止|\d{1,2}\s*月\s*\d{1,2}\s*[日号]/],
   ['原文变更', /有更新|版本有变|原帖.*更正|更正.*原文|旧工作台的译文|原文.{0,6}(?:改动|更改)/],
   ['数字与单位', /数字|百分比|金额|量级|数值|单位|换算/],
   ['链接', /链接|网址|URL\b/i],
@@ -56,7 +51,11 @@ const categories = [
   ['术语与表达', /术语|用词|措辞|译名|语气|表述不/],
 ] as const;
 export function issues(t: Task): string[] {
-  const text = [t.reason, ...(t.warnings ?? []), ...(t.editor?.findings ?? [])].join(' ');
+  const text = (
+    t.proof?.status === 'decision'
+      ? [t.proof.question, t.proof.note]
+      : [t.reason, ...(t.warnings ?? []), ...(t.editor?.findings ?? [])]
+  ).join(' ');
   const tags: string[] = categories.filter(([, re]) => re.test(text)).map(([name]) => name);
   if (t.extract || t.hasSource === false) tags.unshift('原文提取');
   return tags.length ? tags : ['内容与表述'];
@@ -68,7 +67,7 @@ export function actionLabel(t: Task) {
     case 'compare':
       return '对比版本';
     case 'check':
-      return issueActions[issues(t)[0]] ?? '核对译文';
+      return '查看问题';
     case 'retry':
       return t.revisionError ? '检查改稿' : '查看异常';
     case 'working':
@@ -85,6 +84,8 @@ export function promptFor(t: Task) {
   const focus = t.editor?.focus?.trim();
   switch (groupOf(t)) {
     case 'ready':
+      if (t.proof?.status === 'verified')
+        return t.proof.note || t.editor?.summary || '校对完成，请通读终稿并复制。';
       return (
         focus ||
         t.editor?.summary ||
@@ -97,15 +98,19 @@ export function promptFor(t: Task) {
         : '已保留当前译文。请与新建议稿对照，选定一个版本。';
     case 'check':
       return (
+        t.proof?.question ||
         focus ||
+        t.proof?.note ||
         t.editor?.findings?.[0] ||
         t.warnings?.[0] ||
         t.reason ||
         '请对照原讨论，确认译文符合最新要求。'
       );
     case 'retry':
+      if (t.proof?.status === 'error') return t.proof.note || '自动校对未完成，可重新校对。';
       return t.revisionError || t.warnings?.[0] || t.reason || '译稿未完成，请检查原文后决定是否补做。';
     case 'working':
+      if (t.proof?.status === 'pending') return '自动校对中，完成后会自动更新。';
       return t.revising
         ? '正在按你的要求改稿，完成后请对比两个版本。'
         : t.progress || t.reason || '翻译完成后会自动进入待办。';
@@ -126,13 +131,11 @@ export function matches(t: Task, text: string) {
       t.who,
       t.channel,
       t.kind,
-      t.reason,
-      t.progress,
+      ...(t.proof
+        ? [t.proof.note, t.proof.question, ...(t.proof.options ?? []), ...(t.proof.changes ?? [])]
+        : [t.reason, t.progress, t.editor?.focus, ...(t.warnings ?? []), ...(t.editor?.findings ?? [])]),
       t.editor?.summary,
-      t.editor?.focus,
       t.revisionRequest,
-      ...(t.warnings ?? []),
-      ...(t.editor?.findings ?? []),
       titles[groupOf(t)],
       actionLabel(t),
       promptFor(t),
