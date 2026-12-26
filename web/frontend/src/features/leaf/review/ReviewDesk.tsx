@@ -25,6 +25,7 @@ import {
   type Tab,
 } from './api';
 import './review.css';
+import './editor.css';
 
 const detailKey = (id: string, version: string) => ['review-detail', id, version];
 const discard = () => window.confirm('还没保存的修改将被丢弃，确认离开？');
@@ -55,7 +56,7 @@ export function ReviewDesk() {
     queryFn: ({ signal }) => loadBoard(signal),
     retry: false,
     staleTime: 0,
-    refetchInterval: 12000,
+    refetchInterval: (q) => (q.state.data?.items.some((i) => i.revising) ? 3500 : 12000),
     refetchOnWindowFocus: true,
   });
   if (!board.data)
@@ -111,11 +112,17 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     queryKey: detailKey(selected?.id ?? '', selected?.version ?? ''),
     enabled: !!selected && !editing,
     queryFn: ({ signal }) => loadItem(selected!.id, signal),
+    refetchInterval: (q) => (q.state.data?.revising ? 3500 : 12000),
     retry: false,
     staleTime: 10000,
     gcTime: 60000,
   });
-  const item = editing?.original ?? detail.data;
+  const item =
+    editing?.original ??
+    (detail.data && {
+      ...detail.data,
+      editor: detail.data.editor ?? (selected?.version === detail.data.version ? selected.editor : undefined),
+    });
   const conflict =
     !!editing && (editing.original.version !== selected?.version || editing.original.id !== selected?.id);
   const dirty =
@@ -188,7 +195,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
       wait(false);
     }
   }
-  function change(target: ReviewItem, op: ReviewOp, draft?: Draft) {
+  function change(target: ReviewItem, op: ReviewOp, draft?: Draft | { instruction: string }) {
     if (op === 'restore' && !window.confirm('恢复自动译稿会替换当前手动修改，确认恢复？')) return;
     if (op === 'adopt' && !window.confirm('确认用新建议稿替换当前版本？')) return;
     void run(async () => {
@@ -198,6 +205,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
       showList(false);
       if (op === 'ignore') select({ tab: 'check', id: next?.id });
       else select({ tab: updated.state, id: updated.id });
+      if (op === 'rewrite') return; // The in-place status tracks the job, including early failures.
       toast.success(
         {
           edit: '修改已保存',
@@ -208,6 +216,9 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           adopt: '已采用新建议稿',
           restore: '已恢复自动译稿',
           copy: '已确认',
+          accept_revision: '已采用改稿',
+          dismiss_revision: target.revising ? '已取消改稿' : '已保留当前稿',
+          undo_revision: '已恢复改稿前的版本',
         }[op],
       );
     });
@@ -223,7 +234,17 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     change(editing.original, 'edit', { title, body });
   }
   function copy(f: Format) {
-    if (!item || editing || item.blocked || !['ready', 'done'].includes(item.state) || !item.body) return;
+    if (
+      !item ||
+      editing ||
+      item.blocked ||
+      item.revising ||
+      item.revision ||
+      item.hasRevision ||
+      !['ready', 'done'].includes(item.state) ||
+      !item.body
+    )
+      return;
     void run(async () => {
       const updated = await confirmCopy(item, f);
       if (f === 'title') {
@@ -336,7 +357,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           close={() => showList(false)}
           busy={busy}
           fetching={fetching}
-          flow={() => show({ type: 'flow' })}
+          scope={() => show({ type: 'scope' })}
           refresh={refresh}
         />
         <section className="main">
@@ -359,11 +380,12 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
               setEdit={(draft) => edit(draft ? { original: item, draft } : null)}
               cancelEdit={leaveEdit}
               save={save}
-              source={() => show({ type: 'source', item })}
+              source={(index) => show({ type: 'source', item, index })}
               format={format}
               setFormat={(f) => setInclude(f === 'both')}
               copy={copy}
               act={(op) => change(item, op)}
+              rewrite={(instruction) => change(item, 'rewrite', { instruction })}
               skip={skip}
               hasNext={!!next}
               refresh={refresh}

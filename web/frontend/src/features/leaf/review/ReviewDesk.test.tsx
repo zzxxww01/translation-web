@@ -60,7 +60,7 @@ beforeEach(async () => {
     path === '/review' ? board() : items.find((i) => path.endsWith('/' + i.id)),
   );
   vi.spyOn(apiClient, 'post').mockImplementation(async (path, body) => {
-    const change = body as { op: string; version: string };
+    const change = body as { op: string; version: string; instruction?: string };
     const current = items.find((i) => path.endsWith('/' + i.id))!;
     expect(current.version).toBe(change.version);
     const updated: ReviewItem = {
@@ -68,6 +68,20 @@ beforeEach(async () => {
       version: String(+current.version + 1),
       state: change.op === 'copy' ? 'done' : 'ready',
     };
+    if (change.op === 'rewrite') {
+      updated.revising = true;
+      updated.revisionRequest = change.instruction;
+    }
+    if (change.op === 'dismiss_revision' || change.op === 'accept_revision') {
+      if (change.op === 'accept_revision') {
+        updated.body = current.revision!.body;
+        updated.title = current.revision!.title;
+        updated.canUndoRevision = true;
+      }
+      updated.revising = false;
+      updated.hasRevision = false;
+      updated.revision = undefined;
+    }
     items = items.map((i) => (i.id === updated.id ? updated : i));
     return updated;
   });
@@ -156,4 +170,80 @@ it('keeps an open edit when polling detects a new version and blocks stale saves
   expect(btn('保存修改').disabled).toBe(true);
   expect(container.textContent).toContain('已有更新');
   expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('opens the cited message and uses the summary from a fresh list without replacing the article', async () => {
+  items = [
+    {
+      ...items[0],
+      version: '2',
+      thread: [
+        { who: 'A', time: 1, text: '旧稿' },
+        { who: 'B', time: 2, text: '请改为五月' },
+      ],
+    },
+    items[1],
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await renderUpdates(() => {});
+  items = [
+    { ...items[0], editor: { summary: '按更正将时间改为五月。', focus: '', evidence: [1], findings: [] } },
+    items[1],
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(container.textContent).toContain('按更正将时间改为五月。');
+  await renderUpdates(() => container.querySelector<HTMLButtonElement>('.evidence')!.click());
+  expect(container.querySelector('dialog .msg.cited')?.textContent).toContain('请改为五月');
+});
+
+it('requests a rewrite, navigates while it runs, and only edits after explicit acceptance', async () => {
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="改稿要求"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '改成中文标点');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await renderUpdates(() =>
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  );
+  expect(apiClient.post).toHaveBeenCalledWith(
+    '/review/a',
+    { op: 'rewrite', instruction: '改成中文标点', version: '1' },
+    expect.anything(),
+  );
+  expect(items[0].body).toBe('译文 a');
+  await renderUpdates(() => btn('先看下一篇').click());
+  await renderUpdates(() => {});
+  expect(container.querySelector('.headline')?.textContent).toContain('标题 b');
+  items = [
+    {
+      ...items[0],
+      version: '3',
+      revising: false,
+      hasRevision: true,
+      revision: { title: '新标题', body: '译文甲。', note: '改了标点', warnings: [] },
+    },
+    items[1],
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await renderUpdates(() => btn('标题 a').click());
+  await renderUpdates(() => {});
+  expect(container.querySelector('ins')?.textContent).toBeTruthy();
+  expect(items[0].body).toBe('译文 a');
+  expect(btn('确认并复制')).toBeFalsy();
+  await renderUpdates(() =>
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })),
+  );
+  expect(writeText).not.toHaveBeenCalled();
+  await renderUpdates(() => btn('采用改稿').click());
+  expect(items[0].body).toBe('译文甲。');
+  expect(btn('撤销改稿')).toBeTruthy();
+});
+
+it('can cancel generation and keep the saved version', async () => {
+  await renderUpdates(() => btn('更简练').click());
+  expect(items[0].revisionRequest).toBeTruthy();
+  await renderUpdates(() => btn('取消改稿').click());
+  expect(items[0].revising).toBe(false);
+  expect(items[0].body).toBe('译文 a');
+  expect(btn('确认并复制')).toBeTruthy();
 });

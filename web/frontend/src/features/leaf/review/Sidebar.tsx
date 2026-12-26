@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight, CircleAlert, RefreshCw, Search, Workflow, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CircleAlert, RefreshCw, Search, X } from 'lucide-react';
 import { Artwork } from './Artwork';
 import { displayTime, tabNames, type ReviewBoard, type ReviewSummary, type Tab } from './api';
 
@@ -9,13 +9,24 @@ interface Props {
   selected?: string;
   choose: (tab: Tab, id?: string) => void;
   close: () => void;
-  flow: () => void;
+  scope: () => void;
   refresh: () => void;
   busy: boolean;
   fetching: boolean;
 }
 
-export function Sidebar({ board, tab, selected, choose, close, flow, refresh, busy, fetching }: Props) {
+function ticketHint(item: ReviewSummary) {
+  if (item.revising) return '正在改稿…';
+  if (item.hasRevision) return '改稿已备好 · 查看改动';
+  if (item.revisionError) return '改稿未完成 · 可重试';
+  if (item.state === 'check' && item.editor?.focus) return item.editor.focus;
+  if (['check', 'working', 'ignored'].includes(item.state) && item.progress) return item.progress;
+  if (item.canUndoRevision) return '已采用改稿';
+  if (item.manual) return '手动修改 · 已保存';
+  return (item.channel ? '# ' + item.channel + ' · ' : '') + item.chars + ' 字';
+}
+
+export function Sidebar({ board, tab, selected, choose, close, scope, refresh, busy, fetching }: Props) {
   const [query, setQuery] = useState('');
   const [search, showSearch] = useState(false);
   const items = board.items;
@@ -24,7 +35,10 @@ export function Sidebar({ board, tab, selected, choose, close, flow, refresh, bu
     ready = byState('ready');
   const filter = query.trim().toLowerCase();
   const shown = byState(tab).filter((i) =>
-    [i.title, i.who, i.channel, i.reason].join(' ').toLowerCase().includes(filter),
+    [i.title, i.who, i.channel, i.reason, i.editor?.summary, i.editor?.focus]
+      .join(' ')
+      .toLowerCase()
+      .includes(filter),
   );
   const working = byState('working');
   const ignored = byState('ignored');
@@ -35,7 +49,7 @@ export function Sidebar({ board, tab, selected, choose, close, flow, refresh, bu
     <aside className="sidebar">
       <div className="sidehead">
         <div className="between">
-          <h1>译文列表</h1>
+          <h1>译文审核</h1>
           <div className="row">
             <button
               className="icon"
@@ -125,12 +139,16 @@ export function Sidebar({ board, tab, selected, choose, close, flow, refresh, bu
                 <time>{displayTime(item.copied_at || item.updated)}</time>
               </span>
               <strong>{item.title}</strong>
-              <small className={item.state === 'check' ? 'amber' : ''}>
-                {['check', 'working', 'ignored'].includes(item.state) && item.progress
-                  ? item.progress
-                  : item.manual
-                    ? '手动修改 · 已保存'
-                    : (item.channel ? '# ' + item.channel + ' · ' : '') + item.chars + ' 字'}
+              <small
+                className={
+                  item.hasRevision || item.revising
+                    ? 'revision-state'
+                    : item.state === 'check' || item.revisionError
+                      ? 'amber'
+                      : ''
+                }
+              >
+                {ticketHint(item)}
               </small>
             </span>
           </button>
@@ -142,7 +160,7 @@ export function Sidebar({ board, tab, selected, choose, close, flow, refresh, bu
           <button className="attn" disabled={busy} onClick={() => pick(checks[0])}>
             <CircleAlert />
             <span>
-              <b>{checks[0].progress || '需要你核对'}</b>
+              <b>{checks[0].editor?.focus || checks[0].progress || '需要你核对'}</b>
               <small>{checks[0].title}</small>
             </span>
             <ChevronRight />
@@ -151,21 +169,21 @@ export function Sidebar({ board, tab, selected, choose, close, flow, refresh, bu
       </div>
       <div className="tray-end">
         <div className="between">
-          <button onClick={flow}>
-            <Workflow />
-            <b>自动翻译</b>
+          <button className="coverage" onClick={scope} title="查看 Slack 读取范围">
+            {board.enabled
+              ? '已读取 ' + board.sync.threads_complete + ' / ' + board.sync.threads + ' 条讨论'
+              : '尚未连接 Slack'}
             <ChevronRight />
           </button>
-          <button className="linkbtn" disabled={fetching || busy} onClick={refresh}>
+          <button
+            className="icon"
+            aria-label="刷新状态"
+            title="刷新状态"
+            disabled={fetching || busy}
+            onClick={refresh}
+          >
             <RefreshCw />
-            刷新状态
           </button>
-        </div>
-        <div className="muted">
-          {board.enabled
-            ? '已读取 ' + board.sync.threads_complete + ' / ' + board.sync.threads + ' 条讨论'
-            : '尚未连接 Slack'}
-          {working.length > 0 && <p>{working[0].progress || '正在处理译稿'}</p>}
         </div>
         <div className="between">
           <button

@@ -8,6 +8,8 @@ from typing import Any, Dict
 
 from src.services.slack_inbox import CONVERSATION_ID_RE, HIDDEN_DM_USERS, SlackInbox, SlackInboxError
 
+from src.services.slack_store import thread_requirements
+
 logger = logging.getLogger(__name__)
 
 # 即使老根帖原来没有回复，也需要定期巡查。只在回复数或最后回复变化时重取讨论串。
@@ -92,11 +94,22 @@ def _page(inbox: SlackInbox, job: dict) -> None:
         cursor = ""
 
     if root:
-        if not (job["edge"] or job["cursor"]) and root not in stamps:
+        first = not (job["edge"] or job["cursor"])
+        if first and root not in stamps:
             raise SlackInboxError("ROOT_MISSING", "缺少讨论串根消息")
+        expected, latest = thread_requirements(job["signature"])
+        header = next((m for m in rows if m["ts"] == root), None)
+        if header and (int(header.get("reply_count") or 0) < expected
+                       or (latest and str(header.get("latest_reply") or "") < latest)):
+            # 回复接口有时只返回较旧的根。不能让它降低历史接口给出的要求、重置退避。
+            rows = [m for m in rows if m["ts"] != root]
         inbox._store_thread(channel, root, rows)
-        if not more and not db.finish_thread(job, now, edge or root):
-            raise SlackInboxError("SHORT_THREAD", "回复条数不足，需重新核对")
+        if not more:
+            # 单页直接核对实际响应，不能拿缓存或并发写入的旧回复填数。
+            replies = {m["ts"] for m in rows if m["ts"] != root and m.get("thread_ts") == root}
+            short = first and (len(replies) < max(1, expected) or (latest and latest not in replies))
+            if short or not db.finish_thread(job, now, edge or root):
+                raise SlackInboxError("SHORT_THREAD", "回复条数不足，需重新核对")
     else:
         db.upsert(channel, rows, in_history=True)
         db.merge_history(channel, stamps, not more)
@@ -113,10 +126,11 @@ def run_once(inbox: SlackInbox) -> Dict[str, Any]:
     try:
         scope = _scope(inbox, inbox.auth()["user_id"])
         seeding = db.seed_backfill()
+        auditing = db.audit_threads(scope, inbox._now())
         job = db.next_backfill(scope, inbox._now())
         if job is None:
             pending = (inbox._cache.get("backfill_legacy", 600) or {}).get("legacy_pending")
-            delay = 1 if pending or seeding else 30
+            delay = 1 if pending or seeding or auditing else 30
         else:
             job["started"] = job["started"] or inbox._now()
             _page(inbox, job)
@@ -139,6 +153,10 @@ def run_once(inbox: SlackInbox) -> Dict[str, Any]:
                 job.update(cursor="", edge="", started=0)
             invalid = error == "INVALID_CURSOR"
             retry = 1 if invalid else min(3600, 60 * 2 ** min(job["attempts"], 6))
+            # Slack 有时长期只返回部分回复。三次仍无变化就保留缺口等次日巡检，
+            # 根帖签名发生变化时 upsert 仍会立即重新入队。
+            if error in {"SHORT_THREAD", "ROOT_MISSING", "PAGE_STALLED"} and job["attempts"] >= 2:
+                retry = HISTORY_RECHECK
             db.save_backfill(job, inbox._now(), retry, cursor="" if invalid else job["cursor"],
                              edge=job["edge"], error=error)
     finally:

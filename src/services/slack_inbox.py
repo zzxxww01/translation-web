@@ -1074,10 +1074,10 @@ class SlackInbox:
         recent, more = self._fetch_history(channel_id, 3, oldest=f"{since:.6f}", limit=200)
         self.db.upsert(channel_id, recent, in_history=True)
         if not more:
-            # 拉全了这段时间：本地有、Slack 没有的就是被删了
+            # history 只能确认主消息是否消失。讨论串中的回复由 replies 核对。
             seen = {str(m.get("ts")) for m in recent}
             gone = [r["ts"] for r in self.db.history_since(channel_id, since) if r["ts"] not in seen]
-            self.db.mark_deleted(channel_id, gone)
+            self.db.remove_from_history(channel_id, gone)
         self.db.set_conv_state(channel_id, refreshed_at=now)
 
     def _backfill(self, channel_id: str) -> None:
@@ -1123,6 +1123,8 @@ class SlackInbox:
         with self._conv_lock(key):
             state = self.db.thread_state(channel_id, thread_ts)
             now = self._now()
+            if not force and state["fetched_at"] and now - state["fetched_at"] <= THREAD_FETCH_TTL_S:
+                return
             if force or now - state["full_at"] > THREAD_FULL_EVERY_S:
                 collected: List[Dict[str, Any]] = []
                 cursor = None
@@ -1138,7 +1140,12 @@ class SlackInbox:
                 self._store_thread(channel_id, thread_ts, collected)
                 fetched = collected
                 seen = {str(m.get("ts")) for m in collected}
-                if data.get("has_more") or cursor or thread_ts not in seen:
+                root = next((m for m in collected if m.get("ts") == thread_ts), {})
+                replies = {m["ts"] for m in collected if m.get("thread_ts") == thread_ts and m.get("ts") != thread_ts
+                           and m.get("ts")}
+                if (data.get("has_more") or cursor or thread_ts not in seen
+                        or len(replies) < int(root.get("reply_count") or 0)
+                        or (root.get("latest_reply") and root["latest_reply"] not in replies)):
                     self.db.queue_gap(channel_id, thread_ts)
                     self.db.set_thread_state(channel_id, thread_ts, fetched_at=now)
                 else:
@@ -1155,6 +1162,8 @@ class SlackInbox:
                 tss = [str(m.get("ts")) for m in newer if m.get("ts")] + [state["newest_ts"] or thread_ts]
                 if data.get("has_more") or (data.get("response_metadata") or {}).get("next_cursor"):
                     self.db.queue_gap(channel_id, thread_ts)
+                else:
+                    self.db.reconcile_thread(channel_id, thread_ts)
                 self.db.set_thread_state(channel_id, thread_ts, fetched_at=now, newest_ts=max(tss, key=float))
         self._prefetch_images(fetched)
 

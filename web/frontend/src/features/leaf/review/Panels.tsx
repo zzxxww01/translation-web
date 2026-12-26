@@ -10,6 +10,7 @@ function Panel({ title, children, close }: { title: string; children: ReactNode;
     const node = dialog.current!;
     node.showModal();
     node.querySelector('textarea')?.select();
+    node.querySelector('.cited')?.scrollIntoView?.({ block: 'center' });
     return () => node.close();
   }, []);
   return (
@@ -48,7 +49,7 @@ function stamp(t: number) {
 
 export type Modal =
   | { type: 'scope' | 'flow' }
-  | { type: 'source'; item: ReviewItem }
+  | { type: 'source'; item: ReviewItem; index?: number }
   | { type: 'copy'; text: string };
 
 interface Props {
@@ -92,12 +93,13 @@ export function Panels({ modal, board, show, autoNext, setAutoNext, refresh, fet
           )}
         </div>
         {item.thread.map((msg, i) => (
-          <div key={i} className="msg">
+          <div key={i} className={i === modal.index ? 'msg cited' : 'msg'}>
             <span className="avatar">{msg.who?.slice(0, 1) || 'S'}</span>
             <div>
               <div className="row wrap">
                 <b>{msg.who}</b>
                 <small>{stamp(msg.time)}</small>
+                {i === modal.index && <span className="badge">摘要依据</span>}
               </div>
               <p>{msg.text}</p>
             </div>

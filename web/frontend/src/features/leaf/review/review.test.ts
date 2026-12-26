@@ -36,17 +36,20 @@ it('leaves the review open on clipboard failure and retains the requested format
   expect(post).not.toHaveBeenCalled();
 });
 
-it.each([{ version: 'v2' }, { blocked: true }, { state: 'check' }])(
-  'blocks changed or unsafe copies (%j)',
-  async (change) => {
-    vi.spyOn(apiClient, 'get').mockResolvedValue({ ...item, ...change });
-    const post = vi.spyOn(apiClient, 'post');
-    const writeText = vi.fn();
-    await expect(confirmCopy(item, 'body', { writeText })).rejects.toMatchObject({ status: 409 });
-    expect(writeText).not.toHaveBeenCalled();
-    expect(post).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  { version: 'v2' },
+  { blocked: true },
+  { state: 'check' },
+  { revising: true },
+  { hasRevision: true },
+])('blocks changed or unsafe copies (%j)', async (change) => {
+  vi.spyOn(apiClient, 'get').mockResolvedValue({ ...item, ...change });
+  const post = vi.spyOn(apiClient, 'post');
+  const writeText = vi.fn();
+  await expect(confirmCopy(item, 'body', { writeText })).rejects.toMatchObject({ status: 409 });
+  expect(writeText).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+});
 
 it('copies a title without confirming and lets a completed review be copied again', async () => {
   const done = { ...item, state: 'done' as const };
