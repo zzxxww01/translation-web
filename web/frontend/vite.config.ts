@@ -5,7 +5,10 @@ import { createRequire } from 'node:module';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
-const mathjaxPackage = createRequire(import.meta.url)('mathjax-full/package.json') as { version: string };
+const localRequire = createRequire(import.meta.url);
+const mathjaxPackage = localRequire('mathjax-full/package.json') as { version: string };
+const cheerioPackage = localRequire('cheerio/package.json');
+const cheerioBrowser = cheerioPackage.exports['.'].browser.default as string;
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -16,9 +19,15 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      // Juice still uses cheerio-select 2, which expects domutils to re-export isTag.
+      'domutils': path.resolve(__dirname, './compat/domutils.js'),
+      'domutils-v4': localRequire.resolve('domutils'),
+      cheerio: path.resolve(path.dirname(localRequire.resolve('cheerio/package.json')), cheerioBrowser),
     },
   },
   test: {
+    // Bundle Juice in jsdom with the same browser entry and aliases as production.
+    deps: { optimizer: { client: { enabled: true, include: ['juice'] } } },
     // e2e 用 Playwright 单独跑（npx playwright test）。不排除的话 vitest 会
     // 收集 tests/e2e/*.spec.ts，在没装 @playwright/test 的环境里直接报错。
     exclude: ['**/node_modules/**', '**/dist/**', 'tests/e2e/**'],

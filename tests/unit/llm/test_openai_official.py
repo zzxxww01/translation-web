@@ -44,9 +44,11 @@ def test_catalog_and_defaults(loader):
     assert not official.allow_cross_provider_fallback
     listed = _list_models_sync().providers
     assert {m.real_model for p in listed for m in p.models} == {'gemini-4-neon', 'gemini-4-hydrogen'}
-    assert config.task_fallbacks == {}
     for filename in ('llm_providers.yaml', 'llm_providers.yaml.example'):
         cfg = ConfigLoader(str(ROOT / 'config' / filename)).load()
+        assert cfg.task_fallbacks == {
+            task: 'gemini-4-hydrogen' for task in ('post', 'post_optimize', 'slack')
+        }
         plans = FallbackStrategy(cfg).build_attempt_plan(MODEL)
         assert plans and all(p.provider.provider_id == 'openai-official' and p.model.real_model == MODEL for p in plans)
     phases = ModelConfig(str(ROOT / 'config/translation_models.yaml'))

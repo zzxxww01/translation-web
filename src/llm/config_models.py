@@ -115,5 +115,5 @@ class LLMConfig:
     providers: Dict[str, ProviderConfig]
     fallback_rules: Dict[str, Any]
     task_defaults: Dict[str, str]
-    # 任务用默认模型且整条故障转移都失败时，再整体重试一次的模型（用户显式选模型时不用）
+    # 任务默认模型首次遇到可重试错误时切换的模型，手选模型不使用。
     task_fallbacks: Dict[str, str] = field(default_factory=dict)
