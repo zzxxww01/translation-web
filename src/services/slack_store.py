@@ -35,7 +35,7 @@ CREATE INDEX IF NOT EXISTS idx_thread ON messages (channel_id, thread_ts, ts_num
 CREATE INDEX IF NOT EXISTS idx_visible_replies ON messages (channel_id, thread_ts, ts)
     WHERE deleted=0 AND ts!=thread_ts;
 
--- Only the configured editorial channels have a cursor. Changes and invalidation
+-- Every authorized channel has its own cursor. Changes and invalidation
 -- commit atomically, including bulk history repair and soft deletion.
 CREATE TABLE IF NOT EXISTS social_channels (cid TEXT PRIMARY KEY, mode TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS social_topics (
@@ -51,15 +51,25 @@ BEGIN
     INSERT INTO social_topics(cid,root) VALUES(NEW.channel_id,coalesce(nullif(NEW.thread_ts,''),NEW.ts))
     ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1;
 END;
-CREATE TRIGGER IF NOT EXISTS social_update AFTER UPDATE OF raw,deleted,thread_ts ON messages
-WHEN (OLD.deleted!=NEW.deleted OR OLD.raw!=NEW.raw OR OLD.thread_ts IS NOT NEW.thread_ts)
- AND EXISTS (SELECT 1 FROM social_channels WHERE cid=NEW.channel_id)
+-- Slack regenerates block_id on refresh. Keep the full cache up to date without
+-- invalidating decisions on layout, reactions or read position. Replace the old
+-- trigger atomically without resetting existing topic revisions or approvals.
+BEGIN IMMEDIATE;
+DROP TRIGGER IF EXISTS social_update;
+CREATE TRIGGER IF NOT EXISTS social_update_v2 AFTER UPDATE OF raw,deleted,thread_ts ON messages
+WHEN EXISTS (SELECT 1 FROM social_channels WHERE cid=NEW.channel_id)
+ AND (OLD.deleted!=NEW.deleted OR OLD.thread_ts IS NOT NEW.thread_ts OR
+      (OLD.raw!=NEW.raw AND
+       json_extract(OLD.raw,'$.user','$.text','$.edited.ts','$.reply_count','$.latest_reply','$.files','$.attachments')
+       IS NOT
+       json_extract(NEW.raw,'$.user','$.text','$.edited.ts','$.reply_count','$.latest_reply','$.files','$.attachments')))
 BEGIN
     INSERT INTO social_topics(cid,root) VALUES(NEW.channel_id,coalesce(nullif(NEW.thread_ts,''),NEW.ts))
     ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1;
     UPDATE social_topics SET rev=rev+1 WHERE cid=OLD.channel_id AND root=coalesce(nullif(OLD.thread_ts,''),OLD.ts)
         AND root!=coalesce(nullif(NEW.thread_ts,''),NEW.ts);
 END;
+COMMIT;
 CREATE TRIGGER IF NOT EXISTS social_delete AFTER DELETE ON messages
 BEGIN
     UPDATE social_topics SET rev=rev+1 WHERE cid=OLD.channel_id AND root=coalesce(nullif(OLD.thread_ts,''),OLD.ts);
