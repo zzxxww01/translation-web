@@ -107,7 +107,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     ? tasks.filter(
         t =>
           batch.ids.has(t.id) &&
-          (!batch.type || batch.type === taskType(t)) &&
+           (!batch.type || batch.type === taskType(t) || batch.type === t.topic) &&
           // A background update can turn a queued final into a decision while the current draft is open.
           (!batch.finalsOnly || t.id === selection || groupOf(t) === 'ready'),
       )

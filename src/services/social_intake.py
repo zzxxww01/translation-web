@@ -50,11 +50,11 @@ OFFICIAL = re.compile(
     r"https?://(?:www\.|mobile\.)?(?:twitter|x)\.com/(?:semianalysis_?|semi_analysis)/status/(\d+)", re.I
 )
 PERMALINK = re.compile(
-    r"https://[\w-]+\.slack\.com/archives/([A-Z0-9]+)/p(\d{16})(?:\?thread_ts=(\d+\.\d+))?", re.I
+    r"https://(?:[\w-]+\.)+slack\.com/archives/([A-Z0-9]+)/p(\d{16})(?:\?thread_ts=(\d+\.\d+))?", re.I
 )
 RECEIPT = re.compile(
     r"(?:(?:already |have |just |i |we )*(?:poa?sted|published|sent)(?: it)?(?: on| in| to)?\s*(?:xhs|wechat|rednote|xiaohongshu)\b)|"
-    r"发过了|已发(?:布)?到|小红书已发|微信已发|https?://(?:www\.)?(?:xiaohongshu\.com/(?:explore|discovery)|xhslink\.com/)",
+    r"发过了|已发(?:布)?到|小红书已发|微信已发|https?://(?:www\.)?(?:xiaohongshu\.com/(?:explore|discovery)|xhslink\.com/|rednote\.com/(?:explore/|discovery/|m/))",
     re.I,
 )
 REPLY = re.compile(

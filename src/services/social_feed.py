@@ -11,7 +11,7 @@ import subprocess
 from urllib.parse import urlencode
 
 from src.core.file_utils import write_json_atomic
-from src.services import proof_state, review_actions, social_intake as gate
+from src.services import proof_state, review_actions, social_editor, social_intake as gate
 from src.services.post_drafts import sent_view, slack_draft_id
 from src.services.slack_inbox import TS_RE
 
@@ -61,11 +61,11 @@ def screen_text(inbox, folder, c, raw, fid):
     return text
 
 
-def bind_screens(inbox, folder, c, raw, decision):
+def bind_screens(inbox, folder, c, raw, decision, origin=None):
     """A single late message can re-open multiple older sources, never the stale parent draft."""
     for fid in decision.get("screens", []):
         try:
-            txt = screen_text(inbox, folder, c, raw, fid)
+            txt = screen_text(inbox, folder, origin or c, raw, fid)
             # Screenshots often end with a second, unrelated link preview. Keep
             # subject words from the first lines even if the footer has longer words.
             lead = [
@@ -93,7 +93,7 @@ def bind_screens(inbox, folder, c, raw, decision):
             log.warning("Social image not matched (%s)", type(exc).__name__)
 
 
-def inspect(inbox, folder, c, t, owner, config):
+def inspect(inbox, folder, c, t, owner, config, profile=None):
     raw = inbox.db.thread(c, t)
     if not raw or raw[0]["ts"] != t:
         return {"state": "missing"}
@@ -101,32 +101,67 @@ def inspect(inbox, folder, c, t, owner, config):
     if decision["state"] == "link" and decision.get("screens"):
         bind_screens(inbox, folder, c, raw, decision)
     # Pre-reviewed historical material is bound to its exact evidence. Never apply it to an edit.
-    note = config.get("reviewed", {}).get(t, {})
+    profile = profile or {}
+    note = profile.get("reviewed", {}).get(t) or config.get("reviewed", {}).get(t, {})
     if (
         note
         and decision.get("signature") == note.get("signature")
-        and decision["state"] not in ("gap", "hold", "sent")
+        and decision["state"] not in ("gap", "hold", "sent", "preview")
     ):
         decision.update(
             {
                 k: note[k]
-                for k in ("state", "platform", "direct", "why", "parts", "asset", "refs", "backfill")
+                for k in (
+                    "state",
+                    "platform",
+                    "direct",
+                    "why",
+                    "parts",
+                    "asset",
+                    "refs",
+                    "backfill",
+                    "origin",
+                )
                 if k in note
             }
         )
+    elif profile.get("since"):
+        job = social_editor.proposal(raw, decision, owner, config, since=profile["since"])
+        if job:
+            return job
     if decision["state"] in ("noise", "wait", "context") and not decision.get("parts"):
         return {"state": decision["state"]}
     return decision
 
 
-def approved(db, c):
+def valid_origin(db, origin, request):
+    requirement = request.get("requires")
+    if not requirement:
+        return True
+    root, ts, sig = requirement
+    parent = db.message(origin, ts)
+    return bool(
+        parent
+        and db.social_current(origin, root)
+        and sig == gate.digest([parent.get("text"), [f["id"] for f in gate.files(parent)]])
+    )
+
+
+def approved(db, c, sources=()):
     entries = db.social_active(c)
     picks = {t: r for t, r in entries.items() if r["state"] == "go"}
-    for parent, request in sorted(entries.items(), key=lambda p: p[1].get("request", 0)):
-        if request["state"] != "link":
+    requests = [(c, t, r) for t, r in entries.items()]
+    requests.extend(
+        (source, t, r)
+        for source in sources
+        for t, r in db.social_active(source).items()
+        if r["state"] == "link"
+    )
+    for origin, parent, request in sorted(requests, key=lambda p: p[2].get("request", 0)):
+        if request["state"] != "link" or not valid_origin(db, origin, request):
             continue
         for cid, root in request["refs"]:
-            if cid != c or root == parent or not TS_RE.fullmatch(root):
+            if cid != c or (origin == c and root == parent) or not TS_RE.fullmatch(root):
                 continue
             source = db.social_current(c, root)
             if (
@@ -142,6 +177,7 @@ def approved(db, c):
                 state="go",
                 direct=True,
                 via=parent,
+                viaCid=origin,
                 viaSignature=request["signature"],
                 request=request["request"],
                 platform=request["platform"],
@@ -164,11 +200,12 @@ def latest(db, row):
     if not current or current.get("signature") != row["social"]["signature"]:
         return False
     if parent := row["social"].get("via"):
-        request = db.social_current(row["cid"], parent)
+        request = db.social_current(row["social"].get("viaCid", row["cid"]), parent)
         return bool(
             request
             and request.get("signature") == row["social"]["viaSignature"]
             and request["state"] == "link"
+            and valid_origin(db, row["social"].get("viaCid", row["cid"]), request)
         )
     return current["state"] == "go"
 
@@ -180,6 +217,12 @@ def messages(desk, row):
     result = []
     for m in raw:
         msg = desk.inbox.normalize_message(c, m)
+        if m["ts"] == info.get("card"):
+            from src.services.slack_inbox import parse_slack_text, segments_to_plain
+
+            card = social_editor.official_card(m)
+            msg["segments"] = parse_slack_text(card, desk.inbox.user_name)
+            msg["text"] = segments_to_plain(msg["segments"])
         msg["is_source"] = msg["ts"] in info.get("parts", [])
         msg["after_extraction"] = msg["ts"] in row.get("changed_parts", [])
         result.append(msg)
@@ -362,54 +405,130 @@ def explicit_requests(db, channels, me, requested, since):
     return active
 
 
+def sync_referrals(inbox, folder, source, c, me, rules, since):
+    db = inbox.db
+    for t, rev in db.social_changes(source, limit=-1, mode="referrals:" + c):
+        raw = db.thread(source, t)
+        result = None
+        if (
+            raw
+            and raw[0]["ts"] == t
+            and float(raw[-1]["ts"]) >= since
+            and (raw[0].get("reply_count") or 0) <= len(raw) - 1
+        ):
+            result = social_editor.referral(raw, me, rules, c)
+            if (
+                not result
+                and len(raw) == 1
+                and raw[0].get("user") == me
+                and social_editor.ACCEPT.search(raw[0].get("text") or "")
+            ):
+                # Flat channel messages can contain the acceptance separately. Do not
+                # infer a target when more than one recent request could match.
+                prev = db.messages_in([source], float(t) - 86400, limit=-1)
+                choices = [
+                    m
+                    for m in prev
+                    if float(m["ts"]) < float(t)
+                    and m.get("user") != me
+                    and (gate.PERMALINK.search(m.get("text") or "") or gate.files(m))
+                    and (
+                        f"<@{me}" in (m.get("text") or "")
+                        or any(
+                            a.casefold() in (m.get("text") or "").casefold()
+                            for a in rules.get("aliases", [])
+                            if a
+                        )
+                    )
+                ]
+                if len(choices) == 1:
+                    parent = choices[0]
+                    evidence = [m for m in prev if float(parent["ts"]) <= float(m["ts"]) <= float(t)]
+                    if not any(
+                        gate.HOLD.search(m.get("text") or "") or gate.RECEIPT.search(m.get("text") or "")
+                        for m in evidence
+                    ):
+                        result = social_editor.referral([parent, raw[0]], me, rules, c)
+                        if result:
+                            raw = [parent, raw[0]]
+                            result["requires"] = [
+                                parent.get("thread_ts") or parent["ts"],
+                                parent["ts"],
+                                gate.digest([parent.get("text"), [f["id"] for f in gate.files(parent)]]),
+                            ]
+            if result and result.get("screens"):
+                bind_screens(inbox, folder, c, raw, result, origin=source)
+            if not result:
+                # A named assignment can include its own source in a Chinese
+                # channel. Never treat every post in these channels as editorial.
+                d = gate.evaluate(raw, me, rules)
+                if d.get("direct") and d.get("parts") and not d.get("refs"):
+                    result = social_editor.proposal(raw, d, me, rules, since=since)
+        db.social_checked(source, t, rev, result or {"state": "noise"})
+
+
 def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
     """Only source changes enter the classifier. Human pauses and skips never need a model."""
     db = desk.inbox.db
     folder = desk.path / "social"
     rules = read(folder / "policy.json")
+    profiles = read(folder / "editor.json")
+    desk.referrals = set()
     me = desk.inbox.auth()["user_id"]
     for c in channels:
         config = rules.get(c, {})
+        profile = profiles.get(c, {})
+        sources = (set(profile.get("channels", ())) & allowed.keys()) - channels
+        desk.referrals.update(sources)
+        for source in sources:
+            sync_referrals(desk.inbox, folder, source, c, me, config, profile["since"])
+        if profile.get("reviewed"):
+            db.seed_topics(c, {profile["batch"]: list(profile["reviewed"])})
         for t, rev in db.social_changes(c, limit=-1, mode="social:" + gate.digest([me, config])):
             if not TS_RE.fullmatch(t):
                 db.social_checked(c, t, rev, {"state": "missing"})
                 continue
             try:
-                result = inspect(desk.inbox, folder, c, t, me, config)
+                result = inspect(desk.inbox, folder, c, t, me, config, profile)
                 db.social_checked(c, t, rev, result)
             except Exception as exc:
                 log.warning("Social evidence unavailable (%s)", type(exc).__name__)
-        selected = dict(approved(db, c))
-        with desk.lock:
-            prior = {r["ts"]: r for r in desk.rows.values() if r["cid"] == c}
-        for t, old in prior.items():
-            if t not in selected:
-                status = (db.social_current(c, t) or {}).get("state")
-                reasons = {
-                    "preview": "已有编辑预览，等待新要求",
-                    "hold": "讨论要求暂缓，等待更新",
-                    "sent": "已有中文发布记录",
-                    "context": "仅作选题参考",
-                    "noise": "仅作讨论参考",
-                }
-                _park(desk, old["id"], reasons.get(status, "等正式发布或补齐素材"))
-        for t, item in selected.items():
-            if busy and busy(c, t):
-                continue
-            key = gate.digest([c, t])
-            doc = desk.drafts.get(slack_draft_id(c, t)) or {}
-            with desk.ws.lock:
-                paused = any(
-                    [c, t] in p["threads"] and p["hold"] for p in desk.ws.data["projects"].values()
-                )
-            if (
-                paused
-                or f"{c}:{t}" in skipped
-                or sent_view(doc)["sent"]
-                or doc.get("status") in ("completed", "done")
-            ):
-                _park(desk, key, "已暂停、已处理或手动跳过")
-                continue
-            if not (mentions if item["direct"] else proactive):
-                continue
-            _admit(desk, allowed, c, t, item, folder, doc)
+        reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive)
+        for source in sources:
+            reconcile(desk, allowed, source, (), folder, skipped, busy, mentions, False)
+
+
+def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive):
+    db = desk.inbox.db
+    selected = dict(approved(db, c, sources))
+    with desk.lock:
+        prior = {r["ts"]: r for r in desk.rows.values() if r["cid"] == c}
+    for t, old in prior.items():
+        if t not in selected:
+            status = (db.social_current(c, t) or {}).get("state")
+            reasons = {
+                "preview": "已有编辑预览，等待新要求",
+                "hold": "讨论要求暂缓，等待更新",
+                "sent": "已有中文发布记录",
+                "context": "仅作选题参考",
+                "noise": "仅作讨论参考",
+            }
+            _park(desk, old["id"], reasons.get(status, "等正式发布或补齐素材"))
+    for t, item in selected.items():
+        if busy and busy(c, t):
+            continue
+        key = gate.digest([c, t])
+        doc = desk.drafts.get(slack_draft_id(c, t)) or {}
+        with desk.ws.lock:
+            paused = any([c, t] in p["threads"] and p["hold"] for p in desk.ws.data["projects"].values())
+        if (
+            paused
+            or f"{c}:{t}" in skipped
+            or sent_view(doc)["sent"]
+            or doc.get("status") in ("completed", "done")
+        ):
+            _park(desk, key, "已暂停、已处理或手动跳过")
+            continue
+        if not (mentions if item["direct"] else proactive):
+            continue
+        _admit(desk, allowed, c, t, item, folder, doc)

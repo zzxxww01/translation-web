@@ -36,6 +36,7 @@ export interface ReviewSummary {
   backfill?: boolean;
   asset?: string;
   assetUrl?: string;
+  topic?: string;
   due?: number;
   postedAt?: number;
   warnings?: string[];

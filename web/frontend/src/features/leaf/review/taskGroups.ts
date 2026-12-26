@@ -179,6 +179,7 @@ export function matches(t: Task, text: string) {
       t.who,
       t.channel,
       t.platform,
+      t.topic,
       t.selection,
       t.kind,
       taskType(t),

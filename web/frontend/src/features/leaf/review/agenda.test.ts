@@ -22,6 +22,11 @@ const make = (id: string, props: Partial<ReviewSummary> = {}): ReviewSummary => 
 });
 
 describe('task agenda', () => {
+  it('finds an editorial topic without changing the post format or queue order', () => {
+    const item = make('chip', { state: 'ready', selection: '已公开', topic: '芯片与供应链', taskType: '图文帖' });
+    expect(matches(item, '芯片与供应链')).toBe(true);
+    expect(matches(item, '图文帖')).toBe(true);
+  });
   it('keeps released assignments before proactive picks of the same type and searches reasons', () => {
     const a = make('first', { state: 'ready', taskType: '视频配文', direct: true, selection: '指定竖版', platform: '小红书' });
     const b = make('second', { state: 'ready', taskType: '图文帖', direct: true, selection: '有新要求' });
