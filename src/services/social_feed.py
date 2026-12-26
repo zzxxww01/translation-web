@@ -194,6 +194,14 @@ def _park(desk, key, note):
         desk._save(r, blocked=True, parked=note, stop=note, reason=note, progress="后台跟进中")
 
 
+def asset_url(file):
+    """Slack permalinks keep large media in Slack and enforce its own access controls."""
+    url = file.get("permalink") or ""
+    fid = re.escape(file["id"])
+    pattern = rf"https://[a-zA-Z0-9-]+\.slack\.com/files/[A-Z0-9]+/{fid}(?:/[^/?#\\\s]+)?"
+    return url if re.fullmatch(pattern, url) else ""
+
+
 def _admit(desk, allowed, c, t, info, folder, doc):
     key = gate.digest([c, t])
     with desk.lock:
@@ -229,10 +237,12 @@ def _admit(desk, allowed, c, t, info, folder, doc):
     if not raw or raw[0]["ts"] != t:
         return
     msg = desk.inbox.normalize_message(c, raw[0])
+    permalink = ""
     if fid := info.get("asset"):
         for m in raw:
-            if any(f["id"] == fid for f in gate.files(m)):
+            if file := next((f for f in gate.files(m) if f["id"] == fid), None):
                 desk.inbox.normalize_message(c, m)
+                permalink = asset_url(file)
                 break
     why = info["platform"] + " · " + info["why"]
     updated = max(info["request"], info["evidence"], float(t))
@@ -249,6 +259,7 @@ def _admit(desk, allowed, c, t, info, folder, doc):
         due=0,
         brief=why,
         social=info,
+        assetUrl=permalink,
         fingerprint=gate.digest([c, t, info]),
         blocked=False,
         parked="",

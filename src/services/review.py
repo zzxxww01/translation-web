@@ -68,7 +68,7 @@ def _summary(r):
     }
     if s := r.get("social"):
         summary.update(platform=s["platform"], selection=s["why"], backfill=s.get("backfill",False),
-                       asset=s.get("asset",""), requestUrl="/slack?"+urlencode(
+                       asset=s.get("asset",""), assetUrl=r.get("assetUrl",""), requestUrl="/slack?"+urlencode(
                            dict(tc=r["cid"], t=s["via"])) if s.get("via") else "")
     return summary
 

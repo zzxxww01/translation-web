@@ -266,3 +266,16 @@ def test_other_conversations_only_act_on_explicit_requests_and_process_once(tmp_
     assert not explicit_requests(db, [C], M, _requested, 0)
     assert len(db.social_changes(C)) == 1
     db.close()
+
+
+def test_large_asset_uses_only_its_own_slack_permalink():
+    from src.services.social_feed import asset_url
+    fid = "F12345678"
+    url = "https://team.slack.com/files/U12345678/" + fid + "/clip.mp4"
+    def link(value):
+        return asset_url({"id":fid, "permalink":value, "size":50000000})
+    assert link(url) == url
+    assert not link(url.replace("team.slack.com", "team.slack.com.untrusted.example"))
+    assert not link(url.replace(fid,"F76543210"))
+    assert not link(url + "?secret=123")
+    assert not link(url.replace("https://","http://"))
