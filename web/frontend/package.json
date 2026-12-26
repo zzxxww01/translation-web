@@ -69,6 +69,8 @@
   "overrides": {
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.10"
-    }
+    },
+    "domutils": "4.1.2",
+    "parse5": "8.1.1"
   }
 }

@@ -16,6 +16,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      // Juice still uses cheerio-select 2, which expects domutils to re-export isTag.
+      'domutils': path.resolve(__dirname, './compat/domutils.js'),
+      'domutils-v4': createRequire(import.meta.url).resolve('domutils'),
     },
   },
   test: {
