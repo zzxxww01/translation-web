@@ -14,7 +14,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { groupOf, titles } from './taskGroups';
+import { groupOf, titles, taskType } from './taskGroups';
 import { SlackMark } from './Artwork';
 import { EditSummary } from './EditSummary';
 import { Difference, Rewrite, RewriteActions, RewritePreview } from './Rewrite';
@@ -209,6 +209,7 @@ export function Reader({
                 <Icon />
                 {status}
               </span>
+              <span>{taskType(item)}</span>
               <SlackMark />
               <span className="source">{item.channel ? '# ' + item.channel : 'Slack'}</span>
               {item.who && <span>{item.who}</span>}

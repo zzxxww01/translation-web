@@ -2,6 +2,14 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Archive,
+  Files,
+  FileText,
+  Image,
+  MessagesSquare,
+  Repeat2,
+  Video,
+  AudioLines,
+  Newspaper,
   ArrowRight,
   AtSign,
   BookOpenCheck,
@@ -22,6 +30,8 @@ import {
 } from 'lucide-react';
 import {
   actionable,
+  byType,
+  taskType,
   actionLabel,
   groupOf,
   groups,
@@ -34,6 +44,12 @@ import {
 } from './taskGroups';
 import { displayTime, type ReviewBoard, type ReviewSummary as Task } from './api';
 import { SlackMark } from './Artwork';
+
+const typeIcons: Record<string, LucideIcon> = {
+  图文帖: Image, 文字帖: FileText, 长文翻译: Newspaper, 转发配文: Repeat2, 回复文案: MessagesSquare,
+  视频配文: Video, 音频配文: AudioLines,
+};
+export type ReviewBatch = { ids: Set<string>; type: string };
 
 const icons: Record<Group, LucideIcon> = {
   ready: BookOpenCheck,
@@ -59,7 +75,7 @@ type Props = {
   board: ReviewBoard;
   tasks: Task[];
   active: boolean;
-  open: (item: Task, batch?: Set<string>) => void;
+  open: (item: Task, batch?: ReviewBatch) => void;
   refresh: () => void;
   scope: () => void;
   fetching: boolean;
@@ -94,7 +110,7 @@ function Row({ task: t, index, open }: { task: Task; index: number; open: Props[
                 {displayTime(when || t.updated)}
               </time>
               <span>
-                {t.kind}
+                {taskType(t)}
                 {t.chars > 0 && ' · ' + t.chars + ' 字'}
               </span>
               {t.manual && <span>保留手改</span>}
@@ -172,6 +188,7 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
   const [category, setCategory] = useState<Filter>('mine');
   const [query, setQuery] = useState('');
   const filter = query.trim() ? 'all' : category;
+  const [selectedType, setType] = useState('');
   const [direct, setDirect] = useState(false);
   const [issue, setIssue] = useState('');
   const [collapsed, collapse] = useState<Group[]>([]);
@@ -189,9 +206,11 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
         ?.focus({ preventScroll: true });
   }, [active]);
   if (!active) return null;
-  const mine = tasks.filter(actionable);
-
-  const count = (key: Group) => tasks.filter((t) => groupOf(t) === key).length;
+  // Stage counts follow the chosen type. Type counts follow the current stage and search.
+  const inType = (t: Task) => !selectedType || taskType(t) === selectedType;
+  const inScope = tasks.filter(inType);
+  const mine = inScope.filter(actionable);
+  const count = (key: Group) => inScope.filter((t) => groupOf(t) === key).length;
   const checks = tasks.filter((t) => groupOf(t) === 'check');
   const tags = Array.from(new Set(checks.flatMap(issues)));
   const candidates = tasks.filter(
@@ -200,8 +219,11 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
       (!issue || issues(t).includes(issue)) &&
       matches(t, query),
   );
-  const mentioned = candidates.filter((t) => t.direct);
-  const matched = direct ? mentioned : candidates;
+  const available = direct ? candidates.filter(t => t.direct) : candidates;
+  const typeGroups = byType(available);
+  if (selectedType && !typeGroups.has(selectedType)) typeGroups.set(selectedType, []);
+  const mentioned = candidates.filter(t => inType(t) && t.direct);
+  const matched = available.filter(inType);
   const start = matched.find(actionable);
   const resetScroll = () => {
     if (scroller.current) scroller.current.scrollTop = 0;
@@ -214,6 +236,11 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
     collapse([]);
     resetScroll();
   }
+  function chooseType(value: string) {
+    setType(value);
+    collapse([]);
+    resetScroll();
+  }
   function select(key: Filter, tag = '') {
     setCategory(key);
     applyFilters('', tag);
@@ -221,8 +248,8 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
   function enter(t: Task) {
     position.current = scroller.current?.scrollTop ?? 0;
     lastTask.current = t.id;
-    const narrowing = (filter !== 'all' && filter !== 'mine') || direct || !!query.trim();
-    open(t, narrowing ? new Set(matched.map((row) => row.id)) : undefined);
+    const narrowing = selectedType || (filter !== 'all' && filter !== 'mine') || direct || !!query.trim();
+    open(t, narrowing ? { ids: new Set(matched.map(row => row.id)), type: selectedType } : undefined);
   }
   function nav(key: Filter, label: string, total: number, Icon: LucideIcon) {
     return (
@@ -261,9 +288,30 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
       <aside className="ag-rail">
         <nav aria-label="任务分类">
           {nav('mine', '我的待办', mine.length, ListFilter)}
-          {nav('all', '全部任务', tasks.length, Inbox)}
+          {nav('all', '全部任务', inScope.length, Inbox)}
           {mine.length > 0 && <h2>需要你处理</h2>}
           {groups.slice(0, 3).map((key) => count(key) > 0 && nav(key, titles[key], count(key), icons[key]))}
+          {typeGroups.size > 0 && (
+            <div className="ag-types">
+              <h2>任务类型</h2>
+              {Array.from(typeGroups, ([type, rows]) => {
+                const TypeIcon = typeIcons[type] ?? FileText;
+                return (
+                  <button
+                    key={type}
+                    className="ag-nav"
+                    data-type={type}
+                    aria-pressed={selectedType === type}
+                    onClick={() => chooseType(type === selectedType ? '' : type)}
+                  >
+                    <TypeIcon />
+                    {type}
+                    <b>{rows.length}</b>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <h2>进度与记录</h2>
           {groups
             .slice(3)
@@ -292,7 +340,7 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
             <strong>{board.enabled ? 'Slack 数据范围' : '连接 Slack'}</strong>
             <small>
               {board.enabled
-                ? sync.history_complete + ' 个会话 · ' + sync.threads_complete + ' 条讨论'
+                ? sync.history_complete + ' 会话 · ' + sync.threads_complete + ' 讨论串'
                 : '配置读取范围'}
             </small>
           </span>
@@ -311,7 +359,7 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
                 onChange={(e) => select(e.target.value as Filter)}
               >
                 <option value="mine">我的待办 · {mine.length}</option>
-                <option value="all">全部任务 · {tasks.length}</option>
+                <option value="all">全部任务 · {inScope.length}</option>
                 {groups.map((key) => (
                   <option key={key} value={key}>
                     {titles[key]} · {count(key)}
@@ -346,7 +394,7 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
             <input
               value={query}
               aria-label="搜索全部任务"
-              placeholder="搜索全部任务"
+              placeholder="搜索任务"
               onChange={(e) => applyFilters(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape' && query) applyFilters('');
@@ -358,6 +406,21 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
               </button>
             )}
           </div>
+          <label className="ag-type-select" data-active={!!selectedType}>
+            <Files />
+            <span>{selectedType || '任务类型'}</span>
+            <ChevronDown />
+            <select
+              aria-label="筛选任务类型"
+              value={selectedType}
+              onChange={e => chooseType(e.target.value)}
+            >
+              <option value="">全部类型 · {available.length}</option>
+              {Array.from(typeGroups, ([type, rows]) => (
+                <option key={type} value={type}>{type} · {rows.length}</option>
+              ))}
+            </select>
+          </label>
           <button
             className="ag-direct"
             aria-pressed={direct}
@@ -428,13 +491,32 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
                     <span>{cues[key]}</span>
                   </button>
                 </h2>
-                {!folded && (
-                  <ol>
+                {!folded && (actionable(list[0]) && !selectedType ? (
+                  Array.from(byType(list), ([type, rows]) => {
+                    const TypeIcon = typeIcons[type] ?? FileText;
+                    const offset = matched.indexOf(rows[0]);
+                    return (
+                      <div key={type} className="ag-subgroup">
+                        <h3>
+                          <button onClick={() => chooseType(type)} title={'只看' + type}>
+                            <TypeIcon /> {type} <span>{rows.length} 篇</span>
+                          </button>
+                        </h3>
+                        <ol start={offset + 1}>
+                          {rows.map((t, i) => (
+                            <Row key={t.id} task={t} index={offset + i + 1} open={enter} />
+                          ))}
+                        </ol>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <ol start={first + 1}>
                     {list.map((t, i) => (
                       <Row key={t.id} task={t} index={first + i + 1} open={enter} />
                     ))}
                   </ol>
-                )}
+                ))}
               </section>
             );
           })}
@@ -444,6 +526,8 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
               <h2>
                 {!board.enabled
                   ? '连接 Slack 开始翻译'
+                  : selectedType
+                    ? '当前范围没有' + selectedType
                   : emptyInbox
                     ? '暂时没有待办'
                     : tasks.length
@@ -454,6 +538,8 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
                 <Link to="/slack" className="linkbtn">
                   前往 Slack <ArrowRight />
                 </Link>
+              ) : selectedType ? (
+                <button className="sub" onClick={() => chooseType('')}>查看全部类型</button>
               ) : emptyInbox || tasks.length ? (
                 <button className="sub" onClick={() => select('all')}>
                   查看全部任务

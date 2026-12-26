@@ -24,9 +24,22 @@ export function groupOf(t: Task): Group {
   return t.state;
 }
 
-export const actionable = (t: Task) => ['ready', 'check', 'compare'].includes(groupOf(t));
+const actionableGroup = (group: Group) => ['ready', 'check', 'compare'].includes(group);
+export const actionable = (t: Task) => actionableGroup(groupOf(t));
+export const taskType = (row: Task) => row.taskType?.trim() || row.kind.trim() || '其他';
+
+export function byType(items: Task[]) {
+  const buckets = new Map<string, Task[]>();
+  for (const row of items) {
+    const type = taskType(row);
+    if (!buckets.has(type)) buckets.set(type, []);
+    buckets.get(type)!.push(row);
+  }
+  return buckets;
+}
+
 export function orderedTasks(items: Task[]) {
-  return [...items].sort(
+  const sorted = [...items].sort(
     (a, b) =>
       groups.indexOf(groupOf(a)) - groups.indexOf(groupOf(b)) ||
       (actionable(a)
@@ -35,6 +48,11 @@ export function orderedTasks(items: Task[]) {
       (b.copied_at && b.state === 'done' ? b.copied_at : b.updated) -
         (a.copied_at && a.state === 'done' ? a.copied_at : a.updated),
   );
+  // Keep the most urgent batch first, and use the displayed order for automatic progression.
+  return groups.flatMap(group => {
+    const rows = sorted.filter(row => groupOf(row) === group);
+    return actionableGroup(group) ? [...byType(rows).values()].flat() : rows;
+  });
 }
 
 export function nextAction(ordered: Task[], id?: string) {
@@ -145,6 +163,7 @@ export function matches(t: Task, text: string) {
       t.who,
       t.channel,
       t.kind,
+      taskType(t),
       ...(t.proof
         ? [t.proof.note, t.proof.question, ...(t.proof.options ?? []), ...(t.proof.changes ?? [])]
         : [t.reason, t.progress, t.editor?.focus, ...(t.warnings ?? []), ...(t.editor?.findings ?? [])]),
