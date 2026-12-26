@@ -47,6 +47,20 @@ def test_publication_requires_actual_proof_and_relevant_material():
     )
 
 
+def test_short_named_order_after_chinese_preview_reopens_the_same_source():
+    preview = m(2, "Chinese version", user=M, files=[{"id": "F1", "mimetype": "image/png"}])
+    raw = topic(m(1, f"poasted <@{M}> for china"), preview)
+    assert not propose(raw)
+    for body in (f"please post <@{M}>!", f"<@{M}> pls repost this", f"<@{M}> 帮我发一下"):
+        updated = [*raw, m(3, body, user="U123")]
+        job = propose(updated)
+        assert job and job["direct"] and job["proofs"][-1] == updated[-1]["ts"]
+        assert job["parts"] == [T]
+        assert not propose([*updated, m(4, "not ready, hold off")])
+    for body in (f"<@{M}> can we post?", f"please post <@U321>!", f"<@{M}> post after approval"):
+        assert not propose([*raw, m(3, body, user="U123")])
+
+
 def test_card_requires_authentic_url_no_fabricated_evidence():
     raw = [m(0, f"POASTED <@{M}> {URL}", attachments=[{"text": TEXT, "from_url": URL}])]
     proposal = propose(raw)

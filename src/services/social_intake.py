@@ -185,9 +185,21 @@ def evaluate(raw, me, policy):
             and re.search(r"\b(?:please |pls |could you |can you )?translate\b|请翻译", txt, re.I)
             and not re.search(r"\b(?:into|to|in) (?!chinese|mandarin|a post)\w+|译成英", txt, re.I)
         )
+        # A follow-up after a Chinese preview may just say "please post @owner!".
+        # Require an unambiguous order, never a question, schedule or group mention.
+        named_order = bool(
+            tag
+            and body.count("<@") == 1
+            and re.fullmatch(
+                r"(?:(?:please|pls|plz|kindly|can you|could you)\s+(?:please\s+)?(?:re)?(?:poa?st|publish|share)"
+                r"(?:\s+(?:this|it|these|them))?(?:\s+(?:now|asap))?|"
+                r"(?:请|麻烦|帮我|请帮我)(?:转发|发布|发)(?:一下|这条|这篇)?)\s*[!！.。]*",
+                txt,
+                re.I,
+            )
+        )
         ask = bool(
-            (china or translation)
-            and PUBLISH.search(txt)
+            (named_order or (china or translation) and PUBLISH.search(txt))
             and (
                 tag
                 or nearby
