@@ -47,10 +47,11 @@ def test_catalog_and_defaults(loader):
     for filename in ('llm_providers.yaml', 'llm_providers.yaml.example'):
         cfg = ConfigLoader(str(ROOT / 'config' / filename)).load()
         assert cfg.task_fallbacks == {
-            task: ['gemini-4-hydrogen', 'gpt-6.2-sol'] for task in ('post', 'post_optimize', 'slack', 'chat')
-        } | {'longform': ['gemini-4-neon', 'gpt-6.2-sol']}
-        plans = FallbackStrategy(cfg).build_attempt_plan(MODEL)
-        assert plans and all(p.provider.provider_id == 'openai-official' and p.model.real_model == MODEL for p in plans)
+            task: ['gemini-4-hydrogen', 'gpt-6.3-astra'] for task in ('post', 'post_optimize', 'slack', 'chat')
+        } | {'longform': ['gemini-4-neon', 'gpt-6.3-astra']}
+        for alias in (MODEL, 'gpt-6.2-sol', 'gpt-6.3-astra'):
+            plans = FallbackStrategy(cfg).build_attempt_plan(alias)
+            assert plans and all(p.provider.provider_id == 'openai-official' and p.model.real_model == alias for p in plans)
     phases = ModelConfig(str(ROOT / 'config/translation_models.yaml'))
     assert set(phases.get_available_models()) == {'gemini-4-neon', 'gemini-4-hydrogen'}
     for phase in ('phase0_prescan','phase1_draft','phase2_refine','phase3_review'):
@@ -132,7 +133,7 @@ def test_chatbot_web_search_uses_responses_api_and_returns_cited_sources(loader,
         calls.append((str(req.url), json.loads(req.content)))
         cite = {'type': 'url_citation', 'url': 'https://ft.com/a', 'title': 'FT', 'start_index': 0, 'end_index': 2}
         return httpx.Response(200, json={
-            'id': 'resp_1', 'object': 'response', 'created_at': 0, 'model': 'gpt-6.2-sol', 'status': status,
+            'id': 'resp_1', 'object': 'response', 'created_at': 0, 'model': 'gpt-6.3-astra', 'status': status,
             'output': [{'type': 'web_search_call', 'id': 'ws_1', 'status': 'completed', 'action': {'type': 'search', 'query': 'news'}},
                        {'type': 'message', 'id': 'msg_1', 'role': 'assistant', 'status': 'completed',
                         'content': [{'type': 'output_text', 'text': '新闻一', 'annotations': [cite, cite]}]}],
@@ -143,14 +144,14 @@ def test_chatbot_web_search_uses_responses_api_and_returns_cited_sources(loader,
     if status != 'completed':
         from src.llm.errors import LLMError
         with pytest.raises(LLMError, match="incomplete"):
-            generate_with_web_search('有什么新闻', 'gpt-6.2-sol', 30)
+            generate_with_web_search('有什么新闻', 'gpt-6.3-astra', 30)
         assert len(calls) == 1
         return
-    assert generate_with_web_search('有什么新闻', 'gpt-6.2-sol', 30) == {
+    assert generate_with_web_search('有什么新闻', 'gpt-6.3-astra', 30) == {
         'text': '新闻一', 'sources': [{'title': 'FT', 'url': 'https://ft.com/a'}]}
     url, body = calls[0]
     assert url == 'https://api.openai.com/v1/responses'
-    assert body['tools'] == [{'type': 'web_search'}] and body['store'] is False and body['model'] == 'gpt-6.2-sol'
+    assert body['tools'] == [{'type': 'web_search'}] and body['store'] is False and body['model'] == 'gpt-6.3-astra'
     # 中转模型没有搜索工具，也不为了搜索换成别的模型；不认识的别名不能搜
-    assert supports_web_search('gpt-6.2-sol') and not supports_web_search('no-such-model')
+    assert supports_web_search('gpt-6.3-astra') and not supports_web_search('no-such-model')
     assert generate_with_web_search('hi', 'qwen-plus', 30) is None

@@ -165,9 +165,9 @@ def chat_routes(monkeypatch, tmp_path):
 def test_chat_default_fallback_preserves_actual_model_and_sources(chat_routes, web_search):
     client, path, calls, errors = chat_routes
     response = client.post(path + "/messages", json={"content": "新闻", "web_search": web_search})
-    assert calls == [(m, web_search) for m in ("gemini-4-neon", "gemini-4-hydrogen", "gpt-6.2-sol")]
+    assert calls == [(m, web_search) for m in ("gemini-4-neon", "gemini-4-hydrogen", "gpt-6.3-astra")]
     reply = response.json()["messages"][-1]
-    assert reply["model"] == "gpt-6.2-sol"
+    assert reply["model"] == "gpt-6.3-astra"
     assert reply["content"] == ("联网回答" if web_search else "普通回答")
     assert reply.get("sources", []) == ([{"title": "FT", "url": "https://ft.com/a"}] if web_search else [])
     assert client.get(path).json()["messages"][-1] == reply
@@ -180,10 +180,10 @@ def test_chat_default_fallback_preserves_actual_model_and_sources(chat_routes, w
 
 def test_chat_exhausted_search_never_restarts_offline(chat_routes):
     client, path, calls, errors = chat_routes
-    errors["gpt-6.2-sol"] = LLMTimeoutError("timeout")
+    errors["gpt-6.3-astra"] = LLMTimeoutError("timeout")
     response = client.post(path + "/messages", json={"content": "新闻"})
     assert response.status_code == 503
-    assert calls == [(m, True) for m in ("gemini-4-neon", "gemini-4-hydrogen", "gpt-6.2-sol")]
+    assert calls == [(m, True) for m in ("gemini-4-neon", "gemini-4-hydrogen", "gpt-6.3-astra")]
     assert [m["content"] for m in client.get(path).json()["messages"]] == ["新闻"]
 
 

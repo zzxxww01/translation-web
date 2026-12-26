@@ -249,7 +249,7 @@ providers:
       visible: false
       real_model: gpt-6.1-sol
       name: GPT-6.1 Sol
-      description: 官方 OpenAI；Slack 任务的默认模型，其余任务仅显式选择时使用
+      description: 官方 OpenAI，保留用于历史项目和显式选择
       priority: 1
       supports_thinking: true
       fallback: false
@@ -260,7 +260,18 @@ providers:
       visible: false
       real_model: gpt-6.2-sol
       name: GPT-6.2 Sol
-      description: 官方 OpenAI；默认帖子和 Slack 任务的最后备用模型
+      description: 官方 OpenAI，保留用于历史项目和显式选择
+      priority: 1
+      supports_thinking: true
+      fallback: false
+      config:
+        max_tokens: 32768
+        timeout: 120
+    - alias: gpt-6.3-astra
+      visible: false
+      real_model: gpt-6.3-astra
+      name: GPT-6.3 Astra
+      description: 官方 OpenAI，两个 Gemini 模型均遇到可重试故障时使用
       priority: 1
       supports_thinking: true
       fallback: false
@@ -297,9 +308,9 @@ task_defaults:
   chat: gemini-4-neon
 # 默认任务遇到可重试故障时依次切换，三次尝试共享总时限。手选模型不切换。
 task_fallbacks:
-  post: [gemini-4-hydrogen, gpt-6.2-sol]
-  post_optimize: [gemini-4-hydrogen, gpt-6.2-sol]
-  slack: [gemini-4-hydrogen, gpt-6.2-sol]
-  chat: [gemini-4-hydrogen, gpt-6.2-sol]
+  post: [gemini-4-hydrogen, gpt-6.3-astra]
+  post_optimize: [gemini-4-hydrogen, gpt-6.3-astra]
+  slack: [gemini-4-hydrogen, gpt-6.3-astra]
+  chat: [gemini-4-hydrogen, gpt-6.3-astra]
   # 长文阶段首选 Neon 时，互换前两项，仍由 OpenAI 最后兜底。
-  longform: [gemini-4-neon, gpt-6.2-sol]
+  longform: [gemini-4-neon, gpt-6.3-astra]

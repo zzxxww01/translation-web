@@ -22,7 +22,7 @@ from src.llm.errors import (
 
 NEON = "gemini-4-neon"
 HYDROGEN = "gemini-4-hydrogen"
-OPENAI = "gpt-6.2-sol"
+OPENAI = "gpt-6.3-astra"
 
 
 @pytest.fixture
