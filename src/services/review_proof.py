@@ -40,7 +40,7 @@ _VERIFY = _RULES + """
 若建议的决定只是发布事项、无实质冲突或能自行确定，请忽略它。若有可修正的问题用 repair，note 给出精确修法。
 若已正确用 verified。若确有文本取舍需人工判断用 decision 并引用支持冲突的消息。不能把处理失败交给用户。
 facts 表示数值/单位/语义和标题事实无误，complete 表示无遗漏或擅自增补，current 表示符合最新有效正文，
-links 表示所有正文链接位置和内容正确。summary 一句话概括内容，note 指出具体校对结果，二者不要要求读者再检查。
+links 表示所有正文链接位置和内容正确。summary 一句话概括稿件主题，至多 55 字。note 用 45 字以内说明主要修正，不罗列数字或要求读者再检查。
 changes 最多列四处相比 before 的实质修正，无修改时留空。
 {"status":"verified 或 repair 或 decision","facts":true,"complete":true,"current":true,"links":true,
 "summary":"","note":"","changes":[],"evidence":[0],"question":"","options":[]}
@@ -136,8 +136,12 @@ def _decision(reply, messages):
 
 
 def _verified(row, source, body, title, reply, messages):
-    note = review_editor._line(reply.get("note"), 160)
-    summary = review_editor._line(reply.get("summary"), 150)
+    note = review_editor._line(reply.get("note"), 801)
+    summary = review_editor._line(reply.get("summary"), 301)
+    if len(note) > 800:
+        note = "已对照原文和讨论复核终稿。"
+    if len(summary) > 300:
+        summary = title
     if not re.search("[一-鿿]", note) or not re.search("[一-鿿]", summary):
         raise ValueError("缺少中文校对结论")
     change = (body, title, source) != (row["body"], row["title"], row["source"])

@@ -192,3 +192,23 @@ def test_old_permissions_and_unavailable_material_never_authorize_a_verified_cop
     unavailable = scan(o)
     assert unavailable["proof"]["status"] == "error"
     assert act(o, unavailable, "retry_proof")["state"] == "working"
+
+
+def test_legacy_proof_notes_never_end_in_half_a_quantity_or_mutate_the_record(office):
+    o = office
+    r = run(o)
+    clipped = "已" * 156 + "共 12"
+    assert len(clipped) == 160
+    o.desk._save(o.desk.rows[r["id"]], proof=dict(status="verified", note=clipped, canUndo=True),
+                 beforeProof={"body": "定稿", "title": "旧标题"})
+    public = scan(o)["proof"]
+    assert public["preferSummary"] and "标题" in public["note"] and "12" not in public["note"]
+    assert o.desk.detail(r["id"], o.allowed)["proof"] == public
+    assert o.desk.rows[r["id"]]["proof"]["note"] == clipped
+
+
+def test_new_proof_keeps_the_complete_explanation_in_history(monkeypatch):
+    note = "已对照最初的报价和更新后的说明。" * 11 + "实测容量为 12 吉瓦。"
+    ask(monkeypatch, suggestion(), verdict(note=note))
+    result = perform("Capacity is 12 GW.", "实测容量为 12 吉瓦。")
+    assert result["proof"]["note"] == note

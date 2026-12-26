@@ -63,7 +63,7 @@ def _draft(doc):
 
 def _summary(r):
     return {k: r[k] for k in SUMMARY} | actions.fields(r) | {
-        "proof": r.get("proof"), "chars": len(r["body"]), "postedAt": float(r["ts"]), "warnings": r["warnings"],
+        "proof": proof_state.public(r), "chars": len(r["body"]), "postedAt": float(r["ts"]), "warnings": r["warnings"],
         "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
     }
 

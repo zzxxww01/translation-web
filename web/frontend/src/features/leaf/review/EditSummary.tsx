@@ -1,21 +1,24 @@
 import { useState } from 'react';
 import { ChevronDown, MessageSquareQuote, Feather } from 'lucide-react';
 import type { ReviewItem } from './api';
+import { proofBrief } from './taskGroups';
 
 interface Props {
   item: ReviewItem;
   source: (index?: number) => void;
   busy: boolean;
   rewrite?: (instruction: string) => void;
+  disposition?: (op: 'ignore' | 'resolve') => void;
 }
 
-export function EditSummary({ item, source, busy, rewrite }: Props) {
+export function EditSummary({ item, source, busy, rewrite, disposition }: Props) {
   const [expanded, show] = useState(false);
   const { editor, thread } = item;
   const proof = !item.blocked && item.state !== 'ignored' ? item.proof : null;
   const deciding = proof?.status === 'decision' && item.state !== 'done';
+  const brief = proof && proofBrief(item);
   const summary = proof
-    ? proof.note || (proof.status === 'verified' ? '校对完成' : '')
+    ? brief?.summary || proof.note || (proof.status === 'verified' ? '校对完成' : '')
     : editor?.summary?.trim() || item.reason;
   const focus = item.blocked
     ? '原讨论有暂停要求或尚未核实，请先查看原讨论。'
@@ -31,7 +34,9 @@ export function EditSummary({ item, source, busy, rewrite }: Props) {
   const references = Array.from(new Set(editor?.evidence ?? [])).filter((index) => !!thread[index]);
   const more = Array.from(
     new Set(
-      proof ? [editor?.summary, ...(proof.changes ?? [])] : [...(editor?.findings ?? []), ...item.warnings],
+      proof
+        ? [editor?.summary.trim(), proof.note, ...(proof.changes ?? [])]
+        : [...(editor?.findings ?? []), ...item.warnings],
     ),
   ).filter((note) => note && note !== focus && note !== summary);
   if (!summary && !focus && !more.length) return null;
@@ -41,7 +46,8 @@ export function EditSummary({ item, source, busy, rewrite }: Props) {
       <div className="note-copy">
         {proof && (
           <strong className="proof-label">
-            {proof.status === 'decision' ? '待决定' : proof.status === 'error' ? '校对未完成' : '自动校对'}
+            {brief?.label ||
+              (proof.status === 'decision' ? '待决定' : proof.status === 'error' ? '校对未完成' : '自动校对')}
           </strong>
         )}
         {summary && <span>{summary}</span>}
@@ -68,7 +74,20 @@ export function EditSummary({ item, source, busy, rewrite }: Props) {
             {focus}
           </p>
         )}
-        {deciding && !!proof.options?.length && !item.revising && !item.hasRevision && (
+        {deciding && disposition && (
+          <>
+            <div className="proof-options">
+              <button disabled={busy} onClick={() => disposition('ignore')}>
+                从待办收起
+              </button>
+              <button disabled={busy} onClick={() => disposition('resolve')}>
+                保留稿件，进入审核
+              </button>
+            </div>
+            <small>只更新工作台，不更改 Slack，也不会自动复制。</small>
+          </>
+        )}
+        {deciding && !disposition && !!proof.options?.length && !item.revising && !item.hasRevision && (
           <div className="proof-options">
             {proof.options.map((choice, i) => {
               const instruction =

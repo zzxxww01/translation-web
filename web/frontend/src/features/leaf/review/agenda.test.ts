@@ -49,6 +49,20 @@ describe('task agenda', () => {
     expect(groupOf({ ...pending, blocked: true })).toBe('paused');
     expect(groupOf({ ...decision, hasRevision: true })).toBe('compare');
   });
+  it('labels the actual decision without surfacing checks that have already passed', () => {
+    const row = make('d', {
+      proof: {
+        status: 'decision',
+        note: '已确认标题、数字、链接与原文一致。',
+        question: '作者建议撤稿，要保留本稿吗？',
+        options: ['撤稿', '保留当前稿件'],
+      },
+    });
+    expect(issues(row)).toEqual(['稿件去留']);
+    expect(issues(make('e', { proof: { ...row.proof!, question: '该采用哪版译名？' } }))).toEqual([
+      '术语与表达',
+    ]);
+  });
   it('keeps status and editorial work separate, including stale flags', () => {
     const tasks = [
       make('ignored', { state: 'ignored', blocked: true }),

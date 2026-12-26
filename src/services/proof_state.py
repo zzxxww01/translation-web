@@ -10,6 +10,22 @@ def status(row):
     return (row.get("proof") or {}).get("status")
 
 
+def public(row):
+    """Older summaries were cut at 160 characters, sometimes halfway through a number."""
+    proof = row.get("proof")
+    if not proof or proof["status"] != "verified":
+        return proof
+    note = proof["note"]
+    if len(note) != 160 or note.endswith(("。", "！", "？", ".", "!", "?")):
+        return proof
+    # Only expose provable changes; never guess how the clipped sentence ended.
+    previous = row.get("beforeProof") or {}
+    changed = [name for key, name in (("title", "标题"), ("body", "正文"))
+               if key in previous and previous[key] != row[key]]
+    text = ("已修正" + "和".join(changed) + "，" if changed else "") + "已对照原文和讨论复核终稿。"
+    return dict(proof, note=text, preferSummary=True)
+
+
 def candidate(row):
     return (row["state"] in ("ready", "check") and not row["blocked"] and not row["failed"]
             and not row.get("proofSkip") and not row.get("revising") and not row.get("revision")

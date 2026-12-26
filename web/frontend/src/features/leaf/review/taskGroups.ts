@@ -53,9 +53,11 @@ const categories = [
 export function issues(t: Task): string[] {
   const text = (
     t.proof?.status === 'decision'
-      ? [t.proof.question, t.proof.note]
+      ? [t.proof.question || t.proof.note]
       : [t.reason, ...(t.warnings ?? []), ...(t.editor?.findings ?? [])]
   ).join(' ');
+  if (t.proof?.status === 'decision' && /撤稿|作废|取消发布|暂不发布|撤下本稿|稿件去留/.test(text))
+    return ['稿件去留'];
   const tags: string[] = categories.filter(([, re]) => re.test(text)).map(([name]) => name);
   if (t.extract || t.hasSource === false) tags.unshift('原文提取');
   return tags.length ? tags : ['内容与表述'];
@@ -80,12 +82,24 @@ export function actionLabel(t: Task) {
       return '查看记录';
   }
 }
+/** Keep long verification details out of the reading path without truncating them. */
+export function proofBrief(t: Task) {
+  const summary = t.editor?.summary?.trim();
+  if (
+    t.proof?.status !== 'verified' ||
+    !summary ||
+    (!t.proof.preferSummary && Array.from(t.proof.note.trim()).length <= 60)
+  )
+    return null;
+  return { summary, label: t.proof.canUndo ? '已自动修正' : '已校对' };
+}
+
 export function promptFor(t: Task) {
   const focus = t.editor?.focus?.trim();
   switch (groupOf(t)) {
     case 'ready':
       if (t.proof?.status === 'verified')
-        return t.proof.note || t.editor?.summary || '校对完成，请通读终稿并复制。';
+        return proofBrief(t)?.summary || t.proof.note || t.editor?.summary || '校对完成，请通读终稿并复制。';
       return (
         focus ||
         t.editor?.summary ||

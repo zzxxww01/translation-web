@@ -7,6 +7,7 @@ export interface Proof {
   options?: string[];
   changes?: string[];
   canUndo?: boolean;
+  preferSummary?: boolean;
 }
 
 export interface ReviewSummary {
