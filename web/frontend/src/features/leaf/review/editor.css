@@ -68,10 +68,6 @@
   margin-inline: -12px;
   scroll-margin-top: 74px;
 }
-.review-desk .revision-state {
-  color: var(--accent);
-  font-weight: 600;
-}
 .review-desk .tray-end .coverage,
 .review-desk .tray-end .linkbtn[aria-pressed='false'] {
   color: var(--muted);

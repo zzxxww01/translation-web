@@ -62,7 +62,10 @@ def _draft(doc):
 
 
 def _summary(r):
-    return {k: r[k] for k in SUMMARY} | {"chars": len(r["body"])} | actions.fields(r)
+    return {k: r[k] for k in SUMMARY} | actions.fields(r) | {
+        "chars": len(r["body"]), "postedAt": float(r["ts"]), "warnings": r["warnings"],
+        "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
+    }
 
 
 def _context(messages):

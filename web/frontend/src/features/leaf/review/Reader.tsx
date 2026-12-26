@@ -14,18 +14,11 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import { groupOf, titles } from './taskGroups';
 import { SlackMark } from './Artwork';
 import { EditSummary } from './EditSummary';
 import { Rewrite, RewriteActions, RewritePreview } from './Rewrite';
-import {
-  copyText,
-  displayTime,
-  tabNames,
-  type Draft,
-  type Format,
-  type ReviewItem,
-  type ReviewOp,
-} from './api';
+import { copyText, displayTime, type Draft, type Format, type ReviewItem, type ReviewOp } from './api';
 
 const views = { final: '译文', compare: '中英对照', stages: '润色记录' };
 const paragraphs = (s: string) => s.trim().split(/\r?\n\s*\r?\n/);
@@ -146,7 +139,7 @@ export function Reader({
     !item.revision &&
     (done || item.state === 'ready');
   const canRetry = !item.blocked && (item.state === 'ignored' || (check && (item.failed || !item.body)));
-  const status = check ? '需核对' : tabNames[item.state];
+  const status = titles[groupOf(item)];
   const Icon = check ? CircleAlert : done ? CheckCheck : item.state === 'ready' ? CircleCheck : Clock3;
   const title = done ? '再次复制' : '确认并复制';
   return (

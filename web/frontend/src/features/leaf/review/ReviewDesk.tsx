@@ -6,6 +6,8 @@ import { toast } from 'sonner';
 import { PageActions } from '@/components/layout/HeaderSlot';
 import { ApiErrorWrapper } from '@/shared/api/client';
 import { SlackMark } from './Artwork';
+import { Agenda } from './Agenda';
+import { orderedTasks, nextAction, groupOf, titles } from './taskGroups';
 import { Sidebar } from './Sidebar';
 import { Panels, type Modal } from './Panels';
 import { Reader } from './Reader';
@@ -15,17 +17,17 @@ import {
   CopyFailure,
   loadBoard,
   loadItem,
-  tabNames,
+  type ReviewSummary,
   updateItem,
   type Draft,
   type Format,
   type ReviewBoard,
   type ReviewItem,
   type ReviewOp,
-  type Tab,
 } from './api';
 import './review.css';
 import './editor.css';
+import './agenda.css';
 
 const detailKey = (id: string, version: string) => ['review-detail', id, version];
 const discard = () => window.confirm('还没保存的修改将被丢弃，确认离开？');
@@ -84,30 +86,25 @@ export function ReviewDesk() {
   return <Workspace board={board.data} fetching={board.isFetching} failed={board.isError} />;
 }
 
-type Selection = { tab: Tab; id?: string };
 type Editing = { original: ReviewItem; draft: Draft };
 
 function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: boolean; failed: boolean }) {
   const client = useQueryClient();
   const { items, sync, enabled } = board;
-  const [selection, select] = useState<Selection>(() => {
-    const tab =
-      (['ready', 'check', 'working', 'done'] as const).find((t) => items.some((i) => i.state === t)) ??
-      'ready';
-    return { tab, id: items.find((i) => i.state === tab)?.id };
-  });
+  const [selection, select] = useState<string>();
+  const [batch, setBatch] = useState<Set<string>>();
+  const tasks = orderedTasks(items);
   const [modal, show] = useState<Modal | null>(null);
-  const [mobileList, showList] = useState(false);
+
   const [editing, edit] = useState<Editing | null>(null);
   const [busy, wait] = useState(false);
   const [include, setInclude] = usePreference('leaf.review.includeTitle', false);
   const [autoNext, setAutoNext] = usePreference('leaf.review.autoNext', true);
   const format = include ? 'both' : 'body';
   const lock = useRef(false);
-  const current = items.find((i) => i.id === selection.id);
-  const tab = current?.state ?? selection.tab;
-  const rows = items.filter((i) => i.state === tab);
-  const selected = current ?? rows[0];
+  const selected = tasks.find((t) => t.id === selection);
+  const category = selected && groupOf(selected);
+  const rows = tasks.filter((t) => groupOf(t) === category);
   const detail = useQuery({
     queryKey: detailKey(selected?.id ?? '', selected?.version ?? ''),
     enabled: !!selected && !editing,
@@ -150,20 +147,15 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     edit(null);
     return true;
   };
-  const choose = (t: Tab, id?: string) => {
+  function choose(t?: ReviewSummary, scope?: Set<string>) {
     if (lock.current || !leaveEdit()) return;
-    select({ tab: t, id: id ?? items.find((x) => x.state === t)?.id });
-    showList(!id && !!window.matchMedia?.('(max-width: 830px)').matches);
-  };
-  const next =
-    rows.length > 1 ? rows[(rows.findIndex((i) => i.id === selected?.id) + 1) % rows.length] : null;
+    setBatch(scope ?? (t && batch?.has(t.id) ? batch : undefined));
+    select(t?.id);
+  }
+  const next = nextAction(batch ? tasks.filter((t) => batch.has(t.id)) : tasks, selection);
   function skip() {
-    const dest = next ?? items.find((i) => i.state === 'ready') ?? items.find((i) => i.state === 'done');
-    if (dest) choose(dest.state, dest.id);
-    else {
-      showList(true);
-      toast('已保留，稍后再核对');
-    }
+    choose(next);
+    if (!next) toast('已保留，稍后再核对');
   }
   async function store(updated: ReviewItem) {
     await client.cancelQueries({ queryKey: boardKey });
@@ -202,9 +194,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
       const updated = await updateItem(target, op, draft);
       await store(updated);
       edit(null);
-      showList(false);
-      if (op === 'ignore') select({ tab: 'check', id: next?.id });
-      else select({ tab: updated.state, id: updated.id });
+      select(op === 'ignore' ? next?.id : updated.id);
       if (op === 'rewrite') return; // The in-place status tracks the job, including early failures.
       toast.success(
         {
@@ -256,10 +246,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
         return;
       }
       await store(updated);
-      if (autoNext) {
-        const dest = next ?? items.find((i) => i.state === 'check');
-        select(dest ? { tab: dest.state, id: dest.id } : { tab: 'ready' });
-      } else select({ tab: updated.state, id: updated.id });
+      select(autoNext ? next?.id : updated.id);
       toast.success('已确认并复制' + (f === 'both' ? '标题和正文' : '正文'), {
         duration: 6500,
         id: 'review-copy',
@@ -282,7 +269,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
         e.isComposing ||
         e.repeat ||
         modal ||
-        mobileList ||
+        !selection ||
         busy ||
         document.querySelector('[role="dialog"],dialog[open]')
       )
@@ -300,9 +287,6 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
   });
-  const other = (['ready', 'check', 'working', 'done', 'ignored'] as const).find(
-    (k) => k !== tab && items.some((i) => i.state === k),
-  );
   return (
     <div className="review-desk workspace">
       <PageActions>
@@ -348,99 +332,86 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           </button>
         </div>
       )}
-      <div className={'dashboard ' + (mobileList ? 'showList' : '')}>
-        <Sidebar
-          board={board}
-          tab={tab}
-          selected={selected?.id}
-          choose={choose}
-          close={() => showList(false)}
-          busy={busy}
-          fetching={fetching}
-          scope={() => show({ type: 'scope' })}
-          refresh={refresh}
-        />
-        <section className="main">
-          <div className="mobile mbar">
-            <button className="linkbtn" onClick={() => showList(true)}>
-              <ChevronLeft />
-              译文列表 · {rows.length}
-            </button>
-            <small>
-              {tabNames[tab]} · {rows.findIndex((i) => i.id === selected?.id) + 1} / {rows.length}
-            </small>
-          </div>
-          {item ? (
-            <Reader
-              key={item.id}
-              item={item}
-              busy={busy}
-              edit={editing?.draft ?? null}
-              conflict={conflict}
-              setEdit={(draft) => edit(draft ? { original: item, draft } : null)}
-              cancelEdit={leaveEdit}
-              save={save}
-              source={(index) => show({ type: 'source', item, index })}
-              format={format}
-              setFormat={(f) => setInclude(f === 'both')}
-              copy={copy}
-              act={(op) => change(item, op)}
-              rewrite={(instruction) => change(item, 'rewrite', { instruction })}
-              skip={skip}
-              hasNext={!!next}
-              refresh={refresh}
-              autoNext={autoNext}
-            />
-          ) : selected ? (
-            <div className="empty">
-              {detail.isError ? (
-                <>
-                  <p>{detail.error.message}</p>
-                  <button className="sub" onClick={refresh}>
-                    重试
-                  </button>
-                </>
-              ) : (
-                <p>正在读取译稿…</p>
-              )}
+      <Agenda
+        tasks={tasks}
+        board={board}
+        active={!selection}
+        open={choose}
+        refresh={refresh}
+        fetching={fetching}
+        scope={() => show({ type: 'scope' })}
+      />
+      {selection && (
+        <div className="dashboard">
+          <Sidebar
+            tasks={tasks}
+            board={board}
+            selected={selection}
+            choose={choose}
+            busy={busy}
+            fetching={fetching}
+            scope={() => show({ type: 'scope' })}
+            refresh={refresh}
+          />
+          <section className="main">
+            <div className="mobile mbar">
+              <button className="linkbtn" onClick={() => choose()}>
+                <ChevronLeft />
+                全部任务
+              </button>
+              <small>
+                {category && titles[category]} · {rows.findIndex((i) => i.id === selected?.id) + 1} /{' '}
+                {rows.length}
+              </small>
             </div>
-          ) : (
-            <div className="empty">
-              <div className="sign">
-                <CheckCheck />
+            {item ? (
+              <Reader
+                key={item.id}
+                item={item}
+                busy={busy}
+                edit={editing?.draft ?? null}
+                conflict={conflict}
+                setEdit={(draft) => edit(draft ? { original: item, draft } : null)}
+                cancelEdit={leaveEdit}
+                save={save}
+                source={(index) => show({ type: 'source', item, index })}
+                format={format}
+                setFormat={(f) => setInclude(f === 'both')}
+                copy={copy}
+                act={(op) => change(item, op)}
+                rewrite={(instruction) => change(item, 'rewrite', { instruction })}
+                skip={skip}
+                hasNext={!!next}
+                refresh={refresh}
+                autoNext={autoNext}
+              />
+            ) : selected ? (
+              <div className="empty">
+                {detail.isError ? (
+                  <>
+                    <p>{detail.error.message}</p>
+                    <button className="sub" onClick={refresh}>
+                      重试
+                    </button>
+                  </>
+                ) : (
+                  <p>正在读取译稿…</p>
+                )}
               </div>
-              <h2>
-                {!enabled
-                  ? '连接 Slack 开始翻译'
-                  : tab === 'ready'
-                    ? '暂无待审核的译文'
-                    : '暂无' + tabNames[tab] + '的译文'}
-              </h2>
-              {!enabled ? (
-                <Link className="primary" to="/slack">
-                  前往 Slack
-                  <ArrowRight />
-                </Link>
-              ) : unsynced ? (
-                <button className="sub" onClick={() => show({ type: 'scope' })}>
-                  检查同步情况
+            ) : (
+              <div className="empty">
+                <div className="sign">
+                  <CheckCheck />
+                </div>
+                <h2>这篇译稿已不在任务列表中</h2>
+                <button className="sub" onClick={() => choose()}>
+                  返回全部任务
                 </button>
-              ) : (
-                <p>准备好的译文会自动出现在这里。</p>
-              )}
-              {other && (
-                <button
-                  className="sub"
-                  onClick={() => choose(other, items.find((i) => i.state === other)?.id)}
-                >
-                  查看{tabNames[other]}
-                  <ArrowRight />
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
       {modal && (
         <Panels
           key={modal.type}
