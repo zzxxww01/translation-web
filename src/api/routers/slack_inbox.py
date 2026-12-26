@@ -301,7 +301,7 @@ async def add_media_run(request: Request, channel_id: str, thread_ts: str, body:
 
 # ---------------------------------------------------------------- 设置（只存在翻译服务本地）
 
-# auto_translate_repost / repost_channels：「待搬运」清单（2026-12-15），频道里每个新帖都后台翻好
+# auto_translate_repost / repost_channels：仅对已确认的选题自动制作终稿。
 SETTINGS_DEFAULTS = {
     "auto_translate_mentions": True,
     "auto_translate_repost": True,

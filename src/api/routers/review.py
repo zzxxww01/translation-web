@@ -93,7 +93,8 @@ def _scan(desk, allowed):
     options = read_slack_settings()
     desk.scan(allowed, discover=options["auto_translate_mentions"],
               skipped=repost_queue.load_skips(post_drafts._skips_path()),
-              busy=post_drafts.slack_run_in_progress, repost=options["repost_channels"])
+              busy=post_drafts.slack_run_in_progress, repost=options["repost_channels"], select_social=True,
+              proactive=options["auto_translate_repost"])
     desk.retry_due(allowed)
 
 

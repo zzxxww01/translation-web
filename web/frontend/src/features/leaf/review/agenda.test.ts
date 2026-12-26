@@ -22,6 +22,14 @@ const make = (id: string, props: Partial<ReviewSummary> = {}): ReviewSummary => 
 });
 
 describe('task agenda', () => {
+  it('keeps released assignments before proactive picks of the same type and searches reasons', () => {
+    const a = make('first', { state: 'ready', taskType: '视频配文', direct: true, selection: '指定竖版', platform: '小红书' });
+    const b = make('second', { state: 'ready', taskType: '图文帖', direct: true, selection: '有新要求' });
+    const c = make('last', { state: 'ready', taskType: '视频配文', selection: '原帖已公开', updated: 30 });
+    expect(orderedTasks([a, b, c]).map(t => t.id)).toEqual(['first', 'second', 'last']);
+    expect(matches(a, '小红书')).toBe(true);
+    expect(promptFor(a)).toContain('指定竖版');
+  });
   it('only hands off decisions and final reviews, excluding pending and failed checks', () => {
     const pending = make('p', { state: 'ready', proof: { status: 'pending', note: '校对中' } });
     const retry = make('e', { proof: { status: 'error', note: '校对超时' } });

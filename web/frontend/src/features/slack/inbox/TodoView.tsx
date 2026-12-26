@@ -128,8 +128,8 @@ export function TodoView({ tabs, onOpen, onTranslate }: {
         <label className="mt-4 flex cursor-pointer items-center gap-3 rounded-xl border border-border-subtle bg-white/70 px-4 py-2.5">
           <Sparkles className="h-4 w-4 shrink-0 text-primary-500" />
           <span className="min-w-0 flex-1 text-sm text-text-primary">
-            有人在 thread 里 @我 时，自动把那个帖子翻好
-            <span className="block text-xs text-text-muted">自动找原文、翻译、起标题，翻好的会标「已自动翻好」</span>
+            优先处理 @我的发稿要求
+            <span className="block text-xs text-text-muted">确认要发后自动准备终稿。排期和暂缓消息会继续跟进。</span>
           </span>
           <button
             type="button"

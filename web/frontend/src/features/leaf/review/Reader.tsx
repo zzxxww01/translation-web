@@ -231,6 +231,13 @@ export function Reader({
             </button>
           </div>
           {!afterStory && note}
+          {item.selection && !item.blocked && <div className="row meta wrap">
+            <b>{item.platform}</b><span>{item.selection}</span>
+            {item.requestUrl && <a className="linkbtn" href={item.requestUrl} target="_blank" rel="noreferrer">转发要求 ↗</a>}
+            {item.asset && <a className="linkbtn" href={item.assetUrl || '/api/slack-inbox/files/' + encodeURIComponent(item.asset)} target="_blank" rel="noreferrer">
+              {item.assetUrl ? '在 Slack 打开指定素材' : '打开指定素材'} ↗
+            </a>}
+          </div>}
           {!!item.body && !proposed && (
             <div className="detailnav">
               {(Object.keys(views) as (keyof typeof views)[]).map((k) => (

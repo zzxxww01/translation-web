@@ -30,6 +30,7 @@ import {
 import {
   actionable,
   byType,
+  reviewLanes,
   taskType,
   actionLabel,
   groupOf,
@@ -81,7 +82,7 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
   const [expanded, toggle] = useState(false);
   const group = groupOf(t);
   const prompt = promptFor(t);
-  const brief = group === 'ready' && proofBrief(t);
+  const brief = group === 'ready' && !t.selection && proofBrief(t);
   const context = Array.from(
     new Set(
       t.proof
@@ -98,6 +99,7 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
             <strong>{t.title || '待提取标题'}</strong>
             <span className="ag-meta">
               {t.direct && <b>@我</b>}
+              {t.platform && <span>{t.platform}</span>}
               {showType && <span>{taskType(t)}</span>}
               {(t.who || t.channel) && (
                 <span className="ag-author" title={[t.who, t.channel && '#' + t.channel].filter(Boolean).join(' · ')}>
@@ -336,7 +338,8 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
             if (!list.length && !(key === 'check' && issue)) return null;
             const folded = collapsed.includes(key);
             const Icon = icons[key];
-            const grouped = key === 'ready' && !selectedType;
+            const editorial = key === 'ready' && list.some(t => t.selection);
+            const grouped = key === 'ready' && (!selectedType || editorial);
             return (
               <section key={key} className="ag-block" data-group={key} aria-label={titles[key]}>
                 <div className="ag-section-head">
@@ -375,17 +378,19 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
                   )}
                 </div>
                 {!folded && (grouped ? (
-                  Array.from(byType(list), ([type, rows]) => {
-                    const TypeIcon = typeIcons[type] ?? FileText;
+                  Array.from(reviewLanes(list), ([type, rows]) => {
+                    const TypeIcon = editorial ? (type === '点名优先' ? AtSign : type === '历史补稿' ? Archive : Sparkles) : typeIcons[type] ?? FileText;
                     return (
                       <div key={type} className="ag-subgroup">
                         <h3>
-                          <button onClick={() => chooseType(type)} title={'只看' + type}>
+                          {editorial ? <button onClick={() => open(rows[0], { ids: new Set(rows.map(r => r.id)), type: '', finalsOnly: true })} title={'连续审核' + type}>
+                            <TypeIcon /> {type} <span>{rows.length} 篇</span><ArrowRight />
+                          </button> : <button onClick={() => chooseType(type)} title={'只看' + type}>
                             <TypeIcon /> {type} <span>{rows.length} 篇</span>
-                          </button>
+                          </button>}
                         </h3>
                         <ul>
-                          {rows.map(t => <Row key={t.id} task={t} showType={false} open={enter} />)}
+                          {rows.map(t => <Row key={t.id} task={t} showType={editorial && !selectedType} open={enter} />)}
                         </ul>
                       </div>
                     );

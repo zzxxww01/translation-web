@@ -35,6 +35,36 @@ CREATE INDEX IF NOT EXISTS idx_thread ON messages (channel_id, thread_ts, ts_num
 CREATE INDEX IF NOT EXISTS idx_visible_replies ON messages (channel_id, thread_ts, ts)
     WHERE deleted=0 AND ts!=thread_ts;
 
+-- Only the configured editorial channels have a cursor. Changes and invalidation
+-- commit atomically, including bulk history repair and soft deletion.
+CREATE TABLE IF NOT EXISTS social_channels (cid TEXT PRIMARY KEY, mode TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS social_topics (
+    cid TEXT NOT NULL, root TEXT NOT NULL, rev INTEGER NOT NULL DEFAULT 1,
+    checked INTEGER NOT NULL DEFAULT 0, verdict TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (cid, root)
+);
+CREATE INDEX IF NOT EXISTS social_dirty ON social_topics(cid,root) WHERE checked!=rev;
+CREATE INDEX IF NOT EXISTS social_ready ON social_topics(cid,verdict);
+CREATE TRIGGER IF NOT EXISTS social_insert AFTER INSERT ON messages
+WHEN EXISTS (SELECT 1 FROM social_channels WHERE cid=NEW.channel_id)
+BEGIN
+    INSERT INTO social_topics(cid,root) VALUES(NEW.channel_id,coalesce(nullif(NEW.thread_ts,''),NEW.ts))
+    ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1;
+END;
+CREATE TRIGGER IF NOT EXISTS social_update AFTER UPDATE OF raw,deleted,thread_ts ON messages
+WHEN (OLD.deleted!=NEW.deleted OR OLD.raw!=NEW.raw OR OLD.thread_ts IS NOT NEW.thread_ts)
+ AND EXISTS (SELECT 1 FROM social_channels WHERE cid=NEW.channel_id)
+BEGIN
+    INSERT INTO social_topics(cid,root) VALUES(NEW.channel_id,coalesce(nullif(NEW.thread_ts,''),NEW.ts))
+    ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1;
+    UPDATE social_topics SET rev=rev+1 WHERE cid=OLD.channel_id AND root=coalesce(nullif(OLD.thread_ts,''),OLD.ts)
+        AND root!=coalesce(nullif(NEW.thread_ts,''),NEW.ts);
+END;
+CREATE TRIGGER IF NOT EXISTS social_delete AFTER DELETE ON messages
+BEGIN
+    UPDATE social_topics SET rev=rev+1 WHERE cid=OLD.channel_id AND root=coalesce(nullif(OLD.thread_ts,''),OLD.ts);
+END;
+
 CREATE TABLE IF NOT EXISTS conv_state (
     channel_id TEXT PRIMARY KEY,
     newest_ts TEXT,           -- 本地主消息流里最新的一条
@@ -119,6 +149,57 @@ class SlackStore:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.executescript(SCHEMA)
+
+    def social_changes(self, cid, limit=256, *, mode="social"):
+        """Initialize from the entire local history once. Normal polling reads the dirty index only."""
+        with self._lock:
+            if not self._db.execute("SELECT 1 FROM social_channels WHERE cid=? AND mode=?", (cid, mode)).fetchone():
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    self._db.execute("INSERT INTO social_channels VALUES(?,?) ON CONFLICT(cid) "
+                                     "DO UPDATE SET mode=excluded.mode", (cid, mode))
+                    self._db.execute("UPDATE social_topics SET rev=rev+1 WHERE cid=?", (cid,))
+                    self._db.execute("""INSERT OR IGNORE INTO social_topics(cid,root)
+                        SELECT DISTINCT channel_id,coalesce(nullif(thread_ts,''),ts)
+                        FROM messages WHERE channel_id=? AND deleted=0""", (cid,))
+                    self._db.execute("COMMIT")
+                except Exception:
+                    self._db.execute("ROLLBACK")
+                    raise
+            return [tuple(r) for r in self._db.execute(
+                "SELECT root,rev FROM social_topics WHERE cid=? AND checked!=rev ORDER BY root DESC LIMIT ?",
+                (cid, limit))]
+
+    def social_checked(self, cid, root, rev, result):
+        with self._lock:
+            return bool(self._db.execute(
+                """UPDATE social_topics SET checked=rev,verdict=?,detail=?
+                   WHERE cid=? AND root=? AND rev=? AND checked!=rev""",
+                (result["state"], json.dumps(result, ensure_ascii=False), cid, root, rev)).rowcount)
+
+    def social_active(self, cid):
+        with self._lock:
+            return {r[0]: json.loads(r[1]) for r in self._db.execute(
+                "SELECT root,detail FROM social_topics WHERE cid=? AND checked=rev AND verdict IN ('go','link','request')",
+                (cid,))}
+
+    def social_current(self, cid, root):
+        with self._lock:
+            entry = self._db.execute("SELECT detail FROM social_topics WHERE cid=? AND root=? AND checked=rev",
+                                     (cid, root)).fetchone()
+            return json.loads(entry[0]) if entry else None
+
+    def social_candidates(self, cid, before, words):
+        """Look up first-party posts for an explicitly requested screenshot, once per new file."""
+        if not words:
+            return []
+        terms = [f"%{w}%" for w in words]
+        with self._lock:
+            return [tuple(r) for r in self._db.execute(
+                """SELECT coalesce(nullif(thread_ts,''),ts),json_extract(raw,'$.text') AS text
+                   FROM messages WHERE channel_id=? AND deleted=0 AND ts_num<=?
+                   AND length(text)>35 AND (""" + " OR ".join("text LIKE ?" for _ in terms)+")",
+                (cid, before, *terms))]
 
     def close(self) -> None:
         with self._lock:
@@ -220,9 +301,12 @@ class SlackStore:
         """thread：根消息 + 回复，旧→新。"""
         with self._lock:
             rows = self._db.execute(
-                """SELECT raw FROM messages WHERE channel_id = ? AND deleted = 0 AND (ts = ? OR thread_ts = ?)
-                   ORDER BY ts_num ASC""",
-                (channel_id, thread_ts, thread_ts),
+                """SELECT raw FROM (
+                   SELECT raw,ts_num FROM messages WHERE channel_id=? AND deleted=0 AND ts=?
+                   UNION ALL
+                   SELECT raw,ts_num FROM messages WHERE channel_id=? AND deleted=0 AND thread_ts=? AND ts!=?
+                   ) ORDER BY ts_num ASC""",
+                (channel_id, thread_ts, channel_id, thread_ts, thread_ts),
             ).fetchall()
         return [json.loads(r["raw"]) for r in rows]
 

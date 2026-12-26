@@ -199,7 +199,7 @@ export function RepostView({ tabs, onOpen, onTranslate }: {
           <div className="min-w-0 flex-1">
             <h2 className="text-xl font-semibold text-text-primary" style={{ fontFamily: 'var(--font-display)' }}>待搬运</h2>
             <p className="mt-0.5 text-xs text-text-muted">
-              {channelNames.length ? channelNames.map(n => `#${n}`).join('、') : '搬运频道'} 最近 {days} 天的新帖，后台已翻好；发了点「已发」，不搬点「跳过」
+              {channelNames.length ? channelNames.map(n => `#${n}`).join('、') : '搬运频道'} 最近 {days} 天的原帖。确认要发的译稿会进入工作台。
             </p>
           </div>
           <select value={days} onChange={e => setDays(Number(e.target.value))} aria-label="看最近几天"
@@ -217,8 +217,8 @@ export function RepostView({ tabs, onOpen, onTranslate }: {
         <label className="mt-4 flex cursor-pointer items-center gap-3 rounded-xl border border-border-subtle bg-white/70 px-4 py-2.5">
           <Sparkles className="h-4 w-4 shrink-0 text-primary-500" />
           <span className="min-w-0 flex-1 text-sm text-text-primary">
-            频道里每个新帖都自动翻好
-            <span className="block text-xs text-text-muted">发出 15 分钟后（等作者贴完）自动找原文、翻译、起标题、给建议，每分钟最多 3 个</span>
+            自动选稿并翻译
+            <span className="block text-xs text-text-muted">确认发稿后再翻译、润色和校对。排期、暂缓和等待素材的帖子留在后台。</span>
           </span>
           <button type="button" role="switch" aria-checked={auto}
             onClick={() => saveSettings.mutate({ auto_translate_repost: !auto })}

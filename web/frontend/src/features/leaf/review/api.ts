@@ -30,6 +30,12 @@ export interface ReviewSummary {
   blocked?: boolean;
   failed?: boolean;
   direct?: boolean;
+  selection?: string;
+  platform?: string;
+  requestUrl?: string;
+  backfill?: boolean;
+  asset?: string;
+  assetUrl?: string;
   due?: number;
   postedAt?: number;
   warnings?: string[];
