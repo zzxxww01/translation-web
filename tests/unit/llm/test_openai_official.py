@@ -47,7 +47,7 @@ def test_catalog_and_defaults(loader):
     for filename in ('llm_providers.yaml', 'llm_providers.yaml.example'):
         cfg = ConfigLoader(str(ROOT / 'config' / filename)).load()
         assert cfg.task_fallbacks == {
-            task: 'gemini-4-hydrogen' for task in ('post', 'post_optimize', 'slack')
+            task: ['gemini-4-hydrogen', 'gpt-6.2-sol'] for task in ('post', 'post_optimize', 'slack')
         }
         plans = FallbackStrategy(cfg).build_attempt_plan(MODEL)
         assert plans and all(p.provider.provider_id == 'openai-official' and p.model.real_model == MODEL for p in plans)

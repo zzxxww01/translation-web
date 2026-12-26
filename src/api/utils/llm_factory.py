@@ -11,7 +11,7 @@ import asyncio
 from functools import lru_cache
 
 from ...llm.base import LLMProvider
-from ...llm.factory import create_llm_provider, get_task_fallback_alias, get_task_model_alias
+from ...llm.factory import create_llm_provider, get_task_fallback_aliases, get_task_model_alias
 from ...llm.provider_adapter import get_provider_adapter
 from .concurrency import run_llm_blocking
 
@@ -61,11 +61,11 @@ def generate_with_fallback(
         raise ValueError(f"No model alias could be resolved for task_type={task_type!r}")
     # Route both models inside ONE adapter budget. A second independent adapter
     # call would start too late and could keep running after the HTTP deadline.
-    fallback_model = None if model else get_task_fallback_alias(task_type)
+    fallback_models = () if model else get_task_fallback_aliases(task_type)
     return get_provider_adapter(target_model).generate_with_fallback(
         prompt=prompt,
         timeout=timeout,
-        task_fallback_model=fallback_model,
+        task_fallback_models=fallback_models,
         **kwargs,
     )
 

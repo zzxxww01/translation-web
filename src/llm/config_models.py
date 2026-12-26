@@ -115,5 +115,5 @@ class LLMConfig:
     providers: Dict[str, ProviderConfig]
     fallback_rules: Dict[str, Any]
     task_defaults: Dict[str, str]
-    # 任务默认模型首次遇到可重试错误时切换的模型，手选模型不使用。
-    task_fallbacks: Dict[str, str] = field(default_factory=dict)
+    # 默认任务按顺序切换，兼容只有一个备用模型的旧配置。
+    task_fallbacks: Dict[str, str | List[str]] = field(default_factory=dict)

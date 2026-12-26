@@ -110,18 +110,25 @@ def get_task_model_alias(task_type: str) -> str:
     return alias.strip().lower()
 
 
-def get_task_fallback_alias(task_type: str) -> str | None:
-    """Return the first retry's model alias for a task default, if configured."""
+def get_task_fallback_aliases(task_type: str) -> tuple[str, ...]:
+    """Preserve the configured order, including legacy single-model defaults."""
     try:
         from .config_loader import get_config_loader
 
         config_loader = get_config_loader()
-        alias = config_loader.load().task_fallbacks.get(task_type)
-        if alias:
-            return config_loader.resolve_config_model_alias(alias)
+        configured = config_loader.load().task_fallbacks.get(task_type)
+        aliases = [configured] if isinstance(configured, str) else configured or []
+        resolved = []
+        for alias in aliases:
+            model = config_loader.resolve_config_model_alias(alias)
+            if not model:
+                logger.warning("Unknown fallback for task=%s, stopping route list", task_type)
+                break
+            resolved.append(model)
+        return tuple(resolved)
     except Exception as e:
         logger.warning(f"[LLM Factory] Failed to resolve task fallback for {task_type}: {e}")
-    return None
+    return ()
 
 
 def get_llm_provider_for_task(task_type: str) -> LLMProvider:

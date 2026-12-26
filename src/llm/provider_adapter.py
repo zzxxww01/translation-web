@@ -227,7 +227,23 @@ class ProviderAdapter:
         adapter.create_provider = lambda attempt: provider
         return adapter
 
-    def _bounded_attempt_plan(self, task_fallback_model: str | None = None):
+    def _task_attempt_plan(self, primary: AttemptPlan, backups: tuple[str, ...]) -> list[AttemptPlan]:
+        """One attempt per explicitly configured model, without expanding its own retries."""
+        routes = [primary]
+        for alias in backups[:2]:
+            candidates = [
+                p for p in self.fallback_strategy.build_attempt_plan(alias)
+                if p.model.alias == alias and p.model.enabled and p.provider.enabled
+                and all(p.model.real_model != route.model.real_model for route in routes)
+                and (is_relay_provider(primary.provider) or not is_relay_provider(p.provider))
+            ]
+            # A missing route must not silently move a later provider forward.
+            if not candidates:
+                break
+            routes.append(next((p for p in candidates if p.api_key.key != primary.api_key.key), candidates[0]))
+        return routes
+
+    def _bounded_attempt_plan(self, task_fallback_models: tuple[str, ...] = ()):
         """One owner of retries: at most four transport requests per generation.
 
         Keep a slot for official fallback even with many relay keys/models.
@@ -243,20 +259,11 @@ class ProviderAdapter:
                 plans.append(plan)
         if "official" in self.model_alias.lower() or (plans and not is_relay_provider(plans[0].provider)):
             plans = [p for p in plans if not is_relay_provider(p.provider)]
-        if plans and task_fallback_model and task_fallback_model != self.model_alias:
-            # Replace the same-model retry, never append another full retry chain.
-            # Build a per-call list: adapters are cached and also serve pinned calls.
-            primary = plans[0]
-            backups = [
-                p for p in self.fallback_strategy.build_attempt_plan(task_fallback_model)
-                if p.model.alias == task_fallback_model and p.model.enabled and p.provider.enabled
-                and p.model.real_model != primary.model.real_model
-                and (is_relay_provider(primary.provider) or not is_relay_provider(p.provider))
-            ]
-            if backups:
-                # Retain key rotation when a second key is available.
-                backup = next((p for p in backups if p.api_key.key != primary.api_key.key), backups[0])
-                return [primary, backup]
+        if plans and task_fallback_models:
+            # Cached adapters also serve pinned requests. Never mutate their plan.
+            routes = self._task_attempt_plan(plans[0], task_fallback_models)
+            if len(routes) > 1:
+                return routes
         if len(plans) > 4:
             official = next((p for p in plans if not is_relay_provider(p.provider)), None)
             plans = plans[:4]
@@ -324,7 +331,7 @@ class ProviderAdapter:
         temperature: Optional[float] = None,
         *,
         total_timeout: Optional[float] = None,
-        task_fallback_model: Optional[str] = None,
+        task_fallback_models: tuple[str, ...] = (),
         **kwargs,
     ) -> str:
         """
@@ -336,7 +343,7 @@ class ProviderAdapter:
             temperature: 温度参数
             total_timeout: Optional whole-generation budget across routes; when set,
                 kwargs["timeout"] remains a per-attempt cap. Omitted keeps legacy behavior.
-            task_fallback_model: Explicit backup for a task default, never a user-pinned call.
+            task_fallback_models: Ordered backups for a task default, never a pinned call.
             **kwargs: 其他参数
 
         Returns:
@@ -359,7 +366,7 @@ class ProviderAdapter:
         _fallback_stats["total_requests"] += 1
         start_time = time.time()
 
-        attempt_plan = self._bounded_attempt_plan(task_fallback_model)
+        attempt_plan = self._bounded_attempt_plan(task_fallback_models)
         relay_rejected = False
         for idx, attempt in enumerate(attempt_plan, 1):
             if relay_rejected and is_relay_provider(attempt.provider):
@@ -398,6 +405,12 @@ class ProviderAdapter:
                     # 阶段预算明确要求更长的单次上限（长文整章审校）时，以阶段为准
                     if phase_attempt_timeout:
                         route_timeout = timeout
+                if task_fallback_models and len(attempt_plan) == 3 and idx == 2:
+                    # Keep the primary cap. On the second route reserve half of
+                    # the remaining budget (up to 40s) for backoff and OpenAI.
+                    left = remaining_timeout()
+                    if left is not None:
+                        route_timeout = min(route_timeout or left, left - min(40.0, left / 2))
                 with route_scope(attempt.provider.provider_id, getattr(attempt.provider, "rate_limit", None)):
                     result = provider.generate(
                         prompt=prompt,
