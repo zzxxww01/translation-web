@@ -115,6 +115,12 @@ def _status_code(exc: Exception) -> int | None:
     return None
 
 
+def is_permanent_http_error(exc: Exception) -> bool:
+    """Read both SDK .code and HTTP .status_code before matching error text."""
+    code = _status_code(exc)
+    return code is not None and 400 <= code < 500 and code not in {408, 409, 429}
+
+
 def _is_genai_api_error(exc: Exception) -> bool:
     if exc.__class__.__module__.startswith("google.genai"):
         return True
@@ -128,7 +134,7 @@ def normalize_llm_transport_error(exc: Exception, *, provider_name: str) -> Norm
 
     if isinstance(exc, LLMDeadlineExceededError):
         return NormalizedLLMError(error=exc, retryable=False)
-    if isinstance(exc, LLMRequestCancelledError):
+    if isinstance(exc, (LLMRequestCancelledError, LLMConfigurationError)):
         return None
 
     if isinstance(exc, LLMTransportError):
@@ -142,7 +148,7 @@ def normalize_llm_transport_error(exc: Exception, *, provider_name: str) -> Norm
 
     # An authoritative client-error status beats words such as "upstream" or
     # "timeout" in its body. Preserve the original error for the caller.
-    if status_code is not None and 400 <= status_code < 500 and status_code not in {408, 409, 429}:
+    if is_permanent_http_error(exc):
         return None
 
     if (

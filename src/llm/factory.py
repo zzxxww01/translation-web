@@ -111,7 +111,7 @@ def get_task_model_alias(task_type: str) -> str:
 
 
 def get_task_fallback_alias(task_type: str) -> str | None:
-    """Return the whole-request fallback alias for a task default, if configured."""
+    """Return the first retry's model alias for a task default, if configured."""
     try:
         from .config_loader import get_config_loader
 

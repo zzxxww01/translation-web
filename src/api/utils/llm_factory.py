@@ -8,7 +8,6 @@ Supports both legacy and new config-based systems with automatic fallback.
 from __future__ import annotations
 
 import asyncio
-import logging
 from functools import lru_cache
 
 from ...llm.base import LLMProvider
@@ -16,8 +15,6 @@ from ...llm.factory import create_llm_provider, get_task_fallback_alias, get_tas
 from ...llm.provider_adapter import get_provider_adapter
 from .concurrency import run_llm_blocking
 
-
-logger = logging.getLogger(__name__)
 
 # Short-form endpoints need enough room for provider fallback, while still
 # finishing before the browser's 180-second request budget. Gemini 4 models
@@ -62,33 +59,15 @@ def generate_with_fallback(
     target_model = model or get_task_model_alias(task_type)
     if not target_model:
         raise ValueError(f"No model alias could be resolved for task_type={task_type!r}")
-    # 只有走任务默认模型时才整体兜底；用户显式选的模型失败就如实报错。
+    # Route both models inside ONE adapter budget. A second independent adapter
+    # call would start too late and could keep running after the HTTP deadline.
     fallback_model = None if model else get_task_fallback_alias(task_type)
-
-    try:
-        adapter = get_provider_adapter(target_model)
-        return adapter.generate_with_fallback(
-            prompt=prompt,
-            timeout=timeout,
-            **kwargs,
-        )
-    except Exception as e:
-        logger.warning(f"[LLM Factory] Adapter routing failed for model={target_model}: {e}")
-        if not fallback_model or fallback_model == target_model:
-            raise
-
-    logger.warning(
-        f"[LLM Factory] task={task_type} falling back from {target_model} to {fallback_model}"
-    )
-    result = get_provider_adapter(fallback_model).generate_with_fallback(
+    return get_provider_adapter(target_model).generate_with_fallback(
         prompt=prompt,
         timeout=timeout,
+        task_fallback_model=fallback_model,
         **kwargs,
     )
-    result_metadata = kwargs.get("result_metadata")
-    if isinstance(result_metadata, dict):
-        result_metadata["fallback_used"] = True
-    return result
 
 
 async def generate_with_fallback_budget(

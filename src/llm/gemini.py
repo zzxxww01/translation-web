@@ -37,6 +37,7 @@ from .errors import (
     LLMProxyConfigurationError,
     LLMTimeoutError,
     LLMUpstreamUnavailableError,
+    is_permanent_http_error,
     normalize_llm_transport_error,
 )
 from .config_loader import get_config_loader
@@ -506,6 +507,10 @@ class GeminiProvider(LLMProvider):
         normalized = normalize_llm_transport_error(exc, provider_name="Gemini")
         if normalized is not None:
             return normalized.error
+        # Preserve the SDK's status instead of wrapping a rejected request as
+        # a transient connection failure and submitting it to another model.
+        if is_permanent_http_error(exc):
+            return exc
         if exc.__class__.__module__.startswith("google.genai"):
             text = str(exc).strip()
             lower = text.lower()

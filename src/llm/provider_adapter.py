@@ -227,7 +227,7 @@ class ProviderAdapter:
         adapter.create_provider = lambda attempt: provider
         return adapter
 
-    def _bounded_attempt_plan(self):
+    def _bounded_attempt_plan(self, task_fallback_model: str | None = None):
         """One owner of retries: at most four transport requests per generation.
 
         Keep a slot for official fallback even with many relay keys/models.
@@ -243,6 +243,20 @@ class ProviderAdapter:
                 plans.append(plan)
         if "official" in self.model_alias.lower() or (plans and not is_relay_provider(plans[0].provider)):
             plans = [p for p in plans if not is_relay_provider(p.provider)]
+        if plans and task_fallback_model and task_fallback_model != self.model_alias:
+            # Replace the same-model retry, never append another full retry chain.
+            # Build a per-call list: adapters are cached and also serve pinned calls.
+            primary = plans[0]
+            backups = [
+                p for p in self.fallback_strategy.build_attempt_plan(task_fallback_model)
+                if p.model.alias == task_fallback_model and p.model.enabled and p.provider.enabled
+                and p.model.real_model != primary.model.real_model
+                and (is_relay_provider(primary.provider) or not is_relay_provider(p.provider))
+            ]
+            if backups:
+                # Retain key rotation when a second key is available.
+                backup = next((p for p in backups if p.api_key.key != primary.api_key.key), backups[0])
+                return [primary, backup]
         if len(plans) > 4:
             official = next((p for p in plans if not is_relay_provider(p.provider)), None)
             plans = plans[:4]
@@ -310,6 +324,7 @@ class ProviderAdapter:
         temperature: Optional[float] = None,
         *,
         total_timeout: Optional[float] = None,
+        task_fallback_model: Optional[str] = None,
         **kwargs,
     ) -> str:
         """
@@ -321,6 +336,7 @@ class ProviderAdapter:
             temperature: 温度参数
             total_timeout: Optional whole-generation budget across routes; when set,
                 kwargs["timeout"] remains a per-attempt cap. Omitted keeps legacy behavior.
+            task_fallback_model: Explicit backup for a task default, never a user-pinned call.
             **kwargs: 其他参数
 
         Returns:
@@ -343,7 +359,7 @@ class ProviderAdapter:
         _fallback_stats["total_requests"] += 1
         start_time = time.time()
 
-        attempt_plan = self._bounded_attempt_plan()
+        attempt_plan = self._bounded_attempt_plan(task_fallback_model)
         relay_rejected = False
         for idx, attempt in enumerate(attempt_plan, 1):
             if relay_rejected and is_relay_provider(attempt.provider):
@@ -411,6 +427,7 @@ class ProviderAdapter:
                     logger.warning(
                         f"[ProviderAdapter] request_id={request_id} "
                         f"Fallback succeeded on attempt {idx}/{len(attempt_plan)} "
+                        f"model={self.model_alias} -> {attempt.model.alias} "
                         f"after {duration:.2f}s"
                     )
                 else:

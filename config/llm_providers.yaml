@@ -1,6 +1,6 @@
 providers:
   # relay: 中转为 true、官方为 false。中转上的模型失败时，先降级到官方组（同家族优先），再试中转上的其他模型。
-  # fallback: false 的模型只在被直接指定时使用，不会被别的任务当兜底。
+  # fallback: false 排除通用候选，仍可在 task_fallbacks 中明确指定。
   gemini-official:
     type: gemini
     relay: false
@@ -260,7 +260,7 @@ providers:
       visible: false
       real_model: gpt-6.2-sol
       name: GPT-6.2 Sol
-      description: 官方 OpenAI；帖子翻译的默认模型（失败时退回 gemini-flash，见 task_fallbacks）
+      description: 官方 OpenAI；仅显式选择时使用
       priority: 1
       supports_thinking: true
       fallback: false
@@ -295,4 +295,8 @@ task_defaults:
   metadata: gemini-4-hydrogen
   slack: gemini-4-neon
   chat: gemini-4-neon
-task_fallbacks: {}
+# 默认短文本请求遇到可重试故障时直接切换，主备共享总时限。手选模型不切换。
+task_fallbacks:
+  post: gemini-4-hydrogen
+  post_optimize: gemini-4-hydrogen
+  slack: gemini-4-hydrogen
