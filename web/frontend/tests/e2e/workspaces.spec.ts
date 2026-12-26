@@ -1,6 +1,26 @@
 import { expect, test } from './fixtures';
 
 
+test('keeps shortcuts centered between unequal page controls and fully reachable on phones', async ({ page }) => {
+  await page.goto('/post');
+  await expect(page.getByLabel('帖子原文')).toBeVisible();
+  const nav = page.getByRole('navigation', { name: '常用功能' });
+  for (const width of [1440, 1024, 768, 375, 320]) {
+    await page.setViewportSize({ width, height: 812 });
+    await expect(nav.getByRole('link')).toHaveCount(5);
+    await expect.poll(() => nav.evaluate(el => {
+      const links = Array.from(el.querySelectorAll('a, button'));
+      const first = links[0].getBoundingClientRect();
+      const last = links[links.length - 1].getBoundingClientRect();
+      return Math.abs((first.left + last.right) / 2 - window.innerWidth / 2);
+    })).toBeLessThan(1);
+    for (const item of await nav.locator('a, button').all()) {
+      await expect(item).toBeInViewport({ ratio: 1 });
+      await item.click({ trial: true });
+    }
+  }
+});
+
 test('post workspace keeps actions inside a mobile viewport', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/post');

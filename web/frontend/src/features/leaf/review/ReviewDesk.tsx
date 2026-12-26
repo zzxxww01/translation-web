@@ -104,7 +104,13 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   const selected = tasks.find((t) => t.id === selection);
   const category = selected && groupOf(selected);
   const batchTasks = batch
-    ? tasks.filter(t => batch.ids.has(t.id) && (!batch.type || batch.type === taskType(t)))
+    ? tasks.filter(
+        t =>
+          batch.ids.has(t.id) &&
+          (!batch.type || batch.type === taskType(t)) &&
+          // A background update can turn a queued final into a decision while the current draft is open.
+          (!batch.finalsOnly || t.id === selection || groupOf(t) === 'ready'),
+      )
     : tasks;
   const rows = batchTasks.filter((t) => groupOf(t) === category);
   const detail = useQuery({
@@ -161,7 +167,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   };
   function choose(t?: ReviewSummary, scope?: ReviewBatch) {
     if (lock.current || !leaveEdit()) return;
-    setBatch(scope ?? (t && batch?.ids.has(t.id) ? batch : undefined));
+    setBatch(scope ?? (selection && t && batch?.ids.has(t.id) ? batch : undefined));
     select(t?.id);
   }
   const next = nextAction(batchTasks, selection);
@@ -325,8 +331,6 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
         board={board}
         active={!selection}
         open={choose}
-        refresh={refresh}
-        fetching={fetching}
         scope={() => show({ type: 'scope' })}
       />
       {selection && (

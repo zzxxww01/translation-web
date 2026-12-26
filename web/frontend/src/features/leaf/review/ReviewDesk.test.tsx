@@ -78,6 +78,14 @@ const openTask = async (title = '标题 a', action = '确认并复制') => {
   expect(container.querySelector('.headline')?.textContent).toContain(title);
 };
 const searchField = () => container.querySelector<HTMLInputElement>('input[aria-label="搜索全部任务"]')!;
+const scopeFilter = () => container.querySelector<HTMLSelectElement>('select[aria-label="切换任务分类"]')!;
+const selectScope = (value: string) =>
+  renderUpdates(() => {
+    const field = scopeFilter();
+    field.value = value;
+    expect(field.value).toBe(value);
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
 const typeFilter = () => container.querySelector<HTMLSelectElement>('select[aria-label="筛选任务类型"]')!;
 const selectType = (value: string) =>
   renderUpdates(() => {
@@ -185,7 +193,7 @@ it('starts on a grouped agenda without requesting or copying a draft in the back
   expect(writeText).not.toHaveBeenCalled();
 });
 
-it('jumps to a decision from the summary and offers every group on a narrow screen', async () => {
+it('surfaces a decision before a long ready queue without repeating the filters in a rail', async () => {
   items = [
     ...Array.from({ length: 20 }, (_, i) => createItem('ready-' + i)),
     checkTask(),
@@ -193,26 +201,47 @@ it('jumps to a decision from the summary and offers every group on a narrow scre
     { ...createItem('choice'), hasRevision: true },
   ];
   await renderUpdates(() => client.setQueryData(boardKey, board()));
-  const summary = container.querySelector('.ag-counts')!;
-  expect(Array.from(summary.querySelectorAll('button'), (b) => b.textContent)).toEqual([
-    '20 篇待审核',
-    '1 篇待选稿',
-    '1 篇待决定',
-  ]);
-  await renderUpdates(() => btn('1 篇待决定').click());
-  expect(container.querySelectorAll('.ag-task')).toHaveLength(1);
-  expect(btn('标题 review')).toBeTruthy();
-  const menu = container.querySelector<HTMLSelectElement>('select[aria-label="切换任务分类"]')!;
-  expect(menu.value).toBe('check');
-  expect(menu.selectedOptions[0].textContent).toContain('需要你决定');
-  expect(menu.querySelector('option[value="mine"]')?.textContent).toContain('22');
-  await renderUpdates(() => {
-    menu.value = 'all';
-    menu.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  expect(container.querySelector('.ag-rail')).toBeNull();
+  expect(container.querySelectorAll('[aria-label="筛选任务类型"]')).toHaveLength(1);
+  expect(visibleIds().slice(0, 3)).toEqual(['review', 'choice', 'ready-0']);
+  expect(container.querySelector('.ag-task')?.textContent).toContain('请确认发布日是周几');
+  expect(container.querySelector('.ag-block[data-group="ready"] h2')?.textContent).toContain('20');
+  await selectScope('check');
+  expect(visibleIds()).toEqual(['review']);
+  expect(scopeFilter().selectedOptions[0].textContent).toContain('需要你决定');
+  expect(scopeFilter().querySelector('option[value="mine"]')?.textContent).toContain('22');
+  await selectScope('all');
   expect(container.querySelectorAll('.ag-task')).toHaveLength(23);
   expect(btn('标题 pause')).toBeTruthy();
   expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('starts a finals-only batch and returns to outstanding decisions without opening or copying them', async () => {
+  items = [createItem('a'), checkTask(), { ...createItem('choice'), hasRevision: true }];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await renderUpdates(() => btn('开始审核').click());
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.sidebar')?.textContent).not.toContain('标题 review');
+  await renderUpdates(() => btn('确认并复制').click());
+  await vi.waitFor(() => expect(searchField()).toBeTruthy());
+  expect(visibleIds()).toEqual(['review', 'choice']);
+  expect(btn('开始审核')).toBeFalsy();
+  expect(writeText.mock.calls).toEqual([['译文 a']]);
+  expect(vi.mocked(apiClient.get).mock.calls.map(([path]) => path)).not.toContain('/review/review');
+});
+
+it('skips a final that needs a decision after polling while reviewing the current one', async () => {
+  items = [createItem('a'), createItem('b'), createItem('c')];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await renderUpdates(() => btn('开始审核').click());
+  await waitForButton('确认并复制');
+  items[1] = { ...checkTask(), id: 'b', version: '2' };
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await renderUpdates(() => btn('确认并复制').click());
+  await waitForButton('标题 c');
+  await vi.waitFor(() => expect(container.querySelector('.headline')?.textContent).toContain('标题 c'));
+  expect(writeText.mock.calls).toEqual([['译文 a']]);
+  expect(vi.mocked(apiClient.get).mock.calls.map(([path]) => path)).not.toContain('/review/b');
 });
 
 it('groups like tasks within a review stage and counts each type across the visible stages', async () => {
@@ -231,17 +260,16 @@ it('groups like tasks within a review stage and counts each type across the visi
   const countLabel = () => typeFilter().querySelector('option[value="转发配文"]')?.textContent;
   expect(countLabel()).toContain('3');
   await selectType('转发配文');
-  expect(visibleIds()).toEqual(['a', 'c', 'review']);
-  expect(container.querySelector('.ag-nav[data-group="mine"] b')?.textContent).toBe('3');
-  expect(container.querySelector('.ag-nav[data-group="ready"] b')?.textContent).toBe('2');
-  expect(container.querySelector('.ag-nav[data-group="all"] b')?.textContent).toBe('4');
+  expect(visibleIds()).toEqual(['review', 'a', 'c']);
+  for (const [value, count] of [['mine', 3], ['ready', 2], ['all', 4]]) {
+    expect(scopeFilter().querySelector(`option[value="${value}"]`)?.textContent).toContain(String(count));
+  }
   expect(container.querySelector('.ag-block[data-group="check"]')?.textContent).toContain('标题 review');
-  expect(container.querySelector('.ag-counts [data-group="ready"]')?.textContent).toContain('2');
   await selectType('');
-  await renderUpdates(() => btn('全部任务').click());
+  await selectScope('all');
   expect(countLabel()).toContain('4');
   await selectType('转发配文');
-  expect(visibleIds()).toEqual(['a', 'c', 'review', 'paused']);
+  expect(visibleIds()).toEqual(['review', 'a', 'c', 'paused']);
   expect(apiClient.post).not.toHaveBeenCalled();
 });
 
@@ -312,7 +340,7 @@ it('returns to the selected category when clearing a global search and cancels i
     { ...createItem('copied'), state: 'done', copied_at: 42 },
   ];
   await renderUpdates(() => client.setQueryData(boardKey, board()));
-  await renderUpdates(() => btn('审核并复制').click());
+  await selectScope('ready');
   await search('标题');
   expect(container.querySelectorAll('.ag-task')).toHaveLength(4);
   await renderUpdates(() => btn('提到我').click());
@@ -324,7 +352,7 @@ it('returns to the selected category when clearing a global search and cancels i
   expect(container.querySelector('.ag-head h1')?.textContent).toBe('审核并复制');
   expect(container.querySelectorAll('.ag-task')).toHaveLength(2);
   expect(btn('提到我').getAttribute('aria-pressed')).toBe('false');
-  await renderUpdates(() => btn('已复制').click());
+  await selectScope('done');
   expect(btn('标题 copied')).toBeTruthy();
   expect(btn('开始审核')).toBeFalsy();
   expect(apiClient.post).not.toHaveBeenCalled();
@@ -337,7 +365,7 @@ it('moves completed AI work into the inbox without requiring another filter choi
   items = [{ ...items[0], version: '2', proof: { status: 'verified', note: '已校对' } }];
   await renderUpdates(() => client.setQueryData(boardKey, board()));
   expect(btn('标题 pending')).toBeTruthy();
-  expect(btn('1 篇待审核')).toBeTruthy();
+  expect(container.querySelector('.ag-block[data-group="ready"] h2')?.textContent).toContain('1');
   await renderUpdates(() => btn('开始审核').click());
   await waitForButton('确认并复制');
   expect(apiClient.post).not.toHaveBeenCalled();
@@ -545,7 +573,7 @@ it('finishes the selected search instead of opening an unrelated translation', a
 it('blocks approval, rewrite, editing and keyboard copy during automatic proofing', async () => {
   items = [{ ...items[0], proof: { status: 'pending', note: '正在比对原文' } }, items[1]];
   await renderUpdates(() => client.setQueryData(boardKey, board()));
-  await renderUpdates(() => btn('AI 处理中').click());
+  await selectScope('working');
   expect(container.querySelector('.ag-block[data-group="working"]')?.textContent).toContain('标题 a');
   await openTask('标题 a', '刷新状态');
   expect(container.textContent).toContain('自动校对中');
@@ -623,6 +651,7 @@ it.each([
   expect(container.textContent).not.toContain(note);
   await openTask();
   const info = container.querySelector('.editor-note')!;
+  expect(container.querySelector('.story')!.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(info.textContent).toContain(label + summary);
   expect(info.textContent).not.toContain(note);
   await renderUpdates(() => btn('细节').click());
@@ -731,7 +760,7 @@ it('opens only the paused project tied to the selected Slack thread', async () =
     return path === '/review' ? board() : items[0];
   });
   await act(async () => { await client.refetchQueries({ queryKey: boardKey }); });
-  await renderUpdates(() => btn('暂缓处理').click());
+  await selectScope('paused');
   expect(container.textContent).not.toContain('旧工作台');
   await openTask('标题 paused', '刷新状态');
   await vi.waitFor(() => expect(container.querySelector('a[href="/workbench?p=first"]')).toBeTruthy());

@@ -199,6 +199,16 @@ export function Reader({
   const status = pending ? '自动校对中' : titles[group];
   const Icon = check || proofError ? CircleAlert : done ? CheckCheck : canCopy ? CircleCheck : Clock3;
   const title = done ? '再次复制' : '确认并复制';
+  const afterStory = canCopy && item.proof?.status === 'verified' && view === 'final' && !edit;
+  const note = (
+    <EditSummary
+      item={item}
+      source={source}
+      busy={busy}
+      disposition={disposition ? act : undefined}
+      rewrite={canRewrite && !edit && !proposed && !item.revising ? rewrite : undefined}
+    />
+  );
   return (
     <>
       <div className="read" key={edit ? 'edit' : view}>
@@ -220,13 +230,7 @@ export function Reader({
               <ArrowUpRight />
             </button>
           </div>
-          <EditSummary
-            item={item}
-            source={source}
-            busy={busy}
-            disposition={disposition ? act : undefined}
-            rewrite={canRewrite && !edit && !proposed && !item.revising ? rewrite : undefined}
-          />
+          {!afterStory && note}
           {!!item.body && !proposed && (
             <div className="detailnav">
               {(Object.keys(views) as (keyof typeof views)[]).map((k) => (
@@ -330,6 +334,7 @@ export function Reader({
                   </div>
                 </div>
               )}
+              {afterStory && note}
               {view !== 'stages' && (
                 <div className="checks">
                   {(item.manual || item.canUndoRevision) && (

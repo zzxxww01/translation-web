@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { FeatureNav } from './FeatureNav';
@@ -20,6 +20,21 @@ export function AppLayout() {
     : isDocument ? '长文翻译'
     : isProject ? '项目详情'
     : NAV_ITEMS.find(item => pathname.startsWith(item.path))?.label;
+  const bar = useRef<HTMLDivElement>(null);
+  // Keep the navigation on the viewport axis even when page actions change width.
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const [left, nav, right] = Array.from(el.children);
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(el);
+      const space = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const side = Math.max(left.getBoundingClientRect().width, right.getBoundingClientRect().width);
+      el.toggleAttribute('data-stacked', space < nav.getBoundingClientRect().width + 2 * (side + parseFloat(style.columnGap)));
+    });
+    [el, left, nav, right].forEach(child => observer.observe(child));
+    return () => observer.disconnect();
+  }, [articleEditor, immersive]);
   const atHome = pathname === '/workbench' && !isProject;
   const showCrumb = isDocument || isProject;
   useEffect(() => {
@@ -39,12 +54,9 @@ export function AppLayout() {
       <div className="paper-grain leaf-shell relative flex h-dvh flex-col overflow-hidden bg-background">
         {!immersive && !articleEditor && (
           <header className="leaf-masthead sticky top-0 z-40 border-b">
-            <div className="leaf-bar">
+            <div className="leaf-bar" ref={bar}>
               <div className="leaf-location">
-                <Link to="/workbench" aria-label="回到工作台" title="回到工作台" className="leaf-home" aria-current={atHome ? 'page' : undefined}>
-                  <span className="leaf-wordmark">Leaf</span>
-                  <span className={atHome ? '' : 'leaf-parent'}>工作台</span>
-                </Link>
+                <Link to="/workbench" aria-label="Leaf 首页" title="回到工作台" className="leaf-wordmark">Leaf</Link>
                 {showCrumb && (
                   <>
                     <ChevronRight className="leaf-crumb" aria-hidden />
@@ -52,9 +64,11 @@ export function AppLayout() {
                   </>
                 )}
               </div>
-              <FeatureNav glossaryPath={isGlossary ? pathname + search : '/glossary?' + glossary} />
-              <div ref={setSlot} className="flex min-w-0 items-center justify-end gap-2 empty:hidden" />
-              <GlobalTaskIndicator />
+              <FeatureNav atHome={atHome} glossaryPath={isGlossary ? pathname + search : '/glossary?' + glossary} />
+              <div className="leaf-actions">
+                <div ref={setSlot} className="flex min-w-0 items-center justify-end gap-2 empty:hidden" />
+                <GlobalTaskIndicator />
+              </div>
             </div>
           </header>
         )}

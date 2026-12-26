@@ -478,32 +478,41 @@
 .leaf-shell main { min-width: 0; scrollbar-gutter: auto; }
 .leaf-masthead { background: #fffefd; border-color: var(--surface-line); flex-shrink: 0; }
 .leaf-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   min-height: 56px;
-  gap: 0 14px;
-  padding: 0 clamp(18px, 2.2vw, 36px);
+  gap: 0 12px;
+  padding: 5px clamp(18px, 2.2vw, 36px);
   font-size: 14px;
 }
-.leaf-location, .leaf-home, .leaf-shortcuts, .leaf-shortcuts > *, .leaf-sync,
+.leaf-location, .leaf-actions, .leaf-shortcuts, .leaf-shortcuts > *, .leaf-sync,
 .leaf-tools :is(a, button) {
   display: flex;
   align-items: center;
   white-space: nowrap;
 }
-.leaf-location { gap: 10px; min-width: 0; font-weight: 550; }
-.leaf-home { gap: 18px; border-radius: 6px; min-height: 44px; }
+.leaf-location, .leaf-actions { gap: 10px; width: max-content; }
+.leaf-location { grid-column: 1; grid-row: 1; font-weight: 550; }
+.leaf-actions { grid-column: 3; grid-row: 1; justify-self: end; }
 .leaf-wordmark {
+  display: grid;
+  align-items: center;
+  min-height: 42px;
+  border-radius: 6px;
   color: var(--color-primary-600);
   font: 30px/1 var(--font-brand);
   letter-spacing: -.02em;
 }
-.leaf-home span + span { border-left: 1px solid var(--surface-line); padding-left: 18px; line-height: 17px; }
-.leaf-parent { color: var(--color-text-secondary); font-weight: 450; }
-.leaf-home:hover, .leaf-home[aria-current] { color: var(--color-primary-700); }
 .leaf-crumb { width: 14px; height: 14px; flex-shrink: 0; color: var(--color-slate-400); }
-.leaf-shortcuts { margin-right: auto; gap: 4px; }
+.leaf-shortcuts {
+  justify-self: center;
+  grid-column: 2;
+  grid-row: 1;
+  gap: 4px;
+  width: max-content;
+}
+.leaf-bar[data-stacked] .leaf-shortcuts { grid-column: 1/-1; grid-row: 2; }
 .leaf-shortcuts > *, .leaf-sync {
   justify-content: center;
   color: var(--color-text-secondary);
@@ -521,7 +530,7 @@
 .leaf-sync i { background: #289063; width: 7px; height: 7px; border-radius: 50%; }
 .leaf-sync svg:last-child { color: var(--color-text-muted); }
 .leaf-sync:hover, .leaf-shortcuts > :is(:hover, [aria-expanded=true]) { background: #f7f4f4; color: var(--color-text-primary); }
-.leaf-home:focus-visible, .leaf-shortcuts > :focus-visible, .leaf-sync:focus-visible,
+.leaf-wordmark:focus-visible, .leaf-shortcuts > :focus-visible, .leaf-sync:focus-visible,
 .leaf-tools :is(a, button):focus-visible { outline: 2px solid var(--color-primary-400); outline-offset: 1px; }
 .leaf-tools {
   width: min(304px, calc(100vw - 16px));
@@ -581,21 +590,25 @@
   .leaf-shortcuts a svg { display: none; }
 }
 @media (max-width: 939px) {
-  .leaf-bar { min-height: 0; padding: 2px 13px 4px; column-gap: 6px; }
-  .leaf-home { gap: 11px; }
-  .leaf-home span + span { padding-left: 11px; }
-  .leaf-location { margin-right: auto; }
+  .leaf-bar { padding-inline: 13px; }
   .leaf-wordmark { font-size: 26px; }
   .leaf-sync { padding: 0 5px; gap: 6px; font-size: 12px; }
-  .leaf-shortcuts { order: 1; width: 100%; gap: 3px; }
-  .leaf-shortcuts > * { height: 44px; padding: 0 14px; }
+  .leaf-shortcuts > * { height: 44px; }
 }
-@media (max-width: 540px) {
-  .leaf-bar { padding-inline: 9px; }
-  .leaf-shortcuts > * { flex: 1 0 auto; min-width: 44px; padding: 0 4px; }
+@media (max-width: 739px) {
+  .leaf-bar { padding: 1px 10px 4px; min-height: 0; }
+  .leaf-shortcuts { grid-column: 1/-1; grid-row: 2; gap: 3px; }
+  .leaf-shortcuts > * { padding-inline: clamp(4px, 1.5vw, 12px); min-width: 44px; }
+  .leaf-actions { gap: 2px; }
+}
+@media (max-width: 459px) {
+  .leaf-bar { padding-inline: 6px; }
+  .leaf-shortcuts { gap: 0; justify-content: center; width: 100%; max-width: 400px; }
+  .leaf-shortcuts > * { padding-inline: 3px; flex: 1 0 auto; }
+  .leaf-actions > button span { display: none; }
   .leaf-crumb { display: none; }
 }
-@media (max-width: 359px) {
-  .leaf-shortcuts { gap: 1px; }
-  .leaf-shortcuts > * { font-size: 12px; padding: 0 2px; }
+@media (max-width: 369px) {
+  .leaf-shortcuts > * { font-size: 12px; padding-inline: 1px; min-width: 40px; }
+  .leaf-shortcuts button { gap: 2px; }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { BookOpen, ChevronDown, Pin, Plus } from 'lucide-react';
+import { BookOpen, ChevronDown, ListChecks, Pin, Plus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { NAV_ITEMS, type NavItem } from './navItems';
 
@@ -24,7 +24,7 @@ function readShortcuts(): string[] {
   return defaults;
 }
 
-export function FeatureNav({ glossaryPath }: { glossaryPath: string }) {
+export function FeatureNav({ glossaryPath, atHome }: { glossaryPath: string; atHome: boolean }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [paths, setPaths] = useState(readShortcuts);
@@ -70,6 +70,10 @@ export function FeatureNav({ glossaryPath }: { glossaryPath: string }) {
 
   return (
     <nav className="leaf-shortcuts" aria-label="常用功能">
+      <Link to="/workbench" aria-label="回到工作台" className="leaf-home" aria-current={atHome ? 'page' : undefined}>
+        <ListChecks aria-hidden />
+        工作台
+      </Link>
       {shortcuts.map(item => link(item, true))}
       <Popover open={open} onOpenChange={toggleMenu}>
         <PopoverTrigger asChild>
