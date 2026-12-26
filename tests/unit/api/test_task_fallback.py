@@ -19,8 +19,8 @@ def routes(monkeypatch):
     monkeypatch.setattr(provider_adapter, "get_config_loader", lambda: loader)
     monkeypatch.setattr(provider_adapter, "bounded_sleep", lambda _: None)
     monkeypatch.setattr(llm_factory, "get_task_model_alias", lambda task: "gpt-6.2-sol")
-    monkeypatch.setattr(llm_factory, "get_task_fallback_alias",
-                        lambda task: "gemini-flash" if task == "post" else None)
+    loader.load().task_fallbacks = {"post": "gemini-flash"}
+    monkeypatch.setattr("src.llm.config_loader.get_config_loader", lambda: loader)
     monkeypatch.setattr(llm_factory, "get_provider_adapter", provider_adapter.ProviderAdapter)
 
     def create_provider(self, attempt):

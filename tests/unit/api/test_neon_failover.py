@@ -1,7 +1,9 @@
 """Exercise the production task defaults and real adapter, without network calls."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from google.genai.errors import ClientError, ServerError
 
@@ -9,6 +11,7 @@ from src.api.utils import llm_factory
 from src.llm import execution_context, provider_adapter
 from src.llm.config_loader import ConfigLoader
 from src.llm.gemini import GeminiProvider
+from src.llm.openai_official import OpenAIOfficialProvider
 from src.llm.errors import (
     LLMConfigurationError,
     LLMDeadlineExceededError,
@@ -19,12 +22,14 @@ from src.llm.errors import (
 
 NEON = "gemini-4-neon"
 HYDROGEN = "gemini-4-hydrogen"
+OPENAI = "gpt-6.2-sol"
 
 
 @pytest.fixture
 def transport(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-only")
     monkeypatch.delenv("GEMINI_BACKUP_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     loader = ConfigLoader(str(Path(__file__).resolve().parents[3] / "config/llm_providers.yaml"))
     monkeypatch.setattr("src.llm.config_loader.get_config_loader", lambda: loader)
     monkeypatch.setattr(provider_adapter, "get_config_loader", lambda: loader)
@@ -32,14 +37,18 @@ def transport(monkeypatch):
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(execution_context, "time", SimpleNamespace(
         monotonic=lambda: clock.now, sleep=lambda s: setattr(clock, "now", clock.now + s)))
-    state = SimpleNamespace(calls=[], error=None, elapsed=0.0, fail_backup=False)
+    state = SimpleNamespace(calls=[], error=None, elapsed=0.0, fail_backup=False,
+                            loader=loader, hydrogen_error=None, use_full_budget=False)
 
     def generate_once(self, *, attempt, timeout, **kwargs):
         model = attempt.model_name
         state.calls.append((model, timeout))
         if model == NEON and state.error:
-            clock.now += state.elapsed
+            clock.now += timeout if state.use_full_budget else state.elapsed
             raise state.error
+        if model == HYDROGEN and state.hydrogen_error:
+            clock.now += timeout if state.use_full_budget else 0
+            raise state.hydrogen_error
         if state.fail_backup:
             raise LLMUpstreamUnavailableError("backup unavailable")
         return "ok"
@@ -47,6 +56,30 @@ def transport(monkeypatch):
     monkeypatch.setattr(GeminiProvider, "_generate_once", generate_once)
     yield state
     provider_adapter.get_provider_adapter.cache_clear()
+
+
+@pytest.fixture
+def three_routes(transport, monkeypatch):
+    transport.loader.load().providers["openai-official"].api_keys[0].key = "test-only"
+    transport.status = 200
+
+    def reply(request):
+        body = json.loads(request.content)
+        transport.calls.append((body["model"], request.extensions["timeout"]["read"]))
+        assert str(request.url) == "https://api.openai.com/v1/chat/completions"
+        assert body["store"] is False
+        assert body["messages"] == [{"role": "user", "content": "test"}]
+        if transport.status != 200:
+            return httpx.Response(transport.status, json={"error": {"message": "unavailable"}})
+        return httpx.Response(200, json={
+            "id": "test", "object": "chat.completion", "created": 0, "model": OPENAI,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "third"},
+                         "finish_reason": "stop"}],
+        })
+
+    monkeypatch.setattr(OpenAIOfficialProvider, "_build_http_client",
+                        lambda self: httpx.Client(transport=httpx.MockTransport(reply)))
+    return transport
 
 
 def run(task="post", **kwargs):
@@ -110,8 +143,49 @@ def test_expired_deadline_suppresses_backup(transport):
     assert len(transport.calls) == 1
 
 
-def test_backup_failure_stops_after_two_attempts(transport):
+def test_missing_openai_key_keeps_two_attempts(transport):
     transport.error, transport.fail_backup = LLMTimeoutError("timeout"), True
     with pytest.raises(LLMUpstreamUnavailableError, match="backup unavailable"):
         run()
     assert [m for m, _ in transport.calls] == [NEON, HYDROGEN]
+
+
+@pytest.mark.parametrize("task", ["post", "post_optimize", "slack"])
+def test_two_timeouts_leave_time_for_official_openai(three_routes, task):
+    state = three_routes
+    state.error = TimeoutError("read timeout")
+    state.hydrogen_error = ServerError(504, {"error": {"message": "Deadline expired"}})
+    state.use_full_budget = True
+    meta = {}
+    assert run(task, result_metadata=meta) == "third"
+    assert [m for m, _ in state.calls] == [NEON, HYDROGEN, OPENAI]
+    assert state.calls[0][1] == 120
+    assert state.calls[1][1] >= 20 and state.calls[2][1] >= 20
+    assert sum(t for _, t in state.calls) + 1.5 <= 170
+    assert meta == {"model_used": OPENAI, "real_model_used": OPENAI,
+                    "provider_used": "openai-official", "fallback_used": True, "attempt": 3}
+
+
+def test_success_on_either_gemini_never_calls_openai(three_routes):
+    assert run() == "ok"
+    three_routes.error = LLMTimeoutError("timeout")
+    assert run() == "ok"
+    assert [m for m, _ in three_routes.calls] == [NEON, NEON, HYDROGEN]
+
+
+@pytest.mark.parametrize("error", [ClientError(403, {"error": {"message": "Forbidden"}}),
+                                   LLMRequestCancelledError("cancelled")])
+def test_permanent_second_error_or_cancellation_stops_chain(three_routes, error):
+    three_routes.error = LLMTimeoutError("timeout")
+    three_routes.hydrogen_error = error
+    with pytest.raises(type(error)):
+        run()
+    assert [m for m, _ in three_routes.calls] == [NEON, HYDROGEN]
+
+
+def test_failed_openai_does_not_restart_chain(three_routes):
+    three_routes.error = three_routes.hydrogen_error = LLMUpstreamUnavailableError("503")
+    three_routes.status = 503
+    with pytest.raises(LLMUpstreamUnavailableError, match="Official OpenAI"):
+        run()
+    assert [m for m, _ in three_routes.calls] == [NEON, HYDROGEN, OPENAI]
