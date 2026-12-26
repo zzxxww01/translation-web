@@ -47,14 +47,14 @@ it('leaves the model to the server for default chat, web search and regeneration
   vi.spyOn(chatApi, 'create').mockResolvedValue(doc('c_auto'));
   const response = doc('c_auto', [
     { role: 'user', content: '今天有什么新闻' },
-    { role: 'assistant', content: '新闻摘要', model: 'gpt-6.2-sol' },
+    { role: 'assistant', content: '新闻摘要', model: 'gpt-6.3-astra' },
   ]);
   const send = vi.spyOn(chatApi, 'send').mockResolvedValue(response);
   const reply = vi.spyOn(chatApi, 'reply').mockResolvedValue(response);
   await act(async () => root.render(<ChatFeature />));
   await type('今天有什么新闻');
   expect(send.mock.calls[0][2]).toStrictEqual({ web_search: true });
-  expect(host.textContent).toContain('GPT-6.2 Sol');
+  expect(host.textContent).toContain('GPT-6.3 Astra');
   await act(async () => button('联网').click());
   await act(async () => button('重新回答').click());
   expect(reply.mock.calls[0][1]).toStrictEqual({ web_search: false });

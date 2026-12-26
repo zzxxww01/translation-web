@@ -27,6 +27,7 @@ const modelNames: Record<string, string> = {
   'gemini-4-neon': 'Gemini 4 Neon',
   'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
   'gpt-6.2-sol': 'GPT-6.2 Sol',
+  'gpt-6.3-astra': 'GPT-6.3 Astra',
 };
 
 function shortTime(seconds?: number) {
