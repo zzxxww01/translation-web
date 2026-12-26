@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS slack_backfill (
     PRIMARY KEY(channel_id, thread_ts)
 );
 CREATE INDEX IF NOT EXISTS idx_slack_due ON slack_backfill(due, touched);
+CREATE INDEX IF NOT EXISTS idx_slack_pending ON slack_backfill
+    (channel_id, (cursor!='') DESC, touched, thread_ts DESC, due) WHERE thread_ts!='' AND complete=0;
+CREATE INDEX IF NOT EXISTS idx_slack_progress ON slack_backfill
+    (channel_id, complete, due, thread_ts) WHERE thread_ts!='';
+CREATE INDEX IF NOT EXISTS idx_slack_gaps ON slack_backfill(channel_id) WHERE error!='';
 CREATE TABLE IF NOT EXISTS slack_worker (
     id INTEGER PRIMARY KEY CHECK(id=1), available REAL NOT NULL DEFAULT 0,
     last_sync REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
@@ -139,14 +144,14 @@ class SlackStore:
 
     def _upsert_rows(self, rows: list, roots: list) -> None:
         self._db.executemany(
-                """INSERT INTO messages (channel_id, ts, ts_num, thread_ts, in_history, deleted, raw, updated_at)
+            """INSERT INTO messages (channel_id, ts, ts_num, thread_ts, in_history, deleted, raw, updated_at)
                    VALUES (?, ?, ?, ?, ?, 0, ?, ?)
                    ON CONFLICT (channel_id, ts) DO UPDATE SET
                      thread_ts = excluded.thread_ts,
                      in_history = MAX(messages.in_history, excluded.in_history),
                      deleted = 0, raw = excluded.raw, updated_at = excluded.updated_at""",
-                rows,
-            )
+            rows,
+        )
         # 常规增量同步也能发现未关注线程。只有根帖回复数或最后回复变更才重新入队。
         if roots:
             self._db.executemany(
@@ -319,26 +324,40 @@ class SlackStore:
                 (channel, thread),
             )
 
-    def seed_backfill(self) -> None:
+    def known_channels(self) -> set:
+        """只用过去实际同步过主消息的会话，不从搜索结果或提及记录扩大权限。"""
+        with self._lock:
+            return {r[0] for r in self._db.execute("SELECT channel_id FROM conv_state")}
+
+    def seed_backfill(self) -> bool:
         """后台分批索引老库。是否允许读取仍由每轮授权清单决定。"""
         with self._lock:
             position = self._db.execute("SELECT position FROM slack_seed").fetchone()[0]
             if position < 0:
-                return
+                return False
             rows = self._db.execute(
-                """SELECT rowid, channel_id, ts, raw FROM messages WHERE rowid>?
-                   AND in_history=1 AND deleted=0 ORDER BY rowid LIMIT 500""", (position,),
+                """SELECT rowid, channel_id, ts, CASE WHEN in_history=1 AND deleted=0 THEN raw END AS raw
+                   FROM messages WHERE rowid>? ORDER BY rowid LIMIT 500""", (position,),
             ).fetchall()
-            roots = []
-            for row in rows:
+        roots = []
+        for row in rows:
+            if row["raw"]:
                 msg = json.loads(row["raw"])
                 if (msg.get("reply_count") or msg.get("latest_reply")) and (msg.get("thread_ts") or row["ts"]) == row["ts"]:
                     roots.append((row["channel_id"], row["ts"], f"{msg.get('reply_count', '')}:{msg.get('latest_reply', '')}"))
-            if roots:
+        more = len(rows) == 500
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
                 self._db.executemany(
                     "INSERT OR IGNORE INTO slack_backfill(channel_id, thread_ts, signature) VALUES (?, ?, ?)", roots,
                 )
-            self._db.execute("UPDATE slack_seed SET position=?", (rows[-1]["rowid"] if len(rows) == 500 else -1,))
+                self._db.execute("UPDATE slack_seed SET position=?", (rows[-1]["rowid"] if more else -1,))
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+        return more
 
     def claim_backfill(self, now: float) -> bool:
         # 同一缓存多个进程同时运行时只有一个能拿到本轮。进程崩溃后租约自动失效。
@@ -373,13 +392,39 @@ class SlackStore:
                 except Exception:
                     self._db.execute("ROLLBACK")
                     raise
-            # 交替调度主消息和讨论串。页尾重新排队，避免一个大频道一直占用。
-            row = self._db.execute(
-                """SELECT b.* FROM slack_backfill b JOIN slack_scope s USING(channel_id)
-                   WHERE due<=? ORDER BY (thread_ts!='')=(SELECT prefer_thread FROM slack_worker) DESC,
-                   (cursor!='') DESC, touched, thread_ts DESC LIMIT 1""", (now,)
-            ).fetchone()
-            return dict(row) if row else None
+            # 每个会话通过索引取一个候选，再从中选择最久未调度的会话。
+            prefer = self._db.execute("SELECT prefer_thread FROM slack_worker").fetchone()[0]
+            for threads in (prefer, not prefer):
+                if threads:
+                    row = self._next_thread(now)
+                else:
+                    row = self._db.execute(
+                        """SELECT b.* FROM slack_scope s CROSS JOIN slack_backfill b
+                           WHERE b.channel_id=s.channel_id AND b.thread_ts='' AND b.due<=?
+                           ORDER BY b.touched, b.channel_id LIMIT 1""", (now,),
+                    ).fetchone()
+                if row:
+                    return dict(row)
+            return None
+
+    def _next_thread(self, now: float) -> Optional[sqlite3.Row]:
+        # 长串优先续页以免游标过期。旧串定期核查排在未完成的任务之后。
+        row = self._db.execute(
+            """SELECT b.* FROM slack_scope s CROSS JOIN slack_backfill b
+               WHERE b.rowid=(SELECT q.rowid FROM slack_backfill q INDEXED BY idx_slack_pending
+                  WHERE q.channel_id=s.channel_id AND q.thread_ts!='' AND q.complete=0 AND q.due<=?
+                  ORDER BY (q.cursor!='') DESC, q.touched, q.thread_ts DESC LIMIT 1)
+               ORDER BY b.touched, b.thread_ts DESC LIMIT 1""", (now,),
+        ).fetchone()
+        if row:
+            return row
+        return self._db.execute(
+            """SELECT b.* FROM slack_scope s CROSS JOIN slack_backfill b
+               WHERE b.rowid=(SELECT q.rowid FROM slack_backfill q INDEXED BY idx_slack_progress
+                  WHERE q.channel_id=s.channel_id AND q.thread_ts!='' AND q.complete=1 AND q.due<=?
+                  ORDER BY q.due LIMIT 1)
+               ORDER BY b.due LIMIT 1""", (now,),
+        ).fetchone()
 
     def save_backfill(self, job: Dict[str, Any], now: float, delay: float, *,
                       cursor: str = "", edge: str = "", error: str = "", done: bool = False) -> None:
@@ -431,14 +476,15 @@ class SlackStore:
             status = dict(self._db.execute("SELECT * FROM slack_worker").fetchone())
             rows = self._db.execute(
                 """SELECT COUNT(*) AS conversations, COUNT(*) FILTER (WHERE complete) AS history_complete
-                   FROM slack_backfill JOIN slack_scope USING(channel_id) WHERE thread_ts=''"""
+                   FROM slack_scope s CROSS JOIN slack_backfill b WHERE b.channel_id=s.channel_id AND thread_ts=''"""
             ).fetchone()
             threads = self._db.execute(
                 """SELECT COUNT(*) AS threads, COUNT(*) FILTER (WHERE complete) AS threads_complete
-                   FROM slack_backfill JOIN slack_scope USING(channel_id) WHERE thread_ts!=''"""
+                   FROM slack_scope s CROSS JOIN slack_backfill b INDEXED BY idx_slack_progress
+                   WHERE b.channel_id=s.channel_id AND b.thread_ts!=''"""
             ).fetchone()
             gaps = self._db.execute(
-                """SELECT COUNT(*) FROM slack_backfill b WHERE error!='' AND
+                """SELECT COUNT(*) FROM slack_backfill b INDEXED BY idx_slack_gaps WHERE error!='' AND
                    (EXISTS (SELECT 1 FROM slack_scope s WHERE s.channel_id=b.channel_id)
                     OR NOT EXISTS (SELECT 1 FROM slack_scope))"""
             ).fetchone()[0]

@@ -149,6 +149,115 @@ def test_short_final_response_is_a_gap_not_a_deletion(env):
     assert tick(env)["threads_complete"] == 1
 
 
+def test_old_hidden_conversations_are_reverified_without_changing_sidebar(env):
+    inbox, slack, _ = env
+    original = slack.call
+    dm = "D000000001"
+    member = "C000000002"
+    left = "C000000003"
+    hidden = "D000000002"
+    other = "D000000003"
+    for channel in (dm, member, left, hidden, other):
+        inbox.db.set_conv_state(channel, newest_ts=ts(0), complete=True)
+
+    grant = {
+        dm: {"id": dm, "is_im": True, "user": "UAAAAAAAA1", "is_open": False},
+        member: {"id": member, "is_member": True, "is_archived": True},
+        left: {"id": left, "is_member": False},
+        other: {"id": dm, "is_im": True, "user": "UAAAAAAAA1"},
+    }
+
+    def call(method, **params):
+        if method == "conversations.info" and params["channel"] != CID:
+            slack.calls.append((method, params))
+            if params["channel"] == hidden:
+                raise SlackInboxError("SLACK_ERROR", "channel_not_found")
+            return {"channel": grant[params["channel"]]}
+        return original(method, **params)
+
+    slack.call = call
+    assert [c["id"] for c in inbox.conversations()] == [CID]
+    for _ in range(9):
+        env[2].t += 31
+        res = run_once(inbox)
+    assert res["conversations"] == res["history_complete"] == 3
+    assert res["legacy_unavailable"] == 3 and res["legacy_pending"] == 0
+    assert {p["channel"] for p in slack.history_calls()} == {dm, member, CID}
+    assert [c["id"] for c in inbox.conversations()] == [CID]
+    assert len([1 for m, p in slack.calls if m == "conversations.info" and p["channel"] != CID]) == 5
+    grant[member]["is_member"] = False
+    inbox._cache.clear()
+    env[2].t += 40
+    assert run_once(inbox)["conversations"] <= 2
+
+
+def test_legacy_probe_respects_rate_limit_and_never_assumes_permission(env):
+    inbox, slack, clock = env
+    old = "D000000004"
+    inbox.db.set_conv_state(old, newest_ts=ts(0))
+    original = slack.call
+
+    def rate_limit(method, **params):
+        if method == "conversations.info" and params["channel"] == old:
+            raise SlackInboxError("RATE_LIMITED", "slow down", 429)
+        return original(method, **params)
+
+    slack.call = rate_limit
+    assert tick(env)["retry_after"] >= 60
+    assert not slack.history_calls()
+    slack.call = original
+    assert run_once(inbox)["error"] == "RATE_LIMITED"
+    clock.t += 61
+    assert run_once(inbox)["legacy_unavailable"] == 1
+    assert {p["channel"] for p in slack.history_calls()} == {CID}
+
+
+def test_seed_advances_in_bounded_chunks_and_resumes_after_reopen(env):
+    inbox, slack, clock = env
+    inbox.db.upsert(CID, [{"ts": ts(n), "thread_ts": ts(-1)} for n in range(600)], in_history=False)
+    inbox.db.upsert(CID, [{"ts": ts(700), "reply_count": 1}], in_history=True)
+    inbox.db._db.execute("DELETE FROM slack_backfill")
+    assert inbox.db.seed_backfill()
+    assert inbox.db._db.execute("SELECT position FROM slack_seed").fetchone()[0] == 500
+    inbox.db.close()
+    second = SlackInbox(inbox.store, inbox.cache_dir, client_factory=lambda _: slack, now=clock)
+    assert not second.db.seed_backfill()
+    second.db.next_backfill({CID}, clock.t)
+    assert summary(second)["threads"] == 1
+
+
+def test_paginated_channel_does_not_starve_other_channels(env):
+    db = env[0].db
+    channels = {CID, "C000000002", "C000000003"}
+    visited = []
+    for now in range(1, 7):
+        task = db.next_backfill(channels, now)
+        visited.append(task["channel_id"])
+        db.save_backfill(task, now, 0, cursor="more")
+    assert set(visited[:3]) == channels and set(visited[3:]) == channels
+
+
+def test_large_backlog_respects_scope_and_does_not_sort_all_pending_rows(env):
+    db = env[0].db
+    db._db.execute(
+        """WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<30000)
+           INSERT INTO slack_backfill(channel_id, thread_ts, complete, due)
+           SELECT CASE WHEN n%2 THEN ? ELSE 'C000000002' END, printf('%010d', n), n%3=0,
+           CASE WHEN n%3=0 THEN 9999 ELSE 0 END FROM seq""", (CID,),
+    )
+    db.next_backfill({CID}, 1)
+    db._db.execute("UPDATE slack_worker SET prefer_thread=1")
+    # 使用 SQLite 指令数，避免硬件和并发导致耗时断言偶发失败。
+    db._db.set_progress_handler(lambda: 1, 15000)
+    try:
+        task = db.next_backfill({CID}, 2)
+    finally:
+        db._db.set_progress_handler(None, 0)
+    assert task["channel_id"] == CID and task["thread_ts"] == "0000029999"
+    assert db.backfill_summary()["threads"] == 15000
+    assert db.backfill_summary()["threads_complete"] == 5000
+
+
 def test_changed_credentials_never_reuse_bound_store(env):
     inbox, slack, clock = env
     slack.add(0)
