@@ -61,6 +61,34 @@ def act(o, row, op, **data):
     return o.desk.detail(row["id"], o.allowed, dict(version=row["version"], op=op, **data))
 
 
+def test_task_list_distinguishes_pending_source_from_an_existing_suggestion(office):
+    o = office
+    o.docs.clear()
+    o.db.upsert(o.c, [dict(o.root, text="Please translate this to Chinese\nHello")], True)
+    pending = scan(o)
+    assert pending["postedAt"] == float(o.t)
+    assert pending["extract"] and not pending["hasSource"]
+    assert not pending["hasSuggestion"] and pending["warnings"] == []
+    assert pending["direct"] is False and pending["due"] == 0
+
+    manual = act(o, run(o), "edit", body="手改")
+    o.db.upsert(o.c, [dict(o.root, text="Please translate this to Chinese\nHello again",
+                           edited={"ts": str(time.time())})], True)
+    changed = scan(o)
+    assert changed["hasSource"] and changed["extract"]
+    assert changed["postedAt"] == float(o.t) < changed["updated"]
+    compared = run(o)
+    summary, = o.desk.items(o.allowed)
+    assert summary["hasSource"] and not summary["extract"]
+    assert summary["hasSuggestion"] and compared["suggestion"] == "定稿"
+    assert summary["warnings"] == compared["warnings"] and summary["warnings"]
+    assert compared["body"] == manual["body"]
+    assert not {"body", "source", "suggestion", "thread", "stages", "revision"} & summary.keys()
+    act(o, compared, "resolve")
+    resolved, = o.desk.items(o.allowed)
+    assert not resolved["hasSuggestion"] and resolved["warnings"] == []
+
+
 def test_copy_is_explicit_scoped_and_persistent(office):
     o = office
     row = run(o)

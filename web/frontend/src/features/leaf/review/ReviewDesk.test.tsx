@@ -43,7 +43,20 @@ const createItem = (id: string): ReviewItem => ({
 });
 let root: Root, container: HTMLDivElement, client: QueryClient, items: ReviewItem[];
 const writeText = vi.fn();
-const board = () => ({ enabled: true, items, sync: { last_sync: 1 } });
+const board = () => ({
+  enabled: true,
+  items,
+  sync: {
+    last_sync: 1,
+    conversations: 1,
+    history_complete: 1,
+    threads: 2,
+    threads_complete: 2,
+    retry_after: 0,
+    gaps: 0,
+    error: '',
+  },
+});
 const btn = (name: string) =>
   Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(name))!;
 const renderUpdates = async (perform: () => void) => {
@@ -58,6 +71,26 @@ const waitForButton = (name: string) =>
     expect(button.disabled, name).toBe(false);
     return button;
   });
+const openTask = async (title = '标题 a', action = '确认并复制') => {
+  const row = await waitForButton(title);
+  await renderUpdates(() => row.click());
+  await waitForButton(action);
+  expect(container.querySelector('.headline')?.textContent).toContain(title);
+};
+const searchField = () => container.querySelector<HTMLInputElement>('input[aria-label="搜索全部任务"]')!;
+const search = async (text: string) =>
+  renderUpdates(() => {
+    const field = searchField();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const checkTask = (): ReviewItem => ({
+  ...createItem('review'),
+  state: 'check',
+  channel: 'launch-updates',
+  editor: { summary: '产品发布计划', focus: '请确认发布日是周几。', evidence: [], findings: [] },
+  warnings: ['核对日期'],
+});
 beforeEach(async () => {
   // Flush query notifications inside act, independent of CI timer granularity.
   notifyManager.setScheduler(queueMicrotask);
@@ -105,7 +138,7 @@ beforeEach(async () => {
       </QueryClientProvider>,
     ),
   );
-  await waitForButton('确认并复制');
+  await waitForButton('标题 a');
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -118,7 +151,69 @@ afterEach(async () => {
   Reflect.deleteProperty(navigator, 'clipboard');
 });
 
+it('starts on a grouped agenda without requesting or copying a draft in the background', async () => {
+  items = [
+    items[0],
+    checkTask(),
+    { ...createItem('paused'), state: 'check', blocked: true },
+    { ...createItem('busy'), state: 'working', progress: '已完成 2/4' },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  for (const group of ['审核并复制', '核对细节', '暂缓处理', 'AI 处理中']) {
+    expect(container.textContent).toContain(group);
+  }
+  expect(container.textContent).toContain('请确认发布日是周几');
+  expect(container.querySelector('.headline')).toBeNull();
+  await renderUpdates(() =>
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })),
+  );
+  expect(vi.mocked(apiClient.get).mock.calls.map(([path]) => path)).toEqual(['/review']);
+  expect(apiClient.post).not.toHaveBeenCalled();
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it('finds tasks across groups, opens the selected one and preserves the search on return', async () => {
+  items = [items[0], checkTask()];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  for (const query of ['标题 review', 'launch-updates', '产品发布计划', '发布日是周几']) {
+    await search(query);
+    expect(btn('标题 review')).toBeTruthy();
+    expect(btn('标题 a')).toBeFalsy();
+  }
+  await openTask('标题 review', '已核对，保留此稿');
+  expect(btn('确认并复制')).toBeFalsy();
+  await renderUpdates(() => btn('全部任务').click());
+  expect(searchField().value).toBe('发布日是周几');
+  expect(btn('标题 review')).toBeTruthy();
+  expect(btn('标题 a')).toBeFalsy();
+  await search('');
+  expect(btn('标题 a')).toBeTruthy();
+  await renderUpdates(() =>
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })),
+  );
+  expect(apiClient.post).not.toHaveBeenCalled();
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it('skips paused drafts and active AI jobs when advancing after a copy', async () => {
+  items = [
+    items[0],
+    { ...createItem('paused'), state: 'check', blocked: true },
+    { ...createItem('busy'), state: 'working' },
+    { ...createItem('rewriting'), revising: true },
+    checkTask(),
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await openTask();
+  await renderUpdates(() => btn('确认并复制').click());
+  await waitForButton('已核对，保留此稿');
+  expect(container.querySelector('.headline')?.textContent).toContain('标题 review');
+  expect(writeText).toHaveBeenCalledExactlyOnceWith('译文 a');
+  expect(apiClient.post).toHaveBeenCalledTimes(1);
+});
+
 it('opens the next translation and undoes only the recorded copy', async () => {
+  await openTask();
   await renderUpdates(() => btn('确认并复制').click());
   await renderUpdates(() => {});
   expect(writeText).toHaveBeenCalledWith('译文 a');
@@ -130,6 +225,7 @@ it('opens the next translation and undoes only the recorded copy', async () => {
 });
 
 it('keeps failed draft text editable without offering premature approval or restore', async () => {
+  await openTask();
   items = [
     { ...items[0], state: 'check', failed: true, version: '2', manual: true, stages: ['未完成的译稿'] },
     items[1],
@@ -144,6 +240,7 @@ it('keeps failed draft text editable without offering premature approval or rest
 });
 
 it('reports missing Slack replies even during successful polling and shows legacy gaps', async () => {
+  await openTask();
   const sync = {
     last_sync: 2,
     conversations: 20,
@@ -166,6 +263,7 @@ it('reports missing Slack replies even during successful polling and shows legac
 });
 
 it('keeps an open edit when polling detects a new version and blocks stale saves', async () => {
+  await openTask();
   await renderUpdates(() => btn('编辑').click());
   const input = container.querySelector('textarea')!;
   await act(async () => {
@@ -181,6 +279,7 @@ it('keeps an open edit when polling detects a new version and blocks stale saves
 });
 
 it('opens the cited message and uses the summary from a fresh list without replacing the article', async () => {
+  await openTask();
   items = [
     {
       ...items[0],
@@ -205,6 +304,7 @@ it('opens the cited message and uses the summary from a fresh list without repla
 });
 
 it('requests a rewrite, navigates while it runs, and only edits after explicit acceptance', async () => {
+  await openTask();
   const input = container.querySelector<HTMLInputElement>('input[aria-label="改稿要求"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '改成中文标点');
@@ -248,6 +348,7 @@ it('requests a rewrite, navigates while it runs, and only edits after explicit a
 });
 
 it('can cancel generation and keep the saved version', async () => {
+  await openTask();
   await renderUpdates(() => btn('更简练').click());
   expect(items[0].revisionRequest).toBeTruthy();
   const cancel = await waitForButton('取消改稿');
@@ -256,4 +357,15 @@ it('can cancel generation and keep the saved version', async () => {
   expect(items[0].revising).toBe(false);
   expect(items[0].body).toBe('译文 a');
   expect(writeText).not.toHaveBeenCalled();
+});
+
+it('finishes the selected search instead of opening an unrelated translation', async () => {
+  await search('标题 a');
+  await openTask();
+  await renderUpdates(() => btn('确认并复制').click());
+  await waitForButton('标题 a');
+  expect(searchField().value).toBe('标题 a');
+  expect(container.querySelector('.headline')).toBeNull();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith('译文 a');
+  expect(apiClient.get).not.toHaveBeenCalledWith('/review/b', expect.anything());
 });

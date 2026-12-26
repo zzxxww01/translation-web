@@ -18,6 +18,13 @@ export interface ReviewSummary {
   draft_id: string;
   blocked?: boolean;
   failed?: boolean;
+  direct?: boolean;
+  due?: number;
+  postedAt?: number;
+  warnings?: string[];
+  hasSuggestion?: boolean;
+  hasSource?: boolean;
+  extract?: boolean;
   editor?: { summary: string; focus: string; evidence: number[]; findings: string[] };
   revising?: boolean;
   hasRevision?: boolean;
@@ -26,14 +33,6 @@ export interface ReviewSummary {
   revisionRequest?: string;
   canUndoRevision?: boolean;
 }
-export const tabNames = {
-  ready: '待审核',
-  check: '需核对',
-  done: '已复制',
-  working: '处理中',
-  ignored: '已收起',
-};
-export type Tab = keyof typeof tabNames;
 export const displayTime = (at: number) =>
   at
     ? new Date(at * 1000).toLocaleString('zh-CN', {
