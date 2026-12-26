@@ -53,9 +53,11 @@ const categories = [
 export function issues(t: Task): string[] {
   const text = (
     t.proof?.status === 'decision'
-      ? [t.proof.question, t.proof.note]
+      ? [t.proof.question || t.proof.note]
       : [t.reason, ...(t.warnings ?? []), ...(t.editor?.findings ?? [])]
   ).join(' ');
+  if (t.proof?.status === 'decision' && /撤稿|作废|取消发布|暂不发布|撤下本稿|稿件去留/.test(text))
+    return ['稿件去留'];
   const tags: string[] = categories.filter(([, re]) => re.test(text)).map(([name]) => name);
   if (t.extract || t.hasSource === false) tags.unshift('原文提取');
   return tags.length ? tags : ['内容与表述'];
