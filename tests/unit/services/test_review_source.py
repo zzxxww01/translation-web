@@ -53,6 +53,23 @@ async def test_legacy_corrections_and_edits_to_discussion_do_not_block_existing_
     assert result["source"] == original and not result["warnings"]
 
 
+@pytest.mark.parametrize("text, conflict", [
+    ("The scheduling tool is in testing and should be available by tomorrow.", False),
+    ("We are testing logins, the dashboard should be ready later today.", False),
+    ("The date should be Friday.", True),
+    ("The dashboard should be available by tomorrow, not Monday.", True),
+    ("Correction: the site should be ready by tomorrow.", True),
+    ("The caption should be available by tomorrow, please replace the old one.", True),
+    ("The tool should be ready by tomorrow. The amount should be 15%.", True),
+])
+async def test_availability_estimates_in_discussion_are_not_copy_corrections(text, conflict):
+    original = "The team shipped a new sensor."
+    rows = [msg(original, is_source=True, after_extraction=False),
+            msg(text, 2, is_source=False, after_extraction=True, edited=True)]
+    result = await extract(rows, original, selector(original), Mock())
+    assert result["source"] == ("" if conflict else original)
+
+
 @pytest.mark.parametrize("changed", [
     msg("The run used 180 GPUs.", 2, is_source=True, edited=True, after_extraction=True),
     msg("The run used 150 GPUs. Costs doubled.", 2, is_source=True, edited=True, after_extraction=True),

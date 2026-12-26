@@ -140,3 +140,22 @@ async def test_final_review_flags_changed_figures_and_links_but_allows_equivalen
     assert any("数字" in warning for warning in result["warnings"])
     assert any("链接" in warning for warning in result["warnings"])
     llm.assert_not_awaited()
+
+
+@pytest.mark.parametrize("original,changed", [
+    ("35 MW", "35 GW"), ("30 MWh", "30 MW"), ("$5 million", "500 万元"),
+    ("$2 billion", "20 亿欧元"), ("$5", "5"), ("12 GB", "12 Gb"),
+    ("3 percent", "3 个百分点"), ("$123M", "123 美元"),
+])
+def test_same_digits_do_not_hide_an_actual_unit_change(original, changed):
+    warnings = review._inspect(original, changed)[1]
+    assert any("单位" in warning for warning in warnings)
+
+
+@pytest.mark.parametrize("original,correct", [
+    ("35 MW", "35 兆瓦"), ("30 MWh", "30 兆瓦时"), ("$5 million", "500 万美元"),
+    ("$2 billion", "20 亿美元"), ("20 GPUs", "20 张 GPU"), ("May I?", "可以吗？"),
+    ("The AB123 chips arrived.", "AB123 芯片到货了。"),
+])
+def test_exact_existing_presentations_stay_clear(original, correct):
+    assert not review._inspect(original, correct)[1]

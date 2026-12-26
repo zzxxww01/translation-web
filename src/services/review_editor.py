@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from decimal import Decimal
 
 from src.api.utils.concurrency import run_blocking
 from src.api.utils.glossary import build_glossary_context
@@ -14,6 +13,7 @@ from src.core.protected_terms import preserve_protected_terms
 from src.prompts import get_prompt_manager
 from src.prompts.contracts import object_response
 from src.services import leaf_inbox as triage
+from src.services import review_numbers
 from src.services import review_translation as translation
 
 
@@ -31,7 +31,8 @@ _ASSESS = """
 focus 只写最值得比对的一处具体表述，引用实际数字或短语，没有则留空。
 evidence 只能引用 messages 里实际提供的 i 字段（原讨论的 0 基下标），按重要性选 0 到 3 条。
 findings 仅列有材料支持的实质性问题，每条指出原文或消息与当前稿的具体差异，不报偏好。
-equivalent 仅在所有提醒都只是可严格验算的数值书写形式或空行差异、内容完整且没有事实风险时为 true。
+equivalent 仅在所有提醒都只是可严格验算的数值书写形式、日期写法或空行差异，内容完整且没有事实风险时为 true。
+例如 $123M 与 1.23 亿美元等值，March 与 3 月日期相同，May 表示可能时不是月份。
 末尾独立话题标签若只重复原文和译文正文均出现的完整型号，且正文数值一致，可视为书写形式差异。
 不能忽略标签里新加的产品或数字。一般市场动态、产品更新消息不代表同事在更正原稿。
 遇到待确认的事实、单位不明、内容不完整、链接变化、暂停、更正或版本争议，必须为 false。
@@ -91,40 +92,6 @@ def _line(value, limit: int) -> str:
     return " ".join(value.split())[:limit] if isinstance(value, str) else ""
 
 
-# This deliberately narrow whitelist permits only exact unit-preserving changes.
-# Unknown units, currencies, assumptions about dates and uncertain cases stay open.
-_QUANTITY = re.compile(
-    r"(?:(?<![A-Za-z])(?P<currency>US\$|\$|USD|CNY|RMB|EUR|€|£|¥)[ \t]*)?"
-    r"(?P<number>[+-]?\d+(?:,\d{3})*(?:\.\d+)?)[ \t]*"
-    r"(?P<scale>thousand\b|million\b|billion\b|trillion\b|[KMBT](?![a-zA-Z])|万亿|亿|万)?[ \t]*"
-    r"(?P<unit>个百分点|百分点|percentage points?|percent\b|%|％|美元|人民币|欧元|英镑|元|"
-    r"USD|CNY|RMB|EUR|[kKMGT]W(?:h)?|[kKMGT]B(?:/s)?|千瓦时|兆瓦时|千瓦|兆瓦|吉瓦)?"
-)
-_UNITS = {"$": "USD", "US$": "USD", "美元": "USD", "人民币": "CNY", "RMB": "CNY",
-          "欧元": "EUR", "€": "EUR", "£": "GBP", "英镑": "GBP", "percent": "%", "％": "%",
-          "千瓦": "kW", "兆瓦": "MW", "吉瓦": "GW", "千瓦时": "kWh", "兆瓦时": "MWh"}
-_SCALES = {**translation._SCALE, "K": 10**3, "M": 10**6, "B": 10**9, "T": 10**12}
-
-
-def _quantities(text: str) -> list[tuple[Decimal, str]] | None:
-    values = []
-    for match in _QUANTITY.finditer(translation._URL.sub("", text)):
-        prefix, unit = match["currency"], match["unit"]
-        if bool(prefix) == bool(unit) or unit == "元" or prefix == "¥":
-            return None
-        if prefix and not match["scale"] and re.match("[a-zA-Z]", match.string[match.end("number"):match.end("number") + 1]):
-            return None
-        unit = unit or prefix
-        amount = Decimal(match["number"].replace(",", "")) * _SCALES.get(match["scale"], 1)
-        values.append((amount, _UNITS.get(unit, unit)))
-    return values
-
-
-# Require a complete product identifier. Never derive a new model by joining
-# separate words or matching just the number in two different identifiers.
-_PRODUCT = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z][A-Za-z_-]*[0-9][A-Za-z0-9_-]*(?![A-Za-z0-9_-]|\.\d)")
-
-
 def _without_repeated_products(source: str, body: str) -> tuple[str, str] | None:
     lines = body.rstrip().splitlines()
     tags = set()
@@ -135,16 +102,14 @@ def _without_repeated_products(source: str, body: str) -> tuple[str, str] | None
             break
         tags.update(re.findall(r"#([\w-]+)", line))
         lines.pop()
-    if not tags:
-        return source, body
     prose = "\n".join(lines).rstrip()
-    if not prose or translation._figures(source) != translation._figures(prose):
+    if not prose:
         return None
     original, translated = (translation._URL.sub("", t) for t in (source, prose))
-    models = Counter(_PRODUCT.findall(original))
-    if models != Counter(_PRODUCT.findall(translated)):
+    models = Counter(review_numbers.PRODUCT.findall(original))
+    if models != Counter(review_numbers.PRODUCT.findall(translated)):
         return None
-    topics = set(select_xiaohongshu_hashtags(original, translated))
+    topics = set(select_xiaohongshu_hashtags(original, translated)) if tags else set()
     for tag in tags:
         if any(c.isdigit() for c in tag):
             if tag not in models:
@@ -152,8 +117,8 @@ def _without_repeated_products(source: str, body: str) -> tuple[str, str] | None
         elif tag not in original and tag not in translated and "#" + tag not in topics:
             return None
     # The identifiers have been checked independently. Their embedded digits
-    # must not be interpreted as amounts, units or percentages by _quantities.
-    return _PRODUCT.sub("", original), _PRODUCT.sub("", translated)
+    # must not be interpreted as amounts, units or percentages.
+    return review_numbers.PRODUCT.sub(" ", original), review_numbers.PRODUCT.sub(" ", translated)
 
 
 def _equivalent(source: str, body: str, warnings: list[str]) -> bool:
@@ -169,8 +134,7 @@ def _equivalent(source: str, body: str, warnings: list[str]) -> bool:
     source, body = pair
     if sum(bool(s.strip()) for s in source.splitlines()) != sum(bool(s.strip()) for s in body.splitlines()):
         return False
-    original = _quantities(source)
-    return original is not None and original == _quantities(body)
+    return review_numbers.equivalent(source, body)
 
 
 async def assess(*, source: str, body: str, messages: list[dict], warnings: list[str], brief: str, title: str) -> dict:
@@ -268,9 +232,6 @@ async def rewrite(*, source: str, body: str, instruction: str, title: str, messa
             warnings.append("建议标题包含原文中未匹配的数字，请核对。")
         if set(translation._URL.findall(suggested_title)) - set(translation._URL.findall(source or body)):
             warnings.append("建议标题含有原文之外的链接，请核对。")
-    before, after = _quantities(source or body), _quantities(proposed)
-    if before and after and before != after and not any(w.startswith("数字或百分比") for w in warnings):
-        warnings.append("金额、量级或单位与原文有差异，请核对。")
     if len(body) > 200 and len(proposed) < len(body) * 0.5:
         warnings.append("建议稿比当前译文短一半以上，请核对是否省略了重要内容。")
     if proposed == body and suggested_title == title:

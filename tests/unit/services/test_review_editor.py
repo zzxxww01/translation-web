@@ -121,6 +121,56 @@ async def test_duplicate_tag_needs_model_agreement_and_no_active_correction(llm)
     assert (await assess(source, body, warnings, [{"text": "The updated version of AB123 ships today."}]))["equivalent"]
 
 
+@pytest.mark.parametrize("source, body", [
+    ("We invested $123M.", "投资了 1.23 亿美元。\n\n#投资"),
+    ("AB123 cost $123M in 2026.", "2026 年，AB123 造价为 1.23 亿美元。"),
+    ("AB123 cost $123M in March.", "3 月，AB123 造价为 1.23 亿美元。\n#AB123"),
+    ("Revenue grew 3 percent in March 2026.", "2026 年 3 月，营收增长了 3%。\n#营收"),
+    ("On March 5, 2026 we shipped AB12.", "2026 年 3 月 5 日我们发货了 AB12。\n#AB12"),
+    ("As of Sept. 21st, 2026", "截至 2026 年 9 月 21 日"),
+    ("In May, $20M was invested.", "5 月投资了 2000 万美元。"),
+    ("We shipped in May 2026.", "我们于 2026 年 5 月发货。"),
+    ("AB123 was launched in 2026.", "AB123 于 2026 年推出。\n#AB123"),
+    ("AB123 was launched in 2026.", "AB123于2026年推出。\n#AB123"),
+    ("The AB123 needs 4 GPUs.", "AB123 需要 4 张 GPU。\n#AB123"),
+    ("May we invest $123M?", "我们能否投入 1.23 亿美元？"),
+])
+async def test_known_dates_model_ids_and_currency_scales_require_both_checks(llm, source, body):
+    warnings = translation._inspect(source, body)[1]
+    assert warnings == ["数字或百分比与原文有差异，请核对数值、单位和量级换算。"]
+    assert editor._equivalent(source, body, warnings)
+    llm.return_value = response(equivalent=False)
+    assert not (await assess(source, body, warnings))["equivalent"]
+    llm.return_value = response()
+    assert (await assess(source, body, warnings))["equivalent"]
+
+
+@pytest.mark.parametrize("source, body", [
+    ("May I ask?", "5 月我能问吗？"),
+    ("Revenue may rise.", "5 月收入可能上升。"),
+    ("AB12 was launched in March.", "AB12 在 4 月推出。\n#AB12"),
+    ("On March 5, 2026 we shipped AB12.", "2026 年 3 月 6 日发货了 AB12。"),
+    ("We invested $123M in May 2026.", "2025 年 5 月投资了 1.23 亿美元。"),
+    ("We invested $123M in May.", "5 月投资 1.23 亿元。"),
+    ("We invested $123M in May.", "5 月投资 1.23 亿欧元。"),
+    ("We invested $123M in May.", "5 月投资 12.3 亿美元。"),
+    ("The change was -$123M.", "变化为 1.23 亿美元。"),
+    ("AB12 cost $123M.", "XY12 的造价为 1.23 亿美元。"),
+    ("AB12 shipped in March.", "3 月发货了 3 个 AB12。"),
+    ("The rating is 4 MW in May.", "5 月额定功率为 4 GW。"),
+    ("The price was $123M.", "价格是 1.23 亿美元。\n#XY123"),
+    ("The price was $123M.", "价格是 1.23 亿美元。\n#新产品"),
+    ("The AB123 needs 4 GPUs.", "AB123 需要 4 块芯片。\n#AB123"),
+    ("AB123 shipped in 2026.", "AB123 于 2026 年发布，利润为 20%。\n#AB123"),
+])
+async def test_no_date_guesses_unit_swaps_extra_products_or_new_facts(llm, source, body):
+    llm.return_value = response()
+    warnings = translation._inspect(source, body)[1]
+    assert warnings
+    assert not editor._equivalent(source, body, warnings)
+    assert not (await assess(source, body, warnings))["equivalent"]
+
+
 async def test_editor_never_clears_uncertain_or_unseen_material(llm):
     source, body = "Revenue rose 3 percent.", "收入增长了 3%。"
     warnings = translation._inspect(source, body)[1]

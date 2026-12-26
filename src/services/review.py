@@ -190,7 +190,7 @@ class Desk:
                     "原讨论要求暂停或取消，请核对后在旧工作台解除暂停" if paused else
                     "正在补齐讨论串，收到完整回复后自动继续" if gap else "")
             fingerprint = triage.digest([sigs, stamp, stop, allowed[c], ext.get("has_post")])
-            if old.get("fingerprint") == fingerprint and "direct" in old:
+            if old.get("fingerprint") == fingerprint and old.get("validation") == 2 and "direct" in old:
                 return old, msgs
             if not old and not doc and not any(_requested(m["text"]) for m in msgs):
                 return None, msgs
@@ -206,16 +206,26 @@ class Desk:
                 changed = bool(prev.keys() - sigs.keys()) or any(
                     sigs[m["ts"]] != prev.get(m["ts"]) and (m["ts"] in prev or _important(m)) for m in msgs)
             updated = max([_time(m) for m in raw] + [doc.get("created_at") or 0])
-            meta = dict(id=key, cid=c, ts=t, channel=allowed[c].lstrip("#"), brief=_brief(doc, msgs),
+            meta = dict(id=key, cid=c, ts=t, channel=allowed[c].lstrip("#"), brief=_brief(doc, msgs), validation=2,
                         direct=any(m.get("mentions_me_direct") for m in msgs), due=actions.deadline(doc),
                         who=msgs[0]["user_name"] if msgs else "", updated=updated, sigs=sigs, stamp=stamp,
                         draft_id=doc.get("id") or old.get("draft_id", ""), slack_url="/slack?" + urlencode(dict(tc=c, t=t)),
                         fingerprint=fingerprint, blocked=bool(stop), stop=stop, skip=skipped)
             if old and old["stamp"] == stamp and not changed and old.get("stop") == stop:
-                if ("direct" not in old and old["state"] == "check" and old["extract"] and old["source"]
-                        and not old["blocked"] and not old["failed"]
-                        and any("无法确认更正" in w for w in old["warnings"])):
-                    return self._save(old, **meta, state="working", progress="核对更正依据"), msgs
+                if (old["state"] == "check" and not old["blocked"] and not old["failed"]
+                        and not old.get("revision") and not old.get("revising")):
+                    from src.services import review_editor, review_source
+
+                    if (old["extract"] and old["source"] and any("无法确认更正" in w for w in old["warnings"])
+                            and ("direct" not in old or (old.get("validation") != 2
+                                 and any(review_source.availability_note(m) for m in msgs)))):
+                        return self._save(old, **meta, state="working", progress="核对更正依据"), msgs
+                    # Reconsider only verifiable formatting changes, never override a factual finding.
+                    if (old.get("validation") != 2 and old.get("editor") and not old["editor"]["findings"]
+                            and not old["source_warnings"] and not old["manual"] and not old["suggestion"]
+                            and len(old["stages"]) == 4
+                            and review_editor._equivalent(old["source"], old["body"], old["warnings"])):
+                        meta.update(actions.EDITOR_DEFAULTS)
                 return self._save(old, bump=False, **meta), msgs
             preserve = bool(old.get("body") and (old["manual"] or old["copied_at"] or changed))
             previous = old["body"] if preserve else body
