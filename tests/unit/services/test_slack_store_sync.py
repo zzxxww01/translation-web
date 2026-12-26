@@ -138,6 +138,17 @@ def test_paging_reads_local_then_backfills_from_slack(env):
     assert len(slack.history_calls()) == 2
 
 
+def test_refresh_does_not_delete_verified_replies_missing_from_channel_history(env):
+    inbox, slack, clock = env
+    root = slack.add(0, thread_ts=ts(0), reply_count=1, latest_reply=ts(1))
+    reply = {"ts": ts(1), "thread_ts": ts(0), "text": "only in replies"}
+    inbox.db.upsert(CID, [root, reply], in_history=True)
+    inbox._store_thread(CID, ts(0), [root, reply])
+    inbox._refresh_window(CID, clock())
+    assert inbox.db.thread(CID, ts(0)) == [root, reply]
+    assert inbox.db.history(CID) == [root]
+
+
 def test_periodic_refresh_picks_up_edits_reply_counts_and_deletions(env):
     inbox, slack, clock = env
     for n in range(5):

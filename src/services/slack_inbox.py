@@ -1074,10 +1074,10 @@ class SlackInbox:
         recent, more = self._fetch_history(channel_id, 3, oldest=f"{since:.6f}", limit=200)
         self.db.upsert(channel_id, recent, in_history=True)
         if not more:
-            # 拉全了这段时间：本地有、Slack 没有的就是被删了
+            # history 只能确认主消息是否消失。讨论串中的回复由 replies 核对。
             seen = {str(m.get("ts")) for m in recent}
             gone = [r["ts"] for r in self.db.history_since(channel_id, since) if r["ts"] not in seen]
-            self.db.mark_deleted(channel_id, gone)
+            self.db.remove_from_history(channel_id, gone)
         self.db.set_conv_state(channel_id, refreshed_at=now)
 
     def _backfill(self, channel_id: str) -> None:

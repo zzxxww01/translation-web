@@ -171,6 +171,17 @@ class SlackStore:
                    WHERE slack_backfill.signature!=excluded.signature""", roots,
             )
 
+    def remove_from_history(self, channel_id: str, stamps: Iterable[str]) -> None:
+        """A reply can disappear from the channel timeline yet still exist in its thread."""
+        with self._lock:
+            self._db.executemany(
+                """UPDATE messages SET
+                   in_history=0,
+                   deleted=CASE WHEN COALESCE(thread_ts,'') IN ('',ts) THEN 1 ELSE deleted END
+                   WHERE channel_id=? AND ts=? AND in_history=1""",
+                [(channel_id, ts) for ts in stamps],
+            )
+
     def mark_deleted(self, channel_id: str, ts_list: Iterable[str]) -> int:
         ts_list = list(ts_list)
         if not ts_list:
