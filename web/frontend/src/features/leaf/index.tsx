@@ -56,19 +56,21 @@ function ClassicDesk() {
   const nextIndex = visible.findIndex((p) => p.id === id) + 1;
   return (
     <>
-      {!id ? (
+      {!id && !media ? (
+        <ReviewDesk />
+      ) : !id ? (
         <Desk
           board={board.data}
           loading={board.isLoading}
           failed={board.isError}
-          media={media}
+          media
           busy={busy}
           collect={(channel, thread) => void edit({ op: 'collect', channel, thread })}
         />
       ) : (
         <div className="leaf opened">
           <header className="leaf-top">
-            <button className="return-home" onClick={() => set(media ? {} : { classic: '1' })}>
+            <button className="return-home" onClick={() => set({})}>
               <ArrowLeft size={16} />
               {media ? '音视频' : '工作台'}
             </button>
@@ -151,8 +153,7 @@ function Picker({
         '/leaf/sources/slack/' + encodeURIComponent(channel) + '/' + encodeURIComponent(thread),
       ),
   });
-  const media = useLocation().pathname === '/media';
-  const close = () => set(params.get('p') ? { p: params.get('p')! } : media ? {} : { classic: '1' });
+  const close = () => set(params.get('p') ? { p: params.get('p')! } : {});
   const target = params.get('target');
   const version = params.get('version');
   const matches = (activity.data?.items ?? []).filter(

@@ -1,5 +1,8 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { ChevronDown, MessageSquareQuote, Feather } from 'lucide-react';
+import { list } from '../api';
 import type { ReviewItem } from './api';
 import { proofBrief } from './taskGroups';
 
@@ -9,6 +12,23 @@ interface Props {
   busy: boolean;
   rewrite?: (instruction: string) => void;
   disposition?: (op: 'ignore' | 'resolve') => void;
+}
+
+function HeldProjects({ url }: { url: string }) {
+  const params = new URLSearchParams(url.split('?')[1]);
+  const channel = params.get('tc');
+  const thread = params.get('t');
+  const board = useQuery({ queryKey: ['leaf'], queryFn: list, enabled: !!channel && !!thread });
+  const held = Object.values(board.data?.projects ?? {}).filter(
+    (p) => p.hold && p.threads.some(([c, t]) => c === channel && t === thread),
+  );
+  return held.map((p) => (
+    <div key={p.id}>
+      <Link className="linkbtn max-w-full" to={'/workbench?p=' + encodeURIComponent(p.id)}>
+        查看暂停项目 · <span className="truncate" title={p.title}>{p.title}</span>
+      </Link>
+    </div>
+  ));
 }
 
 export function EditSummary({ item, source, busy, rewrite, disposition }: Props) {
@@ -21,7 +41,7 @@ export function EditSummary({ item, source, busy, rewrite, disposition }: Props)
     ? brief?.summary || proof.note || (proof.status === 'verified' ? '校对完成' : '')
     : editor?.summary?.trim() || item.reason;
   const focus = item.blocked
-    ? '原讨论有暂停要求或尚未核实，请先查看原讨论。'
+    ? '请先核对原讨论的最新要求。'
     : proof
       ? deciding
         ? proof.question || editor?.focus
@@ -74,6 +94,7 @@ export function EditSummary({ item, source, busy, rewrite, disposition }: Props)
             {focus}
           </p>
         )}
+        {item.blocked && item.slack_url && <HeldProjects url={item.slack_url} />}
         {deciding && disposition && (
           <>
             <div className="proof-options">

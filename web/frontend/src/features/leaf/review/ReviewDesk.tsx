@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useBeforeUnload, useBlocker, useLocation } from 'react-router-dom';
-import { ArrowRight, CheckCheck, ChevronLeft, CircleAlert, Clock3, SlidersHorizontal } from 'lucide-react';
+import { useBeforeUnload, useBlocker, useLocation } from 'react-router-dom';
+import { CheckCheck, ChevronLeft, CircleAlert, Clock3, SlidersHorizontal } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { PageActions } from '@/components/layout/HeaderSlot';
@@ -79,10 +79,6 @@ export function ReviewDesk() {
           ) : (
             <p>正在读取译文…</p>
           )}
-          <Link className="linkbtn" to="/workbench?classic=1">
-            打开原工作台
-            <ArrowRight />
-          </Link>
         </div>
       </div>
     );
