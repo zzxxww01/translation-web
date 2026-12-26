@@ -162,12 +162,11 @@ export function Desk({
   const visible = candidates.filter((t) => hasStage(t, stage));
   const reset = () => {
     find('');
-    set(media ? {} : { classic: '1' }, { replace: true });
+    set({}, { replace: true });
   };
   const update = (key: string, value: string) => {
     more(14);
     const next = new URLSearchParams(params);
-    if (!media) next.set('classic', '1');
     if (key === 'tab') next.delete('stage');
     if (value && (key !== 'tab' || value !== '全部')) next.set(key, value);
     else next.delete(key);

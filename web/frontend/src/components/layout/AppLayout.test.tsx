@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { AppLayout } from './AppLayout';
+import { isClassicDesk } from './navItems';
 
 vi.mock('./GlobalTaskIndicator', () => ({ GlobalTaskIndicator: () => null }));
 vi.mock('@/shared/stores', () => ({ useDocumentStore: () => 'doc1' }));
@@ -13,6 +14,7 @@ let host: HTMLDivElement;
 let router: ReturnType<typeof createMemoryRouter>;
 
 beforeEach(async () => {
+  localStorage.clear();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
@@ -28,28 +30,54 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+const shortcuts = () => Array.from(host.querySelectorAll('header nav a'), a => a.getAttribute('href'));
+const click = async (selector: string) => {
+  const el = document.querySelector<HTMLElement>(selector);
+  expect(el, selector).toBeTruthy();
+  await act(async () => el!.click());
+};
 const open = async () => {
-  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="翻译与工具"]');
-  expect(trigger).toBeTruthy();
-  await act(async () => trigger!.click());
-  return document.querySelector<HTMLElement>('nav[aria-label="主要功能"]')!;
+  await click('button[aria-label="更多功能"]');
+  return document.querySelector<HTMLElement>('nav[aria-label="更多工具"]')!;
 };
 
-it('keeps utilities off the masthead but reachable together, and remembers the last Slack thread', async () => {
+it('keeps four shortcuts visible, remembers the Slack thread and offers other tools only once', async () => {
   await act(async () => router.navigate('/workbench'));
-  expect(host.querySelectorAll('header a')).toHaveLength(1);
-  expect(host.querySelector('header')?.textContent).not.toContain('帖子翻译');
+  expect(shortcuts()).toEqual(['/post', '/articles', '/slack?thread=abc', '/skills']);
+  expect(host.querySelectorAll('header a')).toHaveLength(5);
   const menu = await open();
-  expect(Array.from(menu.querySelectorAll('a'), a => a.getAttribute('href'))).toEqual(
-    expect.arrayContaining(['/slack?thread=abc', '/post', '/articles', '/wechat', '/media', '/skills', '/tools', '/workbench?classic=1']),
+  expect(Array.from(menu.querySelectorAll('a'), a => a.getAttribute('aria-label'))).toEqual(
+    ['音视频', '微信排版', '工具箱', '术语库'],
   );
-  await act(async () => menu.querySelector<HTMLAnchorElement>('a[href="/post"]')!.click());
+  await click('a[href="/wechat"]');
+  expect(router.state.location.pathname).toBe('/wechat');
+  expect(document.querySelector('nav[aria-label="更多工具"]')).toBeNull();
+  await click('header a[href="/post"]');
   expect(router.state.location.pathname).toBe('/post');
-  expect(document.querySelector('nav[aria-label="主要功能"]')).toBeNull();
-  expect(host.querySelector('header')?.textContent).toContain('帖子翻译');
-  await act(async () => host.querySelector<HTMLAnchorElement>('header a')!.click());
+  expect(host.querySelector('header [aria-current="page"]')?.textContent).toBe('帖子翻译');
+  await click('header a[aria-label="回到工作台"]');
   expect(router.state.location.pathname).toBe('/workbench');
   expect(router.state.location.search).toBe('');
+});
+
+it('allows replacing a shortcut and resolves the pinned glossary in the current document', async () => {
+  await open();
+  await click('button[aria-label="管理常用"]');
+  await click('button[aria-label="Agent"][aria-pressed="true"]');
+  await click('button[aria-label="术语库"][aria-pressed="false"]');
+  await click('button[aria-label="完成"]');
+  await act(async () => router.navigate('/document/doc1?mode=immersive'));
+  await act(async () => router.navigate('/document/doc1?view=side'));
+  expect(shortcuts().slice(0, 3)).toEqual(['/post', '/articles', '/slack?thread=abc']);
+  const glossary = host.querySelector<HTMLAnchorElement>('header a[href^="/glossary"]')!;
+  expect(new URLSearchParams(glossary.search).get('projectId')).toBe('doc1');
+  expect(new URLSearchParams(glossary.search).get('from')).toBe('/document/doc1?view=side');
+  const menu = await open();
+  expect(menu.querySelector('a[aria-label="Agent"]')).toBeTruthy();
+  expect(menu.querySelector('a[aria-label="术语库"]')).toBeNull();
+  await click('button[aria-label="管理常用"]');
+  await click('button[aria-label="恢复默认"]');
+  expect(shortcuts()).toContain('/skills');
 });
 
 it('retains document context in the glossary link and leaves the immersive editor alone', async () => {
@@ -64,11 +92,24 @@ it('retains document context in the glossary link and leaves the immersive edito
   expect(host.querySelector('header')).toBeNull();
 });
 
-it('keeps the old project link separate from the main workbench', async () => {
+it('removes the old home even from bookmarks and keeps direct project and intake links usable', async () => {
+  expect(isClassicDesk(new URLSearchParams('classic=1&stage=old&tab=source'))).toBe(false);
+  for (const query of ['p=editing&tab=source', 'channel=123&thread=456', 'pick=1']) {
+    expect(isClassicDesk(new URLSearchParams(query))).toBe(true);
+  }
   await act(async () => router.navigate('/workbench?p=editing&tab=source'));
-  expect(host.querySelector('header')?.textContent).toContain('原工作台');
-  await act(async () => host.querySelector<HTMLAnchorElement>('header a')!.click());
-  expect(router.state.location.search).toBe('');
   const menu = await open();
-  expect(menu.querySelector('a[aria-label="原工作台"]')?.getAttribute('href')).toBe('/workbench?p=editing&tab=source');
+  expect(document.body.textContent).not.toContain('原工作台');
+  expect(menu.querySelector('a[href^="/workbench"]')).toBeNull();
+  expect(host.querySelector('header a')?.getAttribute('href')).toBe('/workbench');
 });
+
+it.each(['null', 'not json', '["/skills","/skills"]', '["/workbench?classic=1"]', '["https://example.test"]'])(
+  'falls back to default links when saved shortcuts are invalid (%s)',
+  async value => {
+    await act(async () => router.navigate('/document/doc1?mode=immersive'));
+    localStorage.setItem('leaf.shortcuts.v1', value);
+    await act(async () => router.navigate('/workbench'));
+    expect(shortcuts()).toEqual(['/post', '/articles', '/slack?thread=abc', '/skills']);
+  },
+);

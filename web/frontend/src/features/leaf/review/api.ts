@@ -103,12 +103,29 @@ export type ReviewOp =
 export type Draft = Pick<ReviewItem, 'title' | 'body'>;
 const path = (id: string) => '/review/' + encodeURIComponent(id);
 export const boardKey = ['review-board'];
-export const loadBoard = (signal: AbortSignal) =>
-  apiClient.get<ReviewBoard>('/review', { retry: false, signal });
+// Only adapt stored interface notices. The source, translation and version must stay unchanged.
+function notice(text: string) {
+  return text
+    ?.replace('，请核对后在旧工作台解除暂停', '')
+    .replace('旧工作台的译文已变化', '原译稿有更新')
+    .replace('已保留旧工作台选中的译稿', '已保留此前选中的译稿');
+}
+const summary = <T extends ReviewSummary>(item: T): T => ({
+  ...item,
+  reason: notice(item.reason),
+  warnings: item.warnings?.map(notice),
+});
+const detail = (item: ReviewItem) => ({ ...summary(item), checks: item.checks?.map(notice) });
+export const loadBoard = async (signal: AbortSignal) => {
+  const board = await apiClient.get<ReviewBoard>('/review', { retry: false, signal });
+  return { ...board, items: board.items.map(summary) };
+};
 export const loadItem = (id: string, signal?: AbortSignal) =>
-  apiClient.get<ReviewItem>(path(id), { retry: false, signal });
+  apiClient.get<ReviewItem>(path(id), { retry: false, signal }).then(detail);
 export const updateItem = (item: ReviewItem, op: ReviewOp, draft?: Draft | { instruction: string }) =>
-  apiClient.post<ReviewItem>(path(item.id), { op, version: item.version, ...draft }, { retry: false });
+  apiClient
+    .post<ReviewItem>(path(item.id), { op, version: item.version, ...draft }, { retry: false })
+    .then(detail);
 
 export class CopyFailure extends Error {
   constructor(public text: string) {

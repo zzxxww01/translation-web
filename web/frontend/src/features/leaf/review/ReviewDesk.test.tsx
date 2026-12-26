@@ -699,3 +699,44 @@ it.each([
   );
   expect(writeText).not.toHaveBeenCalled();
 });
+
+it('offers a retry without a second workbench while the review list is unavailable', async () => {
+  vi.mocked(apiClient.get).mockRejectedValue(new Error('服务暂时不可用'));
+  await act(async () => { await client.resetQueries({ queryKey: boardKey }); });
+  await waitForButton('重试');
+  expect(container.textContent).toContain('暂时无法读取译文列表');
+  expect(container.querySelector('a[href*="classic"]')).toBeNull();
+});
+
+it('opens only the paused project tied to the selected Slack thread', async () => {
+  const reason = '原讨论要求暂停或取消，请核对后在旧工作台解除暂停';
+  items = [
+    {
+      ...createItem('paused'),
+      state: 'check',
+      blocked: true,
+      reason,
+      warnings: [reason],
+      slack_url: '/slack?tc=C1&t=10.0',
+    },
+  ];
+  vi.mocked(apiClient.get).mockImplementation(async (path) => {
+    if (path === '/leaf')
+      return {
+        projects: {
+          first: { id: 'first', title: '同一讨论', hold: {}, threads: [['C1', '10.0']] },
+          other: { id: 'other', title: '其他讨论', hold: {}, threads: [['C2', '10.0']] },
+        },
+      };
+    return path === '/review' ? board() : items[0];
+  });
+  await act(async () => { await client.refetchQueries({ queryKey: boardKey }); });
+  await renderUpdates(() => btn('暂缓处理').click());
+  expect(container.textContent).not.toContain('旧工作台');
+  await openTask('标题 paused', '刷新状态');
+  await vi.waitFor(() => expect(container.querySelector('a[href="/workbench?p=first"]')).toBeTruthy());
+  expect(container.querySelector('a[href="/workbench?p=other"]')).toBeNull();
+  expect(container.textContent).not.toContain('旧工作台');
+  expect(btn('确认并复制')).toBeFalsy();
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
