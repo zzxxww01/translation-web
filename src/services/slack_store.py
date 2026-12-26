@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_history ON messages (channel_id, in_history, ts_num);
 CREATE INDEX IF NOT EXISTS idx_thread ON messages (channel_id, thread_ts, ts_num);
+CREATE INDEX IF NOT EXISTS idx_visible_replies ON messages (channel_id, thread_ts, ts)
+    WHERE deleted=0 AND ts!=thread_ts;
 
 CREATE TABLE IF NOT EXISTS conv_state (
     channel_id TEXT PRIMARY KEY,
@@ -104,6 +106,8 @@ class SlackStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._now = now
         self._lock = threading.Lock()
+        self._audit_before: Dict[str, str] = {}
+        self._audit_due = 0.0
         self._db = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         with self._lock:
@@ -320,9 +324,67 @@ class SlackStore:
             self._db.execute(
                 """INSERT INTO slack_backfill(channel_id, thread_ts, error) VALUES (?, ?, 'PARTIAL')
                    ON CONFLICT(channel_id, thread_ts) DO UPDATE SET complete=0, due=0,
-                       error='PARTIAL', cursor='', edge='', started=0 WHERE complete=1 OR started=0""",
+                       error='PARTIAL', cursor='', edge='', started=0 WHERE complete=1 OR (started=0 AND attempts=0)""",
                 (channel, thread),
             )
+
+    def _covered(self, channel: str, thread: str, signature: str, since: float = 0) -> bool:
+        """只数未删除的回复，根本身不能抵一条回复。调用方持有数据库锁。"""
+        expected, _, latest = signature.partition(":")
+        count, found = self._db.execute(
+            """SELECT COUNT(*), MAX(ts=?) FROM messages
+               WHERE channel_id=? AND thread_ts=? AND ts!=thread_ts AND deleted=0"""
+            + (" AND updated_at>=?" if since else ""),
+            (latest, channel, thread, since) if since else (latest, channel, thread),
+        ).fetchone()
+        return bool(count and (not expected.isdigit() or count >= int(expected)) and (not latest or found))
+
+    def reconcile_thread(self, channel: str, thread: str) -> None:
+        """增量接口可能只给根或最后几条。队列签名未变也要核对留下的本地回复。"""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT signature FROM slack_backfill WHERE channel_id=? AND thread_ts=? AND complete=1",
+                (channel, thread),
+            ).fetchone()
+            if row:
+                self._check_completed(channel, thread, row["signature"])
+
+    def _check_completed(self, channel: str, thread: str, signature: str) -> None:
+        if not self._covered(channel, thread, signature):
+            self._db.execute(
+                """UPDATE slack_backfill SET complete=0, error='LOCAL_GAP', due=0,
+                       touched=0, started=0, cursor='', edge='', attempts=0
+                   WHERE channel_id=? AND thread_ts=? AND signature=? AND complete=1""",
+                (channel, thread, signature),
+            )
+
+    def audit_threads(self, channels: set, now: float) -> bool:
+        """在线升级后从各会话较新的根帖开始核对，按主键翻页，避免扫描所有历史。"""
+        if now < self._audit_due:
+            return False
+        if not self._audit_before:
+            self._audit_before = dict.fromkeys(sorted(channels), "~")
+        limit = max(1, 128 // max(1, len(self._audit_before)))
+        for channel, before in list(self._audit_before.items())[:128]:
+            if channel not in channels:
+                del self._audit_before[channel]
+                continue
+            with self._lock:
+                rows = self._db.execute(
+                    """SELECT thread_ts, complete, signature FROM slack_backfill
+                       WHERE channel_id=? AND thread_ts>'' AND thread_ts<? ORDER BY thread_ts DESC LIMIT ?""",
+                    (channel, before, limit),
+                ).fetchall()
+                for row in rows:
+                    if row["complete"]:
+                        self._check_completed(channel, row["thread_ts"], row["signature"])
+            if len(rows) < limit:
+                del self._audit_before[channel]
+            else:
+                self._audit_before[channel] = rows[-1]["thread_ts"]
+        if not self._audit_before:
+            self._audit_due = now + 300
+        return bool(self._audit_before)
 
     def known_channels(self) -> set:
         """只用过去实际同步过主消息的会话，不从搜索结果或提及记录扩大权限。"""
@@ -432,8 +494,9 @@ class SlackStore:
             self._db.execute(
                 """UPDATE slack_backfill SET cursor=?, edge=?, started=?, touched=?, complete=?, due=?,
                        error=?, attempts=? WHERE channel_id=? AND thread_ts=? AND signature=?""",
-                (cursor, edge, 0 if done else job["started"] or now, now, done, now + delay,
-                 error, job["attempts"] + 1 if error else 0, job["channel_id"], job["thread_ts"], job["signature"]),
+                (cursor, edge, job["started"] if cursor or edge else 0, now, done, now + delay,
+                 "" if done else error or job["error"], 0 if done else job["attempts"] + int(bool(error)),
+                 job["channel_id"], job["thread_ts"], job["signature"]),
             )
 
     def merge_history(self, channel: str, stamps: list, complete: bool) -> None:
@@ -454,14 +517,8 @@ class SlackStore:
         channel, thread = job["channel_id"], job["thread_ts"]
         # 页内消息 upsert 时都会刷新 updated_at。只在整个版本走到末页后才清理旧回复。
         with self._lock:
-            expected = job["signature"].split(":")[0]
-            if expected.isdigit():
-                seen = self._db.execute(
-                    """SELECT COUNT(*) FROM messages WHERE channel_id=? AND thread_ts=? AND ts!=?
-                       AND updated_at>=? AND deleted=0""", (channel, thread, thread, job["started"]),
-                ).fetchone()[0]
-                if seen < int(expected):
-                    return False
+            if not self._covered(channel, thread, job["signature"], job["started"]):
+                return False
             self._db.execute(
                 """UPDATE messages SET deleted=1, updated_at=?
                    WHERE channel_id=? AND thread_ts=? AND ts!=? AND updated_at<? AND deleted=0

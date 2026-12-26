@@ -174,7 +174,7 @@ def test_threads_fetch_incrementally_and_update_root(env):
     n = len(slack.calls)
     inbox.replies(CID, ts(0))
     assert len(slack.calls) == n
-    slack.threads[ts(0)] = [new_root, slack.threads[ts(0)][2]]
+    slack.threads[ts(0)] = [{**new_root, "reply_count": 1}, slack.threads[ts(0)][2]]
     advance(inbox, clock, THREAD_FULL_EVERY_S + 1)
     assert [m["text"] for m in inbox.replies(CID, ts(0))["messages"]] == ["root", "r2"]
 

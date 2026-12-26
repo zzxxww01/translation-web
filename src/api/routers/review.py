@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from src.services import repost_queue, review_source, review_translation, slack_backfill
+from src.services import repost_queue, review_editor, review_source, review_translation, slack_backfill
 from src.services.review import Desk, Conflict
 from src.settings import settings
 from . import leaf, leaf_intake, post_drafts
@@ -18,13 +18,16 @@ from .substack import get_substack_client
 
 router = APIRouter(prefix="/review")
 log = logging.getLogger(__name__)
+_wake = asyncio.Event()
 
 
 class Change(BaseModel):
-    op: Literal["edit", "copy", "reopen", "resolve", "retry", "ignore", "adopt", "restore"]
+    op: Literal["edit", "copy", "reopen", "resolve", "retry", "ignore", "adopt", "restore",
+                "rewrite", "dismiss_revision", "accept_revision", "undo_revision"]
     version: str = Field(min_length=1, max_length=40)
     title: str | None = Field(None, max_length=500)
     body: str | None = Field(None, max_length=500000)
+    instruction: str | None = Field(None, max_length=600)
 
 
 def _guard(c, t):
@@ -80,8 +83,10 @@ def item(key: str, response: Response):
 
 
 @router.post("/{key}")
-def update(key: str, change: Change):
-    return _item(key, change.model_dump(exclude_none=True))
+async def update(key: str, change: Change):
+    result = await asyncio.to_thread(_item, key, change.model_dump(exclude_none=True))
+    _wake.set()
+    return result
 
 
 def _scan(desk, allowed):
@@ -96,9 +101,14 @@ async def _extract(messages, previous):
     return await review_source.extract(messages, previous, get_slack_ai(), get_substack_client())
 
 
-async def _work(desk, key, allowed):
+async def _work(desk, key, allowed, lane="translation"):
     try:
-        await desk.process(key, allowed, _extract, review_translation.produce)
+        if lane == "translation":
+            await desk.process(key, allowed, _extract, review_translation.produce)
+        else:
+            rewrite = lane == "rewrite"
+            model = review_editor.rewrite if rewrite else review_editor.assess
+            await desk.edit_pass(key, allowed, model, rewrite=rewrite)
     except Exception as exc:
         log.warning("Review task unavailable (%s)", type(exc).__name__)
 
@@ -108,21 +118,35 @@ async def worker():
     next_scan = 0
     try:
         while True:
+            _wake.clear()
             try:
                 if _connected():
                     desk, allowed = await asyncio.to_thread(_current)
                     if time.monotonic() >= next_scan:
                         await asyncio.to_thread(_scan, desk, allowed)
                         next_scan = time.monotonic() + 30
-                    running = {key: task for key, task in running.items() if not task.done()}
-                    for key in desk.pending(allowed):
-                        if len(running) >= 2:
-                            break
-                        if key not in running:
-                            running[key] = asyncio.create_task(_work(desk, key, allowed))
+                    queues = {"rewrite": desk.editor_queue(allowed, rewrite=True),
+                              "translation": desk.pending(allowed),
+                              "assessment": desk.editor_queue(allowed, rewrite=False)}
+                    running = {k: task for k, task in running.items() if not task.done()}
+                    for (lane, key), task in running.items():
+                        if lane != "translation" and key not in queues[lane]:
+                            task.cancel()
+                    # Interactive edits never wait behind a batch of background assessments.
+                    for lane, keys in queues.items():
+                        slots = (2 if lane == "translation" else 1) - sum(l == lane for l, _ in running)
+                        for key in keys:
+                            if slots <= 0:
+                                break
+                            if not any(k == key for _, k in running):
+                                running[lane, key] = asyncio.create_task(_work(desk, key, allowed, lane))
+                                slots -= 1
             except Exception as exc:
                 log.warning("Review queue unavailable (%s)", type(exc).__name__)
-            await asyncio.sleep(5 if running else 12)
+            try:
+                await asyncio.wait_for(_wake.wait(), 5 if running else 12)
+            except asyncio.TimeoutError:
+                pass
     finally:
         for task in running.values():
             task.cancel()

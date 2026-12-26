@@ -258,6 +258,110 @@ def test_large_backlog_respects_scope_and_does_not_sort_all_pending_rows(env):
     assert db.backfill_summary()["threads_complete"] == 5000
 
 
+def test_legacy_complete_with_68_of_69_replies_is_found_and_repaired(env):
+    inbox, slack, clock = env
+    root = slack.add(0, thread_ts=ts(0), reply_count=69, latest_reply=ts(69))
+    replies = [{"ts": ts(n), "thread_ts": ts(0)} for n in range(1, 70)]
+    slack.threads[ts(0)] = [root, *replies]
+    assert tick(env, 2)["threads_complete"] == 1
+    # 模拟旧版本已将一条正常回复标删，根帖和队列签名未动。
+    inbox.db._db.execute("UPDATE messages SET deleted=1 WHERE ts=?", (ts(9),))
+    assert len(inbox.db.thread(CID, ts(0))) == 69  # 含根消息
+    clock.t += 360
+    tick(env, 2)
+    assert inbox.db.message(CID, ts(9))
+    assert summary(inbox)["threads_complete"] == 1
+    assert len([1 for m, _ in slack.calls if m == "conversations.replies"]) == 2
+
+
+def test_foreground_refresh_does_not_delete_or_report_complete_on_short_page(env):
+    inbox, slack, _ = env
+    root = slack.add(0, thread_ts=ts(0), reply_count=2, latest_reply=ts(2))
+    replies = [{"ts": ts(n), "thread_ts": ts(0)} for n in (1, 2)]
+    slack.threads[ts(0)] = [root, *replies]
+    assert tick(env, 2)["threads_complete"] == 1
+    slack.threads[ts(0)].pop(1)
+    inbox.sync_thread(CID, ts(0), force=True)
+    assert inbox.db.message(CID, ts(1))
+    assert summary(inbox)["threads_complete"] == 0
+    assert tick(env)["gaps"] == 1  # 旧的缓存不能冒充 Slack 本次实际返回的回复
+    slack.threads[ts(0)] = [root, *replies]
+    env[2].t += 90
+    assert tick(env)["threads_complete"] == 1
+
+
+def test_partial_incremental_checks_local_rows_even_when_root_signature_is_unchanged(env):
+    inbox, slack, clock = env
+    root = slack.add(0, thread_ts=ts(0), reply_count=2, latest_reply=ts(2))
+    slack.threads[ts(0)] = [root, {"ts": ts(1), "thread_ts": ts(0)}, {"ts": ts(2), "thread_ts": ts(0)}]
+    tick(env, 2)
+    inbox.db._db.execute("DELETE FROM messages WHERE ts=?", (ts(1),))
+    clock.t += 35
+    inbox.sync_thread(CID, ts(0))
+    assert summary(inbox)["threads_complete"] == 0
+    assert tick(env)["threads_complete"] == 1
+    assert inbox.db.message(CID, ts(1))
+
+
+def test_slack_missing_latest_does_not_retry_forever_or_count_root_as_reply(env):
+    inbox, slack, clock = env
+    root = slack.add(0, thread_ts=ts(0), reply_count=1, latest_reply=ts(2))
+    slack.threads[ts(0)] = [root, {"ts": ts(1), "thread_ts": ts(0)}]
+    assert tick(env, 2)["gaps"] == 1
+    for _ in range(6):
+        clock.t += 1800
+        tick(env)
+    assert len([1 for m, _ in slack.calls if m == "conversations.replies"]) == 3
+    assert summary(inbox)["threads_complete"] == 0
+    root.update(reply_count=2, latest_reply=ts(3))
+    slack.threads[ts(0)].append({"ts": ts(3), "thread_ts": ts(0)})
+    inbox.db.upsert(CID, [root], in_history=True)
+    clock.t += 31  # 上一轮没有就绪任务时 worker 会短暂休眠
+    assert tick(env)["threads_complete"] == 1
+
+
+def test_shorter_replies_header_cannot_silently_lower_requirement(env):
+    inbox, slack, clock = env
+    root = slack.add(0, thread_ts=ts(0), reply_count=2, latest_reply=ts(2))
+    slack.threads[ts(0)] = [{**root, "reply_count": 1}, {"ts": ts(2), "thread_ts": ts(0)}]
+    for _ in range(5):
+        tick(env, 2)
+        clock.t += 600
+        inbox.db.upsert(CID, [root], in_history=True)
+    assert summary(inbox)["gaps"] == 1 and summary(inbox)["threads_complete"] == 0
+    assert len([1 for m, _ in slack.calls if m == "conversations.replies"]) == 3
+
+
+def test_short_multipage_does_not_reset_retry_counter_on_first_page(env):
+    inbox, slack, clock = env
+    root = slack.add(0, thread_ts=ts(0), reply_count=2, latest_reply=ts(2))
+    original = slack.call
+
+    def pages(method, **params):
+        if method == "conversations.replies":
+            slack.calls.append((method, params))
+            if params.get("cursor"):
+                return {"messages": [{"ts": ts(2), "thread_ts": ts(0)}]}
+            return {"messages": [root], "response_metadata": {"next_cursor": "p2"}}
+        return original(method, **params)
+
+    slack.call = pages
+    tick(env)
+    for _ in range(6):
+        clock.t += 600
+        tick(env, 2)
+    assert summary(inbox)["gaps"] == 1 and summary(inbox)["threads_complete"] == 0
+    assert len([1 for m, _ in slack.calls if m == "conversations.replies"]) == 6
+
+
+def test_root_alone_cannot_satisfy_unknown_reply_count(env):
+    inbox, slack, _ = env
+    root = slack.add(0, thread_ts=ts(0), latest_reply=ts(1))
+    slack.threads[ts(0)] = [root]
+    result = tick(env, 2)
+    assert result["gaps"] == 1 and result["threads_complete"] == 0
+
+
 def test_changed_credentials_never_reuse_bound_store(env):
     inbox, slack, clock = env
     slack.add(0)

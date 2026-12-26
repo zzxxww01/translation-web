@@ -18,6 +18,13 @@ export interface ReviewSummary {
   draft_id: string;
   blocked?: boolean;
   failed?: boolean;
+  editor?: { summary: string; focus: string; evidence: number[]; findings: string[] };
+  revising?: boolean;
+  hasRevision?: boolean;
+  revisionError?: string;
+  revisionNote?: string;
+  revisionRequest?: string;
+  canUndoRevision?: boolean;
 }
 export const tabNames = {
   ready: '待审核',
@@ -45,6 +52,7 @@ export interface ReviewItem extends ReviewSummary {
   warnings: string[];
   thread: { who: string; time: number; text: string }[];
   suggestion: string;
+  revision?: Draft & { note: string; warnings: string[] };
 }
 
 export interface ReviewBoard {
@@ -65,7 +73,19 @@ export interface ReviewBoard {
 }
 
 export type Format = 'body' | 'both' | 'title';
-export type ReviewOp = 'edit' | 'copy' | 'reopen' | 'resolve' | 'retry' | 'ignore' | 'adopt' | 'restore';
+export type ReviewOp =
+  | 'edit'
+  | 'copy'
+  | 'reopen'
+  | 'resolve'
+  | 'retry'
+  | 'ignore'
+  | 'adopt'
+  | 'restore'
+  | 'rewrite'
+  | 'accept_revision'
+  | 'dismiss_revision'
+  | 'undo_revision';
 export type Draft = Pick<ReviewItem, 'title' | 'body'>;
 const path = (id: string) => '/review/' + encodeURIComponent(id);
 export const boardKey = ['review-board'];
@@ -73,7 +93,7 @@ export const loadBoard = (signal: AbortSignal) =>
   apiClient.get<ReviewBoard>('/review', { retry: false, signal });
 export const loadItem = (id: string, signal?: AbortSignal) =>
   apiClient.get<ReviewItem>(path(id), { retry: false, signal });
-export const updateItem = (item: ReviewItem, op: ReviewOp, draft?: Draft) =>
+export const updateItem = (item: ReviewItem, op: ReviewOp, draft?: Draft | { instruction: string }) =>
   apiClient.post<ReviewItem>(path(item.id), { op, version: item.version, ...draft }, { retry: false });
 
 export class CopyFailure extends Error {
@@ -95,6 +115,9 @@ export async function confirmCopy(
     if (
       latest.version !== item.version ||
       latest.blocked ||
+      latest.revising ||
+      latest.hasRevision ||
+      latest.revision ||
       latest.state !== item.state ||
       !['ready', 'done'].includes(latest.state) ||
       !latest.body.trim() ||

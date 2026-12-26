@@ -11,11 +11,12 @@ import {
   Copy,
   PenLine,
   RotateCcw,
-  Sparkles,
   Undo2,
   X,
 } from 'lucide-react';
 import { SlackMark } from './Artwork';
+import { EditSummary } from './EditSummary';
+import { Rewrite, RewriteActions, RewritePreview } from './Rewrite';
 import {
   copyText,
   displayTime,
@@ -55,7 +56,8 @@ function Comparison({ item }: { item: ReviewItem }) {
 function History({ item }: { item: ReviewItem }) {
   const labels = ['初译', '可读性优化', '地道表达', '更连贯'];
   const stages = item.stages.map((text, i) => [labels[i] || '修订稿', text]);
-  if (item.manual) stages.push(['手动修订', item.body]);
+  if (item.canUndoRevision) stages.push(['已采用的改稿', item.body]);
+  else if (item.manual) stages.push(['手动修订', item.body]);
   return (
     <div className="story steps">
       <div className="between wrap">
@@ -95,7 +97,8 @@ interface Props {
   conflict: boolean;
   cancelEdit: () => void;
   save: () => void;
-  source: () => void;
+  source: (index?: number) => void;
+  rewrite: (instruction: string) => void;
   format: Format;
   setFormat: (f: Format) => void;
   copy: (f: Format) => void;
@@ -114,6 +117,7 @@ export function Reader({
   cancelEdit,
   save,
   source,
+  rewrite,
   format,
   setFormat,
   copy,
@@ -127,7 +131,20 @@ export function Reader({
   const check = item.state === 'check' || item.blocked;
   const done = item.state === 'done';
   const canEdit = !!item.body && ['check', 'ready', 'done'].includes(item.state);
-  const canCopy = !!item.body && !check && (done || item.state === 'ready');
+  const canRewrite = canEdit && !done && !item.failed && !item.blocked && !item.suggestion;
+  const proposed =
+    !item.failed &&
+    !item.blocked &&
+    !edit &&
+    (item.revision ||
+      (check && item.suggestion && item.body ? { title: item.title, body: item.suggestion } : null));
+  const canCopy =
+    !!item.body &&
+    !check &&
+    !item.revising &&
+    !item.hasRevision &&
+    !item.revision &&
+    (done || item.state === 'ready');
   const canRetry = !item.blocked && (item.state === 'ignored' || (check && (item.failed || !item.body)));
   const status = check ? '需核对' : tabNames[item.state];
   const Icon = check ? CircleAlert : done ? CheckCheck : item.state === 'ready' ? CircleCheck : Clock3;
@@ -147,50 +164,13 @@ export function Reader({
               {item.who && <span>{item.who}</span>}
               <span>{displayTime(item.updated)}</span>
             </div>
-            <button className="linkbtn" onClick={source}>
+            <button className="linkbtn" onClick={() => source()}>
               查看原讨论
               <ArrowUpRight />
             </button>
           </div>
-          {item.reason && (
-            <div className="brief">
-              <Sparkles />
-              <span>
-                <strong>翻译要求</strong>
-                {item.reason}
-              </span>
-            </div>
-          )}
-          {(check || item.warnings.length > 0) && (
-            <div className="warning" role="status">
-              {item.blocked && <p>该任务已暂缓，核实原讨论后请刷新状态。</p>}
-              {item.progress && (
-                <p>
-                  <strong>{item.progress}</strong>
-                </p>
-              )}
-              {item.warnings.map((w, i) => (
-                <p key={i}>{w}</p>
-              ))}
-              {!item.progress && !item.warnings.length && !item.blocked && (
-                <p>请核对原讨论和译稿，再继续审核。</p>
-              )}
-            </div>
-          )}
-          {item.suggestion && check && (
-            <div className="problem">
-              <details>
-                <summary className="linkbtn">查看新建议稿</summary>
-                <p className="saved">{item.suggestion}</p>
-                {!item.blocked && !edit && (
-                  <button className="sub" disabled={busy} onClick={() => act('adopt')}>
-                    采用新建议稿
-                  </button>
-                )}
-              </details>
-            </div>
-          )}
-          {!!item.body && (
+          <EditSummary item={item} source={source} />
+          {!!item.body && !proposed && (
             <div className="detailnav">
               {(Object.keys(views) as (keyof typeof views)[]).map((k) => (
                 <button
@@ -209,7 +189,8 @@ export function Reader({
                   取消编辑
                 </button>
               ) : (
-                canEdit && (
+                canEdit &&
+                !item.revising && (
                   <button
                     className="sub"
                     disabled={busy}
@@ -225,7 +206,9 @@ export function Reader({
               )}
             </div>
           )}
-          {edit ? (
+          {proposed ? (
+            <RewritePreview item={item} version={proposed} />
+          ) : edit ? (
             <div className="editform">
               {conflict && (
                 <p className="warning" role="alert">
@@ -292,10 +275,10 @@ export function Reader({
               )}
               {view !== 'stages' && (
                 <div className="checks">
-                  {item.manual && (
+                  {(item.manual || item.canUndoRevision) && (
                     <span>
                       <PenLine />
-                      手动修改已保存
+                      {item.canUndoRevision ? '已采用改稿' : '手动修改已保存'}
                     </span>
                   )}
                   {item.checks.map((c, i) => (
@@ -311,7 +294,12 @@ export function Reader({
         </div>
       </div>
       <div className="bottom">
-        {edit ? (
+        {canRewrite && !edit && !proposed && !item.revising && (
+          <Rewrite key={item.version} item={item} act={act} rewrite={rewrite} busy={busy} />
+        )}
+        {proposed || (item.revising && !edit) ? (
+          <RewriteActions item={item} act={act} busy={busy} skip={skip} hasNext={hasNext} />
+        ) : edit ? (
           <div className="actions between">
             <small>修改保存后请重新审核</small>
             <button

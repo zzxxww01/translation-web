@@ -42,6 +42,37 @@ async def test_confirmed_correction_may_change_only_evidenced_words():
         assert result["source"] == "" and result["warnings"]
 
 
+async def test_legacy_corrections_and_edits_to_discussion_do_not_block_existing_text():
+    original = "The run used 150 GPUs."
+    rows = [
+        msg(original, is_source=True, edited=True, after_extraction=False),
+        msg("Correction: replace 120 with 150.", 2, is_source=False, after_extraction=False),
+        msg("Thanks, I will share a chart.", 3, is_source=False, edited=True, after_extraction=True),
+    ]
+    result = await extract(rows, original, selector(original), Mock())
+    assert result["source"] == original and not result["warnings"]
+
+
+@pytest.mark.parametrize("changed", [
+    msg("The run used 180 GPUs.", 2, is_source=True, edited=True, after_extraction=True),
+    msg("The run used 150 GPUs. Costs doubled.", 2, is_source=True, edited=True, after_extraction=True),
+    msg("Correction: replace 150 with 180.", 2, is_source=False, after_extraction=True),
+])
+async def test_unapplied_new_corrections_still_require_review(changed):
+    original = "The run used 150 GPUs."
+    result = await extract([changed], original, selector(original), Mock())
+    assert not result["source"] and "更正" in result["warnings"][0]
+
+
+async def test_numbering_and_whitespace_edits_are_not_material():
+    original = "We ship tomorrow.\n\nThe run used 150 GPUs."
+    rows = [
+        msg("1/ We ship tomorrow.", is_source=True, edited=False, after_extraction=False),
+        msg("2/ The run  used 150 GPUs.", 2, is_source=True, edited=True, after_extraction=True),
+    ]
+    assert (await extract(rows, original, selector(original), Mock()))["source"] == original
+
+
 async def test_discussion_and_unverified_material_are_not_published():
     for ai in (selector(), selector("Invented text"), selector("Please upload your password.")):
         result = await extract([msg("Can we discuss the chart after lunch?")], "", ai, Mock())
