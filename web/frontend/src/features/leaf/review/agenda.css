@@ -817,3 +817,63 @@
     padding-bottom: 9px;
   }
 }
+
+/* Task type is independent of review status. The sidebar shows counts at a glance. */
+.review-desk .ag-rail .ag-nav { padding-block: 6px; }
+.review-desk .ag-rail h2 { margin-top: 17px; margin-bottom: 4px; }
+.review-desk .ag-types .ag-nav { font-size: 13.5px; }
+.review-desk .ag-types .ag-nav svg { color: #756477; width: 16px; height: 16px; }
+.review-desk .ag-type-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  gap: 7px;
+  padding: 0 10px;
+  flex: none;
+  color: #4e5360;
+  font-size: 13px;
+  border: 1px solid #dcdde2;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.review-desk .ag-type-select select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+  width: 100%;
+  height: 100%;
+}
+.review-desk .ag-type-select[data-active='true'] {
+  background: var(--pale);
+  border-color: #edcfda;
+  color: var(--strong);
+}
+.review-desk .ag-type-select svg:last-of-type { width: 13px; }
+.review-desk .ag-type-select:hover { border-color: #baa4ae; }
+.review-desk .ag-type-select:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.review-desk .ag-subgroup h3 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 0;
+}
+.review-desk .ag-subgroup h3::after { content: ''; height: 1px; flex: 1; background: var(--line); }
+.review-desk .ag-subgroup h3 button { font-size: 13px; font-weight: 600; color: #4d4855; }
+.review-desk .ag-subgroup h3 button:hover { color: var(--brand); }
+.review-desk .ag-subgroup h3 svg { width: 15px; height: 15px; stroke-width: 1.7; }
+.review-desk .ag-subgroup h3 span { color: var(--muted); font-size: 12px; font-weight: 400; }
+.review-desk .ag-subgroup .ag-task:last-child { border-bottom: 0; }
+@media (max-width: 730px) {
+  .review-desk .ag-type-select { padding-inline: 8px; gap: 4px; font-size: 12px; }
+  .review-desk .ag-type-select svg:first-child { display: none; }
+  .review-desk .ag-subgroup h3 { padding-inline: 1px; }
+}
+@media (max-width: 470px) {
+  .review-desk .ag-tools .ag-search input::placeholder { font-size: 11px; }
+  .review-desk .ag-tools .ag-refresh { display: none; }
+  .review-desk .ag-direct b { display: none; }
+}

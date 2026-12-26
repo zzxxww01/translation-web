@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ArrowLeft, ChevronRight, RefreshCw } from 'lucide-react';
-import { groups, groupOf, promptFor, titles } from './taskGroups';
+import { groups, groupOf, taskType, promptFor, titles } from './taskGroups';
 import type { ReviewBoard, ReviewSummary } from './api';
 
 interface Props {
@@ -44,7 +44,7 @@ export function Sidebar({ tasks, board, selected, choose, scope, refresh, busy, 
               {items.map((t) => (
                 <button key={t.id} aria-current={t.id === selected} disabled={busy} onClick={() => choose(t)}>
                   <strong>{t.title}</strong>
-                  <span>{promptFor(t)}</span>
+                  <span>{taskType(t)} · {promptFor(t)}</span>
                 </button>
               ))}
             </section>

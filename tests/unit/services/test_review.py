@@ -246,3 +246,27 @@ def test_copy_rechecks_latest_legacy_skips_and_edits(office):
     with pytest.raises(Conflict):
         act(o, ready, "copy")
     assert o.desk.detail(row["id"], o.allowed)["blocked"]
+
+
+def test_task_type_is_read_only_scoped_and_available_immediately_after_restart(office, monkeypatch):
+    o = office
+    o.db.upsert(o.c, [dict(o.root, text="QRT upcoming event")], True)
+    first = scan(o)
+    assert first["taskType"] == "转发配文"
+    assert o.desk.detail(first["id"], o.allowed)["taskType"] == first["taskType"]
+    file = o.desk.path / (first["id"] + ".json")
+    original = file.read_bytes()
+    desk = o.new()
+    calls = []
+    thread = o.db.thread
+    monkeypatch.setattr(o.db, "thread", lambda c, t: calls.append(t) or thread(c, t))
+    assert not desk.items({})
+    desk.pending(o.allowed)
+    assert calls == []
+    for _ in range(2):
+        row = desk.items(o.allowed)[0]
+        assert row["taskType"] == first["taskType"] and row["version"] == first["version"]
+    assert len(calls) == 1 and file.read_bytes() == original
+    o.db.upsert(o.c, [dict(o.root, text="Reply to https://example.org")], True)
+    desk.scan(o.allowed)
+    assert desk.items(o.allowed)[0]["taskType"] == "回复文案"

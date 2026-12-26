@@ -15,6 +15,7 @@ export interface ReviewSummary {
   version: string;
   title: string;
   kind: string;
+  taskType?: string;
   channel: string;
   who: string;
   updated: number;

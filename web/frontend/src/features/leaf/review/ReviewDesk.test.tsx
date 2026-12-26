@@ -78,6 +78,15 @@ const openTask = async (title = '标题 a', action = '确认并复制') => {
   expect(container.querySelector('.headline')?.textContent).toContain(title);
 };
 const searchField = () => container.querySelector<HTMLInputElement>('input[aria-label="搜索全部任务"]')!;
+const typeFilter = () => container.querySelector<HTMLSelectElement>('select[aria-label="筛选任务类型"]')!;
+const selectType = (value: string) =>
+  renderUpdates(() => {
+    const field = typeFilter();
+    field.value = value;
+    expect(field.value).toBe(value);
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+const visibleIds = () => Array.from(container.querySelectorAll<HTMLElement>('.ag-task'), (t) => t.dataset.task);
 const search = async (text: string) =>
   renderUpdates(() => {
     const field = searchField();
@@ -204,6 +213,82 @@ it('jumps to a decision from the summary and offers every group on a narrow scre
   expect(container.querySelectorAll('.ag-task')).toHaveLength(23);
   expect(btn('标题 pause')).toBeTruthy();
   expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('groups like tasks within a review stage and counts each type across the visible stages', async () => {
+  items = [
+    { ...createItem('a'), taskType: '转发配文', updated: 3 },
+    { ...createItem('b'), taskType: '图文帖', updated: 2 },
+    { ...createItem('c'), taskType: '转发配文', updated: 1 },
+    { ...checkTask(), taskType: '转发配文' },
+    { ...createItem('paused'), taskType: '转发配文', blocked: true },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  const ready = container.querySelector('.ag-block[data-group="ready"]')!;
+  expect(ready.textContent).toContain('转发配文');
+  expect(ready.textContent).toContain('图文帖');
+  expect(visibleIds().indexOf('c') - visibleIds().indexOf('a')).toBe(1);
+  const countLabel = () => typeFilter().querySelector('option[value="转发配文"]')?.textContent;
+  expect(countLabel()).toContain('3');
+  await selectType('转发配文');
+  expect(visibleIds()).toEqual(['a', 'c', 'review']);
+  expect(container.querySelector('.ag-nav[data-group="mine"] b')?.textContent).toBe('3');
+  expect(container.querySelector('.ag-nav[data-group="ready"] b')?.textContent).toBe('2');
+  expect(container.querySelector('.ag-nav[data-group="all"] b')?.textContent).toBe('4');
+  expect(container.querySelector('.ag-block[data-group="check"]')?.textContent).toContain('标题 review');
+  expect(container.querySelector('.ag-counts [data-group="ready"]')?.textContent).toContain('2');
+  await selectType('');
+  await renderUpdates(() => btn('全部任务').click());
+  expect(countLabel()).toContain('4');
+  await selectType('转发配文');
+  expect(visibleIds()).toEqual(['a', 'c', 'review', 'paused']);
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('combines task type with direct mentions and searches by type, including legacy kinds', async () => {
+  items = [
+    { ...createItem('a'), taskType: '回复文案', direct: true },
+    { ...createItem('b'), taskType: '回复文案' },
+    { ...createItem('c'), kind: '文章', direct: true },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await selectType('回复文案');
+  expect(visibleIds()).toEqual(['a', 'b']);
+  await renderUpdates(() => btn('提到我').click());
+  expect(visibleIds()).toEqual(['a']);
+  await renderUpdates(() => btn('提到我').click());
+  await selectType('文章');
+  expect(visibleIds()).toEqual(['c']);
+  await selectType('');
+  await search('回复文案');
+  expect(visibleIds()).toEqual(['a', 'b']);
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it('keeps a typed review batch on return and never copies or opens a different type', async () => {
+  items = [
+    { ...createItem('a'), taskType: '图文帖', updated: 3 },
+    { ...createItem('b'), taskType: '回复文案', updated: 2 },
+    { ...createItem('c'), taskType: '图文帖', updated: 1 },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await selectType('图文帖');
+  await renderUpdates(() => btn('开始审核').click());
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.headline')?.textContent).toContain('标题 a');
+  await renderUpdates(() => btn('确认并复制').click());
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.headline')?.textContent).toContain('标题 c');
+  await renderUpdates(() => btn('返回列表').click());
+  expect(typeFilter().value).toBe('图文帖');
+  expect(visibleIds()).toEqual(['c']);
+  await openTask('标题 c');
+  await renderUpdates(() => btn('确认并复制').click());
+  await vi.waitFor(() => expect(searchField()).toBeTruthy());
+  expect(container.querySelector('.headline')).toBeNull();
+  expect(writeText.mock.calls).toEqual([['译文 a'], ['译文 c']]);
+  expect(vi.mocked(apiClient.get).mock.calls.map(([path]) => path)).not.toContain('/review/b');
+  expect(items.find((i) => i.id === 'b')?.state).toBe('ready');
 });
 
 it('shows an empty inbox while work is in progress and searches outside it on demand', async () => {

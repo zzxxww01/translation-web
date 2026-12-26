@@ -5,8 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { PageActions } from '@/components/layout/HeaderSlot';
 import { ApiErrorWrapper } from '@/shared/api/client';
-import { Agenda } from './Agenda';
-import { orderedTasks, nextAction, groupOf, titles } from './taskGroups';
+import { Agenda, type ReviewBatch } from './Agenda';
+import { orderedTasks, nextAction, groupOf, titles, taskType } from './taskGroups';
 import { Sidebar } from './Sidebar';
 import { Panels, type Modal } from './Panels';
 import { Reader } from './Reader';
@@ -95,7 +95,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   const client = useQueryClient();
   const { items, sync, enabled } = board;
   const [selection, select] = useState<string>();
-  const [batch, setBatch] = useState<Set<string>>();
+  const [batch, setBatch] = useState<ReviewBatch>();
   const tasks = orderedTasks(items);
   const [modal, show] = useState<Modal | null>(null);
 
@@ -107,7 +107,10 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   const lock = useRef(false);
   const selected = tasks.find((t) => t.id === selection);
   const category = selected && groupOf(selected);
-  const rows = tasks.filter((t) => groupOf(t) === category);
+  const batchTasks = batch
+    ? tasks.filter(t => batch.ids.has(t.id) && (!batch.type || batch.type === taskType(t)))
+    : tasks;
+  const rows = batchTasks.filter((t) => groupOf(t) === category);
   const detail = useQuery({
     queryKey: detailKey(selected?.id ?? '', selected?.version ?? ''),
     enabled: !!selected && !editing,
@@ -160,12 +163,12 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     edit(null);
     return true;
   };
-  function choose(t?: ReviewSummary, scope?: Set<string>) {
+  function choose(t?: ReviewSummary, scope?: ReviewBatch) {
     if (lock.current || !leaveEdit()) return;
-    setBatch(scope ?? (t && batch?.has(t.id) ? batch : undefined));
+    setBatch(scope ?? (t && batch?.ids.has(t.id) ? batch : undefined));
     select(t?.id);
   }
-  const next = nextAction(batch ? tasks.filter((t) => batch.has(t.id)) : tasks, selection);
+  const next = nextAction(batchTasks, selection);
   function skip() {
     choose(next);
     if (!next) toast('已保留，稍后再看');
@@ -333,7 +336,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
       {selection && (
         <div className="dashboard">
           <Sidebar
-            tasks={tasks}
+            tasks={batchTasks}
             board={board}
             selected={selection}
             choose={choose}

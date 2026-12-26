@@ -11,7 +11,7 @@ from threading import RLock
 from urllib.parse import urlencode
 
 from src.core.file_utils import write_json_atomic
-from src.services import leaf_inbox as triage, proof_state
+from src.services import leaf_inbox as triage, proof_state, review_types
 from src.services import review_actions as actions
 from src.services.review_actions import Conflict, require as _require
 from src.services.post_drafts import current_translation, sent_view, slack_draft_id
@@ -92,6 +92,7 @@ class Desk:
         self.guard = guard
         self.lock = RLock()
         self.rows = {}
+        self._task_types = {}
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
         for file in path.glob("*.json"):
             row = json.loads(file.read_text(encoding="utf-8"))
@@ -115,14 +116,39 @@ class Desk:
             raise KeyError(key)
         return row
 
+    def _typed_summary(self, row):
+        summary = _summary(row)
+        stamp = (row.get("fingerprint"), row["kind"])
+        with self.lock:
+            cached = self._task_types.get(row["id"])
+        if cached and cached[0] == stamp:
+            return dict(summary, taskType=cached[1])
+        # Read only the authorized local thread, once per changed source. No writes or new versions.
+        try:
+            raw = self.inbox.db.thread(row["cid"], row["ts"])
+            messages = raw if raw and raw[0].get("ts") == row["ts"] else []
+            label = review_types.classify(row["kind"], messages)
+        except Exception as exc:
+            log.warning("Review type unavailable (%s)", type(exc).__name__)
+            label = row["kind"]
+        else:
+            with self.lock:
+                self._task_types[row["id"]] = (stamp, label)
+        return dict(summary, taskType=label)
+
     def items(self, allowed):
         now = time.time()
         with self.lock:
-            return sorted((_summary(r) for r in self.rows.values() if r["cid"] in allowed),
-                          key=lambda r: actions.priority(r, now))
+            visible = [r for r in self.rows.values() if r["cid"] in allowed]
+        return sorted(map(self._typed_summary, visible), key=lambda r: actions.priority(r, now))
 
     def pending(self, allowed):
-        return [r["id"] for r in self.items(allowed) if r["state"] == "working" and not r["blocked"]]
+        # The worker needs priority, never presentation metadata or database lookups.
+        now = time.time()
+        with self.lock:
+            rows = [_summary(r) for r in self.rows.values()
+                    if r["cid"] in allowed and r["state"] == "working" and not r["blocked"]]
+        return [r["id"] for r in sorted(rows, key=lambda r: actions.priority(r, now))]
 
     def _paused(self, c, t, messages):
         # A manual release on the original workbench only clears the notices it covered.
@@ -328,9 +354,10 @@ class Desk:
             if command:
                 r = self._apply(r, command)
             old = r.get("beforeProof")
-            return _summary(r) | {k: r[k] for k in DETAIL} | {
-                "beforeProof": {k: old[k] for k in ("body", "title")} if old else None,
-                "thread": _context(msgs), "reason": r["brief"], "revision": r.get("revision")}
+        return self._typed_summary(r) | {k: r[k] for k in DETAIL} | {
+            "beforeProof": {k: old[k] for k in ("body", "title")} if old else None,
+            "thread": _context(msgs), "reason": r["brief"], "revision": r.get("revision"),
+        }
 
     def _advance(self, r, **changes):
         with self.lock:
