@@ -1,64 +1,64 @@
-import { useEffect } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
-import { cn } from '@/lib/utils';
-import { NAV_ITEMS as navItems, type NavItem } from './navItems';
+import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { BookOpen, ChevronDown, History, LayoutGrid } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { NAV_GROUPS, NAV_ITEMS, SLACK_ITEM, isClassicDesk, type NavItem } from './navItems';
 
-// 各 tab 上次停留的地址（含查询参数）；只在本页会话内有效
+// 仅在本页会话内记住上次看的讨论、音视频项目和 Agent 会话。
 const lastLocation = new Map<string, string>();
 
-interface FeatureNavProps {
-  orientation?: 'horizontal' | 'vertical';
-  onNavigate?: () => void;
-}
+const classicPath = '/workbench?classic=1';
 
-export function FeatureNav({ orientation = 'horizontal', onNavigate }: FeatureNavProps) {
-  const isVertical = orientation === 'vertical';
+export function FeatureNav({ glossaryPath }: { glossaryPath: string }) {
+  const [open, setOpen] = useState(false);
   const { pathname, search } = useLocation();
-  const current = navItems.find(item => item.remember && pathname === item.path);
+  const classic = pathname === '/workbench' && isClassicDesk(new URLSearchParams(search));
+  const current = classic ? classicPath : NAV_ITEMS.find(item => item.remember && pathname === item.path)?.path;
   useEffect(() => {
-    if (current) lastLocation.set(current.path, `${pathname}${search}`);
+    if (current) lastLocation.set(current, pathname + search);
   }, [current, pathname, search]);
-  // 当前所在的 tab 再点一次回到它的首页
-  const target = (item: NavItem) => {
-    return item === current ? item.path : lastLocation.get(item.path) ?? item.path;
-  };
+
+  const library: NavItem[] = [
+    SLACK_ITEM,
+    { path: glossaryPath, label: '术语库', icon: BookOpen, hint: '术语与规则' },
+    { path: classicPath, label: '原工作台', icon: History, hint: '旧项目与记录' },
+  ];
+  const groups = [...NAV_GROUPS, { label: '资料与记录', items: library }];
 
   return (
-    <nav aria-label="主要功能" className={cn(
-      'flex',
-      isVertical ? 'flex-col gap-1' : 'site-tabs items-center'
-    )}>
-      {navItems.map((item) => (
-        <NavLink
-          key={item.path}
-          to={target(item)}
-          onClick={onNavigate}
-          aria-label={item.label}
-          className={({ isActive }) =>
-            cn(
-              'text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              isVertical
-                ? cn(
-                    'flex w-full items-center gap-3 rounded-md px-3 py-2.5',
-                    isActive
-                      ? 'bg-primary-50 font-medium text-primary-700'
-                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary'
-                  )
-                : cn(
-                    // 横向导航：当前页是浅梅子色药丸（2026-11-23 从底部下划线改来）
-                    'flex h-8 items-center self-center rounded-full px-3 transition-colors xl:px-3.5',
-                    isActive
-                      ? 'bg-primary-50 font-medium text-primary-700'
-                      : 'text-text-muted hover:bg-ink-wash hover:text-text-primary'
-                  )
-            )
-          }
-        >
-          <item.icon aria-hidden className={isVertical?'h-4 w-4':'site-nav-icon'} />
-          <span>{item.label}</span>
-        </NavLink>
-      ))}
-    </nav>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" className="leaf-launch" aria-label="翻译与工具" title="翻译与工具">
+          <LayoutGrid aria-hidden />
+          <span>翻译与工具</span>
+          <ChevronDown aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" sideOffset={9} collisionPadding={10} aria-label="翻译与工具" className="leaf-tools">
+        <nav aria-label="主要功能">
+          {groups.map(group => (
+            <section key={group.label}>
+              <h2>{group.label}</h2>
+              <div>
+                {group.items.map(({ path, label, icon: Icon, hint }) => (
+                  <Link
+                    key={path}
+                    to={path === current ? path : lastLocation.get(path) ?? path}
+                    onClick={() => setOpen(false)}
+                    aria-label={label}
+                    aria-current={(path === classicPath ? classic : path.split('?')[0] === pathname) ? 'page' : undefined}
+                  >
+                    <Icon aria-hidden />
+                    <strong>{label}</strong>
+                    <small>{hint}</small>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          ))}
+        </nav>
+      </PopoverContent>
+    </Popover>
   );
 }
 

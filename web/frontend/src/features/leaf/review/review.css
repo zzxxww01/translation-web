@@ -115,15 +115,6 @@
   width: 17px;
   height: 17px;
 }
-.review-desk .dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  background: #36a773;
-  border-radius: 50%;
-  box-shadow: 0 0 0 3px #e7f6ed;
-  margin: 0 3px;
-}
 .review-desk .dashboard {
   display: grid;
   grid-template-columns: clamp(310px, 26vw, 390px) minmax(0, 1fr);
@@ -788,19 +779,12 @@
   .review-desk .navbtn {
     font-size: 13px;
   }
-  .review-desk .top-actions span,
-  .review-desk .top-actions .vr {
-    display: none;
-  }
   .review-desk .inner {
     padding: 20px;
   }
   .review-desk .prose {
     font-size: 16px;
     line-height: 1.95;
-  }
-  .review-desk .top-actions {
-    gap: 5px;
   }
   .review-desk .actions {
     min-height: 65px;
@@ -889,12 +873,6 @@
   .review-desk .sidebar {
     padding: 14px;
   }
-  .review-desk .top-actions .navbtn {
-    padding: 5px;
-  }
-  .review-desk .top-actions .dot {
-    display: none;
-  }
   .review-desk .linkbtn {
     font-size: 12px;
   }
@@ -941,30 +919,11 @@
   display: flex;
   flex-direction: column;
 }
-.review-desk.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  background: transparent;
-}
-.review-desk .toplink,
 .review-desk a.linkbtn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   color: var(--accent);
-}
-.review-desk .toplink {
-  padding: 7px;
-  border-radius: 8px;
-  white-space: nowrap;
-}
-.review-desk .toplink:hover {
-  background: #eaf3ed;
-}
-.review-desk .toplink b {
-  font-weight: 500;
-  font-size: 13px;
 }
 .review-desk .sidebar {
   min-width: 0;
@@ -1057,24 +1016,7 @@
 .review-desk .format {
   min-width: 0;
 }
-@media (max-width: 1350px) and (min-width: 1024px), (max-width: 640px) {
-  .review-desk .toplink b {
-    display: none;
-  }
-  .review-desk .toplink {
-    padding: 6px;
-  }
-}
 @media (max-width: 375px) {
-  .review-desk.top-actions {
-    gap: 0;
-  }
-  .review-desk .toplink {
-    padding: 4px;
-  }
-  .review-desk .toplink .dot {
-    display: none;
-  }
   .review-desk .detailnav {
     gap: 9px;
   }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Check, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowUpRight, Check, RefreshCw, Search, Workflow, X } from 'lucide-react';
 import { SlackMark } from './Artwork';
 import { groupOf, groups, titles } from './taskGroups';
 import type { ReviewBoard, ReviewItem } from './api';
@@ -125,7 +125,13 @@ export function Panels({ modal, board, show, autoNext, setAutoNext, refresh, fet
   }
   if (modal.type === 'scope')
     return (
-      <Panel title="Slack 读取范围" close={close}>
+      <Panel title="同步与审核设置" close={close}>
+        <div className="between wrap">
+          <h3>Slack 读取范围</h3>
+          <button className="linkbtn" onClick={() => show({ type: 'flow' })}>
+            <Workflow /> 自动化流程
+          </button>
+        </div>
         <div className="row meta">
           <SlackMark />
           {enabled ? '最近同步 · ' + stamp(sync.last_sync) : '尚未连接 Slack'}
@@ -177,6 +183,10 @@ export function Panels({ modal, board, show, autoNext, setAutoNext, refresh, fet
             )}
           </>
         )}
+        <label className="choiceSwitch">
+          <input type="checkbox" checked={autoNext} onChange={(e) => setAutoNext(e.target.checked)} />
+          复制成功后自动打开下一篇
+        </label>
         <div className="between end wrap">
           <Link to="/slack" className="linkbtn">
             前往 Slack <ArrowUpRight />
@@ -214,18 +224,14 @@ export function Panels({ modal, board, show, autoNext, setAutoNext, refresh, fet
           </div>
         ))}
       </div>
-      <label className="choiceSwitch">
-        <input type="checkbox" checked={autoNext} onChange={(e) => setAutoNext(e.target.checked)} />
-        复制成功后自动打开下一篇
-      </label>
       <div className="between end">
         <button className="linkbtn" onClick={() => show({ type: 'scope' })}>
           <Search />
-          查看读取范围
+          同步与审核设置
         </button>
         <button className="sub" onClick={close}>
           <Check />
-          回到译文
+          关闭流程
         </button>
       </div>
     </Panel>

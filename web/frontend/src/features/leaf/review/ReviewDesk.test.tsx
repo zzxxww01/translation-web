@@ -159,6 +159,10 @@ it('starts on a grouped agenda without requesting or copying a draft in the back
     { ...createItem('busy'), state: 'working', progress: '已完成 2/4' },
   ];
   await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(container.querySelector('.ag-head h1')?.textContent).toBe('我的待办');
+  expect(container.querySelectorAll('.ag-task')).toHaveLength(2);
+  expect(btn('标题 paused')).toBeFalsy();
+  expect(btn('标题 busy')).toBeFalsy();
   for (const group of ['审核并复制', '需要你决定', '暂缓处理', 'AI 处理中']) {
     expect(container.textContent).toContain(group);
   }
@@ -168,6 +172,89 @@ it('starts on a grouped agenda without requesting or copying a draft in the back
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })),
   );
   expect(vi.mocked(apiClient.get).mock.calls.map(([path]) => path)).toEqual(['/review']);
+  expect(apiClient.post).not.toHaveBeenCalled();
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it('jumps to a decision from the summary and offers every group on a narrow screen', async () => {
+  items = [
+    ...Array.from({ length: 20 }, (_, i) => createItem('ready-' + i)),
+    checkTask(),
+    { ...createItem('pause'), blocked: true },
+    { ...createItem('choice'), hasRevision: true },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  const summary = container.querySelector('.ag-counts')!;
+  expect(Array.from(summary.querySelectorAll('button'), (b) => b.textContent)).toEqual([
+    '20 篇待审核',
+    '1 篇待选稿',
+    '1 篇待决定',
+  ]);
+  await renderUpdates(() => btn('1 篇待决定').click());
+  expect(container.querySelectorAll('.ag-task')).toHaveLength(1);
+  expect(btn('标题 review')).toBeTruthy();
+  const menu = container.querySelector<HTMLSelectElement>('select[aria-label="切换任务分类"]')!;
+  expect(menu.value).toBe('check');
+  expect(menu.selectedOptions[0].textContent).toContain('需要你决定');
+  expect(menu.querySelector('option[value="mine"]')?.textContent).toContain('22');
+  await renderUpdates(() => {
+    menu.value = 'all';
+    menu.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(container.querySelectorAll('.ag-task')).toHaveLength(23);
+  expect(btn('标题 pause')).toBeTruthy();
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('shows an empty inbox while work is in progress and searches outside it on demand', async () => {
+  items = [{ ...createItem('busy'), state: 'working' }];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(container.querySelector('.ag-list h2')?.textContent).toBe('暂时没有待办');
+  expect(btn('开始审核')).toBeFalsy();
+  expect(btn('标题 busy')).toBeFalsy();
+  await search('busy');
+  expect(btn('标题 busy')).toBeTruthy();
+  await renderUpdates(() => container.querySelector<HTMLButtonElement>('[aria-label="清空搜索"]')!.click());
+  expect(btn('标题 busy')).toBeFalsy();
+  await renderUpdates(() => btn('查看全部任务').click());
+  expect(btn('标题 busy')).toBeTruthy();
+});
+
+it('returns to the selected category when clearing a global search and cancels its extra filters', async () => {
+  items = [
+    ...items,
+    { ...createItem('paused'), state: 'check', blocked: true, direct: true },
+    { ...createItem('copied'), state: 'done', copied_at: 42 },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await renderUpdates(() => btn('审核并复制').click());
+  await search('标题');
+  expect(container.querySelectorAll('.ag-task')).toHaveLength(4);
+  await renderUpdates(() => btn('提到我').click());
+  expect(container.querySelectorAll('.ag-task')).toHaveLength(1);
+  expect(btn('标题 paused')).toBeTruthy();
+  await renderUpdates(() =>
+    searchField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+  );
+  expect(container.querySelector('.ag-head h1')?.textContent).toBe('审核并复制');
+  expect(container.querySelectorAll('.ag-task')).toHaveLength(2);
+  expect(btn('提到我').getAttribute('aria-pressed')).toBe('false');
+  await renderUpdates(() => btn('已复制').click());
+  expect(btn('标题 copied')).toBeTruthy();
+  expect(btn('开始审核')).toBeFalsy();
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('moves completed AI work into the inbox without requiring another filter choice', async () => {
+  items = [{ ...createItem('pending'), proof: { status: 'pending', note: '校对中' } }];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(btn('标题 pending')).toBeFalsy();
+  items = [{ ...items[0], version: '2', proof: { status: 'verified', note: '已校对' } }];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(btn('标题 pending')).toBeTruthy();
+  expect(btn('1 篇待审核')).toBeTruthy();
+  await renderUpdates(() => btn('开始审核').click());
+  await waitForButton('确认并复制');
   expect(apiClient.post).not.toHaveBeenCalled();
   expect(writeText).not.toHaveBeenCalled();
 });
@@ -182,7 +269,7 @@ it('finds tasks across groups, opens the selected one and preserves the search o
   }
   await openTask('标题 review', '已核对，保留此稿');
   expect(btn('确认并复制')).toBeFalsy();
-  await renderUpdates(() => btn('全部任务').click());
+  await renderUpdates(() => btn('返回列表').click());
   expect(searchField().value).toBe('发布日是周几');
   expect(btn('标题 review')).toBeTruthy();
   expect(btn('标题 a')).toBeFalsy();
@@ -373,6 +460,7 @@ it('finishes the selected search instead of opening an unrelated translation', a
 it('blocks approval, rewrite, editing and keyboard copy during automatic proofing', async () => {
   items = [{ ...items[0], proof: { status: 'pending', note: '正在比对原文' } }, items[1]];
   await renderUpdates(() => client.setQueryData(boardKey, board()));
+  await renderUpdates(() => btn('AI 处理中').click());
   expect(container.querySelector('.ag-block[data-group="working"]')?.textContent).toContain('标题 a');
   await openTask('标题 a', '刷新状态');
   expect(container.textContent).toContain('自动校对中');
@@ -392,6 +480,7 @@ it('can retry a failed proof without marking it as a decision or approval', asyn
   await renderUpdates(() => client.setQueryData(boardKey, board()));
   expect(container.querySelector('.ag-block[data-group="check"]')).toBeNull();
   expect(container.querySelector('.ag-start')).toBeNull();
+  await renderUpdates(() => btn('处理异常').click());
   await openTask('标题 a', '重新校对');
   expect(btn('已核对，保留此稿')).toBeFalsy();
   await renderUpdates(() => btn('重新校对').click());
