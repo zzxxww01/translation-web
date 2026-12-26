@@ -11,7 +11,7 @@ from threading import RLock
 from urllib.parse import urlencode
 
 from src.core.file_utils import write_json_atomic
-from src.services import leaf_inbox as triage
+from src.services import leaf_inbox as triage, proof_state
 from src.services import review_actions as actions
 from src.services.review_actions import Conflict, require as _require
 from src.services.post_drafts import current_translation, sent_view, slack_draft_id
@@ -63,7 +63,7 @@ def _draft(doc):
 
 def _summary(r):
     return {k: r[k] for k in SUMMARY} | actions.fields(r) | {
-        "chars": len(r["body"]), "postedAt": float(r["ts"]), "warnings": r["warnings"],
+        "proof": r.get("proof"), "chars": len(r["body"]), "postedAt": float(r["ts"]), "warnings": r["warnings"],
         "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
     }
 
@@ -86,7 +86,8 @@ def _brief(doc, messages):
 
 
 class Desk:
-    def __init__(self, path, inbox, drafts, ws, guard=None):
+    def __init__(self, path, inbox, drafts, ws, guard=None, *, automatic_proof=False):
+        self.automatic_proof = automatic_proof
         self.path, self.inbox, self.drafts, self.ws = path, inbox, drafts, ws
         self.guard = guard
         self.lock = RLock()
@@ -99,6 +100,10 @@ class Desk:
 
     def _save(self, row, *, bump=True, **fields):
         new = dict(row, **fields)
+        if self.automatic_proof:
+            if prepared := proof_state.plan(new):
+                new.update(prepared)
+                bump = True
         new["version"] = str(int(row.get("version", "0")) + int(bump))
         write_json_atomic(self.path / (new["id"] + ".json"), new, indent=None)
         self.rows[new["id"]] = new
@@ -247,7 +252,7 @@ class Desk:
             kind = "文章" if len(source) >= 4000 else "短讯" if len(source) <= 140 and source else "帖子"
             if not source and article_links(msgs):
                 kind = "文章"
-            meta.update(**actions.EDIT_DEFAULTS, source=source, kind=kind, initial=initial, extract=extract, recheck=edited,
+            meta.update(**actions.EDIT_DEFAULTS, **proof_state.RESET, source=source, kind=kind, initial=initial, extract=extract, recheck=edited,
                         title=old["title"] if preserve else (title or ""), base_title=title or "",
                         manual=custom, copied_at=old.get("copied_at"), body=previous, failed=False, attempts=0,
                         checks=[], warnings=[], source_warnings=[], suggestion="", auto_title=title or "",
@@ -272,17 +277,27 @@ class Desk:
     def _apply(self, r, cmd):
         _require(cmd["version"] == r["version"])
         op, state = cmd["op"], r["state"]
+        request = proof_state.request(r, op)
+        if request is not None:
+            return self._save(r, **request)
         if op in actions.EDIT_OPS:
-            return self._save(r, **actions.edit_changes(r, cmd))
+            changes = actions.edit_changes(r, cmd)
+            if op == "accept_revision" and proof_state.status(r):
+                changes.update(proof_state.reset_by_user())
+                changes.update(state="ready", reason="已采用改稿", warnings=[], suggestion="")
+            return self._save(r, **changes)
         _require(not r.get("revising") and not r.get("revision"))
         if op == "ignore":
-            return self._save(r, state="ignored", reason="已收起")
+            return self._save(r, **proof_state.RESET, state="ignored", reason="已收起")
         if op == "edit":
             body = cmd.get("body", r["body"]).strip()
             _require(state in ("check", "ready") and body)
-            return self._save(r, **actions.EDIT_DEFAULTS,
+            changes = actions.EDIT_DEFAULTS | proof_state.reset_by_user()
+            if proof_state.status(r) == "decision" and not r["blocked"]:
+                changes.update(state="ready", warnings=[], suggestion="")
+            return self._save(r, **changes,
                               title=cmd.get("title", r["title"]).strip(), body=body, manual=True, failed=False,
-                              reason="已保存手改" if state == "ready" else r["reason"])
+                              reason="已保存手改" if changes.get("state", state) == "ready" else r["reason"])
         _require(not r["blocked"])
         if op == "copy":
             _require(state == "ready" and r["body"].strip())
@@ -292,16 +307,16 @@ class Desk:
             return self._save(r, state="ready", copied_at=None, reason="已放回待审核")
         if op == "resolve":
             _require(state == "check" and r["body"].strip() and not r["failed"])
-            return self._save(r, state="ready", reason="已人工核对", warnings=[], recheck=False, assessed=True,
+            return self._save(r, **proof_state.reset_by_user(), state="ready", reason="已人工核对", warnings=[], recheck=False,
                               suggestion="", progress="已核对")
         if op == "retry":
             _require(state == "ignored" or state == "check" and (r["failed"] or not r["body"]))
-            return self._save(r, **actions.EDIT_DEFAULTS, state="working", attempts=0, failed=False, retry_at=0,
+            return self._save(r, **actions.EDIT_DEFAULTS, **proof_state.RESET, state="working", attempts=0, failed=False, retry_at=0,
                               reason="重新制作译稿", progress="排队中", warnings=[])
         if op in ("adopt", "restore"):
             _require(state in ("ready", "check") and not r["failed"])
             _require(r["suggestion"] if op == "adopt" else r["stages"])
-            return self._save(r, **actions.EDIT_DEFAULTS, body=r["suggestion"] if op == "adopt" else r["stages"][-1],
+            return self._save(r, **(actions.EDIT_DEFAULTS | proof_state.reset_by_user()), body=r["suggestion"] if op == "adopt" else r["stages"][-1],
                               title=r["auto_title"] or r["title"], manual=False, suggestion="")
         raise Conflict("该操作已不可用")
 
@@ -312,13 +327,46 @@ class Desk:
             r = self._row(key, allowed)
             if command:
                 r = self._apply(r, command)
+            old = r.get("beforeProof")
             return _summary(r) | {k: r[k] for k in DETAIL} | {
+                "beforeProof": {k: old[k] for k in ("body", "title")} if old else None,
                 "thread": _context(msgs), "reason": r["brief"], "revision": r.get("revision")}
 
     def _advance(self, r, **changes):
         with self.lock:
             _require(self.rows[r["id"]]["version"] == r["version"])
             return self._save(self.rows[r["id"]], **changes)
+
+    def proof_queue(self, allowed):
+        # Migrate existing unresolved drafts once, then resume persisted jobs after restarts.
+        pending = []
+        with self.lock:
+            for row in list(self.rows.values()):
+                if row["cid"] not in allowed:
+                    continue
+                if changes := proof_state.plan(row):
+                    row = self._save(row, **changes)
+                if proof_state.due(row, time.time()):
+                    pending.append(row)
+        return [r["id"] for r in sorted(pending, key=lambda r: (r["state"] != "check", -r["updated"]))]
+
+    async def proof_pass(self, key, allowed, model):
+        row = self._row(key, allowed)
+        r, messages = await asyncio.to_thread(self._sync, row["cid"], row["ts"], allowed)
+        if not proof_state.due(r, time.time()):
+            return
+        try:
+            changes = await model(r, messages)
+        except Exception as exc:
+            log.warning("Proofreading incomplete (%s)", type(exc).__name__)
+            changes = proof_state.failure(r, time.time())
+        try:
+            current, _ = await asyncio.to_thread(self._sync, row["cid"], row["ts"], allowed)
+            if current["fingerprint"] != r["fingerprint"] or current["version"] != r["version"]:
+                return
+            await asyncio.to_thread(self._advance, r, **changes)
+        except Conflict:
+            pass
 
     def editor_queue(self, allowed, *, rewrite):
         with self.lock:

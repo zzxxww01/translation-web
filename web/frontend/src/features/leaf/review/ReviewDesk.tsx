@@ -13,6 +13,7 @@ import { Panels, type Modal } from './Panels';
 import { Reader } from './Reader';
 import {
   boardKey,
+  canCopyDraft,
   confirmCopy,
   CopyFailure,
   loadBoard,
@@ -58,7 +59,8 @@ export function ReviewDesk() {
     queryFn: ({ signal }) => loadBoard(signal),
     retry: false,
     staleTime: 0,
-    refetchInterval: (q) => (q.state.data?.items.some((i) => i.revising) ? 3500 : 12000),
+    refetchInterval: (q) =>
+      q.state.data?.items.some((i) => i.revising || i.proof?.status === 'pending') ? 3500 : 12000,
     refetchOnWindowFocus: true,
   });
   if (!board.data)
@@ -109,7 +111,8 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     queryKey: detailKey(selected?.id ?? '', selected?.version ?? ''),
     enabled: !!selected && !editing,
     queryFn: ({ signal }) => loadItem(selected!.id, signal),
-    refetchInterval: (q) => (q.state.data?.revising ? 3500 : 12000),
+    refetchInterval: (q) =>
+      q.state.data?.revising || q.state.data?.proof?.status === 'pending' ? 3500 : 12000,
     retry: false,
     staleTime: 10000,
     gcTime: 60000,
@@ -118,10 +121,17 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     editing?.original ??
     (detail.data && {
       ...detail.data,
+      proof:
+        selected?.version === detail.data.version && selected.proof?.status === 'pending'
+          ? selected.proof
+          : detail.data.proof,
       editor: detail.data.editor ?? (selected?.version === detail.data.version ? selected.editor : undefined),
     });
   const conflict =
-    !!editing && (editing.original.version !== selected?.version || editing.original.id !== selected?.id);
+    !!editing &&
+    (editing.original.version !== selected?.version ||
+      editing.original.id !== selected?.id ||
+      selected?.proof?.status === 'pending');
   const dirty =
     !!editing &&
     (editing.draft.title !== editing.original.title || editing.draft.body !== editing.original.body);
@@ -155,7 +165,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   const next = nextAction(batch ? tasks.filter((t) => batch.has(t.id)) : tasks, selection);
   function skip() {
     choose(next);
-    if (!next) toast('已保留，稍后再核对');
+    if (!next) toast('已保留，稍后再看');
   }
   async function store(updated: ReviewItem) {
     await client.cancelQueries({ queryKey: boardKey });
@@ -188,6 +198,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     }
   }
   function change(target: ReviewItem, op: ReviewOp, draft?: Draft | { instruction: string }) {
+    if (op === 'undo_proof' && !window.confirm('还原校对前的标题和正文？还原后由你决定如何处理。')) return;
     if (op === 'restore' && !window.confirm('恢复自动译稿会替换当前手动修改，确认恢复？')) return;
     if (op === 'adopt' && !window.confirm('确认用新建议稿替换当前版本？')) return;
     void run(async () => {
@@ -203,6 +214,8 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           ignore: '已收起',
           resolve: '已核对',
           retry: '已请求补做',
+          retry_proof: '已重新提交自动校对',
+          undo_proof: '已还原校对前稿件',
           adopt: '已采用新建议稿',
           restore: '已恢复自动译稿',
           copy: '已确认',
@@ -224,17 +237,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     change(editing.original, 'edit', { title, body });
   }
   function copy(f: Format) {
-    if (
-      !item ||
-      editing ||
-      item.blocked ||
-      item.revising ||
-      item.revision ||
-      item.hasRevision ||
-      !['ready', 'done'].includes(item.state) ||
-      !item.body
-    )
-      return;
+    if (!item || editing || !canCopyDraft(item)) return;
     void run(async () => {
       const updated = await confirmCopy(item, f);
       if (f === 'title') {

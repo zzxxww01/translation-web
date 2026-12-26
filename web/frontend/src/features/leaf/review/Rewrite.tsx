@@ -91,7 +91,7 @@ export function Rewrite({ item, busy, act, rewrite }: RewriteProps) {
   );
 }
 
-function Difference({ from, to }: { from: string; to: string }) {
+export function Difference({ from, to }: { from: string; to: string }) {
   const diff = useMemo(() => changes(from, to), [from, to]);
   return (
     <>

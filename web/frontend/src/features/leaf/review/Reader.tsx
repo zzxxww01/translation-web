@@ -17,8 +17,16 @@ import {
 import { groupOf, titles } from './taskGroups';
 import { SlackMark } from './Artwork';
 import { EditSummary } from './EditSummary';
-import { Rewrite, RewriteActions, RewritePreview } from './Rewrite';
-import { copyText, displayTime, type Draft, type Format, type ReviewItem, type ReviewOp } from './api';
+import { Difference, Rewrite, RewriteActions, RewritePreview } from './Rewrite';
+import {
+  canCopyDraft,
+  copyText,
+  displayTime,
+  type Draft,
+  type Format,
+  type ReviewItem,
+  type ReviewOp,
+} from './api';
 
 const views = { final: '译文', compare: '中英对照', stages: '润色记录' };
 const paragraphs = (s: string) => s.trim().split(/\r?\n\s*\r?\n/);
@@ -46,10 +54,14 @@ function Comparison({ item }: { item: ReviewItem }) {
   );
 }
 
-function History({ item }: { item: ReviewItem }) {
+function History({ item, busy, act }: Pick<Props, 'item' | 'busy' | 'act'>) {
   const labels = ['初译', '可读性优化', '地道表达', '更连贯'];
   const stages = item.stages.map((text, i) => [labels[i] || '修订稿', text]);
-  if (item.canUndoRevision) stages.push(['已采用的改稿', item.body]);
+  const snapshot = item.beforeProof;
+  if (snapshot) {
+    stages.push(['校对前稿件', snapshot.title + '\n\n' + snapshot.body]);
+    stages.push(['当前稿件', item.title + '\n\n' + item.body]);
+  } else if (item.canUndoRevision) stages.push(['已采用的改稿', item.body]);
   else if (item.manual) stages.push(['手动修订', item.body]);
   return (
     <div className="story steps">
@@ -57,6 +69,40 @@ function History({ item }: { item: ReviewItem }) {
         <h3>译稿版本</h3>
         <small>复制始终使用当前终稿</small>
       </div>
+      {item.proof && item.proof.status !== 'pending' && (
+        <section className="proof-history">
+          <b>自动校对</b>
+          <p>{item.proof.note}</p>
+          {item.proof.changes?.map((change, i) => (
+            <p key={i}>{change}</p>
+          ))}
+          {snapshot && (snapshot.body !== item.body || snapshot.title !== item.title) && (
+            <details className="revision">
+              <summary>对照校对前后</summary>
+              {snapshot.title !== item.title && (
+                <p>
+                  <Difference from={snapshot.title} to={item.title} />
+                </p>
+              )}
+              {snapshot.body !== item.body && (
+                <p>
+                  <Difference from={snapshot.body} to={item.body} />
+                </p>
+              )}
+            </details>
+          )}
+          {snapshot &&
+            item.proof.canUndo &&
+            !item.revising &&
+            !item.blocked &&
+            ['ready', 'check'].includes(item.state) && (
+              <button disabled={busy} className="sub" onClick={() => act('undo_proof')}>
+                <Undo2 />
+                还原校对前稿件
+              </button>
+            )}
+        </section>
+      )}
       {stages.length === 0 && <p className="muted">暂无可查看的历史版本。</p>}
       {stages.map(([name, text], i) => {
         const [first, ...rest] = paragraphs(text);
@@ -121,26 +167,25 @@ export function Reader({
   autoNext,
 }: Props) {
   const [view, setView] = useState<keyof typeof views>('final');
-  const check = item.state === 'check' || item.blocked;
+  const group = groupOf(item);
+  const pending = group === 'working' && item.proof?.status === 'pending';
+  const proofError = group === 'retry' && item.proof?.status === 'error';
+  const proofLocked = pending || proofError;
+  const check = !proofLocked && (item.state === 'check' || item.blocked || group === 'check');
   const done = item.state === 'done';
-  const canEdit = !!item.body && ['check', 'ready', 'done'].includes(item.state);
-  const canRewrite = canEdit && !done && !item.failed && !item.blocked && !item.suggestion;
+  const canEdit = !proofLocked && !!item.body && ['check', 'ready', 'done'].includes(item.state);
+  const canRewrite = canEdit && !done && !item.failed && !item.blocked && !item.suggestion && !!item.source;
   const proposed =
+    !proofLocked &&
     !item.failed &&
     !item.blocked &&
     !edit &&
     (item.revision ||
       (check && item.suggestion && item.body ? { title: item.title, body: item.suggestion } : null));
-  const canCopy =
-    !!item.body &&
-    !check &&
-    !item.revising &&
-    !item.hasRevision &&
-    !item.revision &&
-    (done || item.state === 'ready');
+  const canCopy = canCopyDraft(item);
   const canRetry = !item.blocked && (item.state === 'ignored' || (check && (item.failed || !item.body)));
-  const status = titles[groupOf(item)];
-  const Icon = check ? CircleAlert : done ? CheckCheck : item.state === 'ready' ? CircleCheck : Clock3;
+  const status = pending ? '自动校对中' : titles[group];
+  const Icon = check || proofError ? CircleAlert : done ? CheckCheck : canCopy ? CircleCheck : Clock3;
   const title = done ? '再次复制' : '确认并复制';
   return (
     <>
@@ -148,7 +193,7 @@ export function Reader({
         <div className="inner">
           <div className="between wrap">
             <div className="row meta wrap">
-              <span className={check ? 'badge warn' : 'badge'}>
+              <span className={check || proofError ? 'badge warn' : 'badge'}>
                 <Icon />
                 {status}
               </span>
@@ -162,7 +207,12 @@ export function Reader({
               <ArrowUpRight />
             </button>
           </div>
-          <EditSummary item={item} source={source} />
+          <EditSummary
+            item={item}
+            source={source}
+            busy={busy}
+            rewrite={canRewrite && !edit && !proposed && !item.revising ? rewrite : undefined}
+          />
           {!!item.body && !proposed && (
             <div className="detailnav">
               {(Object.keys(views) as (keyof typeof views)[]).map((k) => (
@@ -241,7 +291,7 @@ export function Reader({
               {view === 'compare' ? (
                 <Comparison item={item} />
               ) : view === 'stages' ? (
-                <History item={item} />
+                <History item={item} busy={busy} act={act} />
               ) : (
                 <div className="story">
                   <div className="headline">
@@ -290,7 +340,27 @@ export function Reader({
         {canRewrite && !edit && !proposed && !item.revising && (
           <Rewrite key={item.version} item={item} act={act} rewrite={rewrite} busy={busy} />
         )}
-        {proposed || (item.revising && !edit) ? (
+        {proofLocked ? (
+          <div className="actions between">
+            <small>{pending ? '校对完成后可审阅终稿' : '系统保留了现有译稿'}</small>
+            <div className="row wrap">
+              {hasNext && (
+                <button className="navbtn" disabled={busy} onClick={skip}>
+                  先看下一篇
+                </button>
+              )}
+              {pending ? (
+                <button className="sub" onClick={refresh} disabled={busy}>
+                  刷新状态
+                </button>
+              ) : (
+                <button className="primary" disabled={busy} onClick={() => act('retry_proof')}>
+                  重新校对
+                </button>
+              )}
+            </div>
+          </div>
+        ) : proposed || (item.revising && !edit) ? (
           <RewriteActions item={item} act={act} busy={busy} skip={skip} hasNext={hasNext} />
         ) : edit ? (
           <div className="actions between">
@@ -352,7 +422,7 @@ export function Reader({
             {check && (
               <button className="sub" disabled={busy} onClick={skip}>
                 <Clock3 />
-                稍后核对
+                稍后处理
               </button>
             )}
             <div className="row wrap">

@@ -42,6 +42,9 @@ it.each([
   { state: 'check' },
   { revising: true },
   { hasRevision: true },
+  { proof: { status: 'pending', note: '' } },
+  { proof: { status: 'decision', note: '' } },
+  { proof: { status: 'error', note: '' } },
 ])('blocks changed or unsafe copies (%j)', async (change) => {
   vi.spyOn(apiClient, 'get').mockResolvedValue({ ...item, ...change });
   const post = vi.spyOn(apiClient, 'post');

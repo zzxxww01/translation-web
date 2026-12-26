@@ -19,7 +19,7 @@ DRAFT_DEFAULTS = dict(revising=False, revision=None, revisionError="", revisionR
 EDIT_DEFAULTS = dict(**EDITOR_DEFAULTS, **DRAFT_DEFAULTS, revisionNote="", beforeRevision=None)
 EDIT_OPS = ("rewrite", "accept_revision", "dismiss_revision", "undo_revision")
 RESTORABLE = ("title", "body", "reason", "state", "checks", "warnings", "manual", "progress",
-              "editor", "assessed", "revisionNote")
+              "editor", "assessed", "revisionNote", "proof", "beforeProof", "proofSkip")
 
 
 def priority(row, now):

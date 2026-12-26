@@ -159,7 +159,7 @@ it('starts on a grouped agenda without requesting or copying a draft in the back
     { ...createItem('busy'), state: 'working', progress: '已完成 2/4' },
   ];
   await renderUpdates(() => client.setQueryData(boardKey, board()));
-  for (const group of ['审核并复制', '核对细节', '暂缓处理', 'AI 处理中']) {
+  for (const group of ['审核并复制', '需要你决定', '暂缓处理', 'AI 处理中']) {
     expect(container.textContent).toContain(group);
   }
   expect(container.textContent).toContain('请确认发布日是周几');
@@ -368,4 +368,105 @@ it('finishes the selected search instead of opening an unrelated translation', a
   expect(container.querySelector('.headline')).toBeNull();
   expect(writeText).toHaveBeenCalledExactlyOnceWith('译文 a');
   expect(apiClient.get).not.toHaveBeenCalledWith('/review/b', expect.anything());
+});
+
+it('blocks approval, rewrite, editing and keyboard copy during automatic proofing', async () => {
+  items = [{ ...items[0], proof: { status: 'pending', note: '正在比对原文' } }, items[1]];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(container.querySelector('.ag-block[data-group="working"]')?.textContent).toContain('标题 a');
+  await openTask('标题 a', '刷新状态');
+  expect(container.textContent).toContain('自动校对中');
+  expect(btn('编辑')).toBeFalsy();
+  expect(btn('确认并复制')).toBeFalsy();
+  expect(btn('已核对，保留此稿')).toBeFalsy();
+  expect(container.querySelector('input[aria-label="改稿要求"]')).toBeNull();
+  await renderUpdates(() =>
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })),
+  );
+  expect(apiClient.post).not.toHaveBeenCalled();
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it('can retry a failed proof without marking it as a decision or approval', async () => {
+  items = [{ ...items[0], state: 'check', proof: { status: 'error', note: '校对超时，原稿已保留。' } }];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(container.querySelector('.ag-block[data-group="check"]')).toBeNull();
+  expect(container.querySelector('.ag-start')).toBeNull();
+  await openTask('标题 a', '重新校对');
+  expect(btn('已核对，保留此稿')).toBeFalsy();
+  await renderUpdates(() => btn('重新校对').click());
+  expect(apiClient.post).toHaveBeenCalledWith(
+    '/review/a',
+    { op: 'retry_proof', version: '1' },
+    expect.anything(),
+  );
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it('shows a specific decision and sends a selected option only as a revision request', async () => {
+  items = [
+    {
+      ...items[0],
+      state: 'check',
+      proof: {
+        status: 'decision',
+        note: '两个同事给出不同的日期。',
+        question: '活动定在哪天？',
+        options: ['采用周一', '采用周二'],
+      },
+    },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(container.textContent).toContain('活动定在哪天？');
+  await openTask('标题 a', '已核对，保留此稿');
+  expect(container.textContent).toContain('采用周一');
+  expect(btn('确认并复制')).toBeFalsy();
+  await renderUpdates(() => btn('采用周二').click());
+  expect(apiClient.post).toHaveBeenCalledWith(
+    '/review/a',
+    expect.objectContaining({ op: 'rewrite', instruction: expect.stringContaining('采用周二') }),
+    expect.anything(),
+  );
+  expect(items[0].body).toBe('译文 a');
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it('keeps a reversible proof history and omits obsolete editor warnings from the final', async () => {
+  items = [
+    {
+      ...items[0],
+      editor: { summary: '旧摘要', focus: '请核对百分比', findings: ['旧提醒'], evidence: [0] },
+      warnings: ['旧提示'],
+      thread: [{ who: 'A', time: 1, text: '最新消息' }],
+      proof: {
+        status: 'verified',
+        note: '金额已按原文修正',
+        changes: ['单价从 9 元改为 10 元'],
+        canUndo: true,
+      },
+      beforeProof: { title: '校对前标题', body: '校对前译文' },
+    },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(container.textContent).toContain('金额已按原文修正');
+  expect(container.textContent).not.toContain('请核对百分比');
+  await openTask();
+  expect(container.querySelector('.evidence')).toBeTruthy();
+  expect(container.textContent).not.toContain('旧提醒');
+  expect(container.textContent).not.toContain('旧提示');
+  await renderUpdates(() => btn('润色记录').click());
+  expect(container.textContent).toContain('校对前译文');
+  expect(container.textContent).toContain('单价从 9 元改为 10 元');
+  expect(container.querySelector('.proof-history del')).toBeTruthy();
+  expect(container.querySelector('.proof-history ins')).toBeTruthy();
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await renderUpdates(() => btn('还原校对前稿件').click());
+  expect(apiClient.post).not.toHaveBeenCalled();
+  await renderUpdates(() => btn('还原校对前稿件').click());
+  expect(apiClient.post).toHaveBeenCalledWith(
+    '/review/a',
+    { op: 'undo_proof', version: '1' },
+    expect.anything(),
+  );
+  expect(writeText).not.toHaveBeenCalled();
 });

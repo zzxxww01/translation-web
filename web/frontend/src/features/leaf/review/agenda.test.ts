@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupOf, issues, promptFor, nextAction, orderedTasks, actionable } from './taskGroups';
+import { groupOf, issues, promptFor, nextAction, orderedTasks, actionable, matches } from './taskGroups';
 import type { ReviewSummary } from './api';
 
 const make = (id: string, props: Partial<ReviewSummary> = {}): ReviewSummary => ({
@@ -22,6 +22,33 @@ const make = (id: string, props: Partial<ReviewSummary> = {}): ReviewSummary => 
 });
 
 describe('task agenda', () => {
+  it('only hands off decisions and final reviews, excluding pending and failed checks', () => {
+    const pending = make('p', { state: 'ready', proof: { status: 'pending', note: '校对中' } });
+    const retry = make('e', { proof: { status: 'error', note: '校对超时' } });
+    const decision = make('d', {
+      proof: {
+        status: 'decision',
+        note: '有两个版本',
+        question: '哪个是最终日期？',
+        options: ['二月', '三月'],
+      },
+    });
+    const final = make('f', {
+      state: 'ready',
+      proof: { status: 'verified', note: '已更正链接', changes: ['地址改成新版'] },
+      editor: { summary: '请核对网址', focus: '旧提示', findings: [], evidence: [] },
+    });
+    expect([pending, retry, decision, final].map(groupOf)).toEqual(['working', 'retry', 'check', 'ready']);
+    expect([pending, retry, decision, final].filter(actionable)).toEqual([decision, final]);
+    expect(promptFor(decision)).toBe('哪个是最终日期？');
+    expect(issues(decision)).toContain('日期与排期');
+    expect(promptFor(final)).toBe('已更正链接');
+    expect(matches(decision, '二月')).toBe(true);
+    expect(matches(final, '新版')).toBe(true);
+    expect(matches(final, '旧提示')).toBe(false);
+    expect(groupOf({ ...pending, blocked: true })).toBe('paused');
+    expect(groupOf({ ...decision, hasRevision: true })).toBe('compare');
+  });
   it('keeps status and editorial work separate, including stale flags', () => {
     const tasks = [
       make('ignored', { state: 'ignored', blocked: true }),

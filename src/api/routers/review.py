@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from src.services import repost_queue, review_editor, review_source, review_translation, slack_backfill
+from src.services import repost_queue, review_editor, review_proof, review_source, review_translation, slack_backfill
 from src.services.review import Desk, Conflict
 from src.settings import settings
 from . import leaf, leaf_intake, post_drafts
@@ -23,7 +23,7 @@ _wake = asyncio.Event()
 
 class Change(BaseModel):
     op: Literal["edit", "copy", "reopen", "resolve", "retry", "ignore", "adopt", "restore",
-                "rewrite", "dismiss_revision", "accept_revision", "undo_revision"]
+                "rewrite", "dismiss_revision", "accept_revision", "undo_revision", "retry_proof", "undo_proof"]
     version: str = Field(min_length=1, max_length=40)
     title: str | None = Field(None, max_length=500)
     body: str | None = Field(None, max_length=500000)
@@ -39,7 +39,7 @@ def _guard(c, t):
 @lru_cache(maxsize=1)
 def _desk(owner):
     ws = leaf.workspace()
-    return Desk(ws.root / "review" / owner, get_slack_inbox(), post_drafts.get_draft_store(), ws, _guard)
+    return Desk(ws.root / "review" / owner, get_slack_inbox(), post_drafts.get_draft_store(), ws, _guard, automatic_proof=True)
 
 
 def _current():
@@ -105,10 +105,10 @@ async def _work(desk, key, allowed, lane="translation"):
     try:
         if lane == "translation":
             await desk.process(key, allowed, _extract, review_translation.produce)
+        elif lane == "proof":
+            await desk.proof_pass(key, allowed, review_proof.proofread)
         else:
-            rewrite = lane == "rewrite"
-            model = review_editor.rewrite if rewrite else review_editor.assess
-            await desk.edit_pass(key, allowed, model, rewrite=rewrite)
+            await desk.edit_pass(key, allowed, review_editor.rewrite, rewrite=True)
     except Exception as exc:
         log.warning("Review task unavailable (%s)", type(exc).__name__)
 
@@ -127,14 +127,14 @@ async def worker():
                         next_scan = time.monotonic() + 30
                     queues = {"rewrite": desk.editor_queue(allowed, rewrite=True),
                               "translation": desk.pending(allowed),
-                              "assessment": desk.editor_queue(allowed, rewrite=False)}
+                              "proof": await asyncio.to_thread(desk.proof_queue, allowed)}
                     running = {k: task for k, task in running.items() if not task.done()}
                     for (lane, key), task in running.items():
                         if lane != "translation" and key not in queues[lane]:
                             task.cancel()
-                    # Interactive edits never wait behind a batch of background assessments.
+                    # Interactive edits never wait behind background proofreading.
                     for lane, keys in queues.items():
-                        slots = (2 if lane == "translation" else 1) - sum(l == lane for l, _ in running)
+                        slots = {"proof": 3, "translation": 2, "rewrite": 1}[lane] - sum(l == lane for l, _ in running)
                         for key in keys:
                             if slots <= 0:
                                 break

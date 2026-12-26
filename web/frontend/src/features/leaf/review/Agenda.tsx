@@ -47,8 +47,8 @@ const icons: Record<Group, LucideIcon> = {
 const cues: Record<Group, string> = {
   ready: '读一遍终稿，没问题就复制',
   compare: '在现有译文和新稿之间做选择',
-  check: '逐项对照原文，再确认保留或修改',
-  retry: '检查原因，再决定是否补做',
+  check: '选择你认可的方案，或告诉 AI 怎么改',
+  retry: '进度已保留，可重试',
   working: '完成后自动更新，无需等待',
   paused: '先等原讨论有新进展',
   done: '可再次复制或重新审核',
@@ -69,7 +69,11 @@ function Row({ task: t, index, open }: { task: Task; index: number; open: Props[
   const group = groupOf(t);
   const prompt = promptFor(t);
   const context = Array.from(
-    new Set([t.editor?.summary, ...(t.editor?.findings ?? []), ...(t.warnings ?? [])]),
+    new Set(
+      t.proof
+        ? [t.editor?.summary, t.proof.note, ...(t.proof.changes ?? []), ...(t.proof.options ?? [])]
+        : [t.editor?.summary, ...(t.editor?.findings ?? []), ...(t.warnings ?? [])],
+    ),
   ).filter((note) => note && note !== prompt);
   const when = t.state === 'done' ? t.copied_at : t.postedAt;
   return (
@@ -105,9 +109,10 @@ function Row({ task: t, index, open }: { task: Task; index: number; open: Props[
               </span>
             )}
             <span>
-              {group === 'ready' && !t.editor?.focus && t.editor?.summary && (
-                <strong className="ag-review-call">通读终稿</strong>
-              )}
+              {group === 'ready' &&
+                (t.proof?.status === 'verified' || (!t.editor?.focus && t.editor?.summary)) && (
+                  <strong className="ag-review-call">通读终稿</strong>
+                )}
               {prompt}
             </span>
           </span>
@@ -234,8 +239,8 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
   const overview = [
     ['ready', '待审核'],
     ['compare', '待选稿'],
-    ['check', '待核对'],
-    ['retry', '需处理异常'],
+    ['check', '待决定'],
+    ['retry', '异常'],
     ['working', '处理中'],
     ['paused', '暂缓'],
   ] as const;
@@ -246,9 +251,13 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
           {nav('all', '全部任务', tasks.length, Inbox)}
           {nav('mine', '我的待办', mine.length, ListFilter)}
           <h2>需要你处理</h2>
-          {groups.slice(0, 4).map((key) => count(key) > 0 && nav(key, titles[key], count(key), icons[key]))}
+          {groups.slice(0, 3).map((key) => count(key) > 0 && nav(key, titles[key], count(key), icons[key]))}
           <h2>进度与记录</h2>
-          {groups.slice(4).map((key) => nav(key, titles[key], count(key), icons[key]))}
+          {groups
+            .slice(3)
+            .map(
+              (key) => (key !== 'retry' || count(key) > 0) && nav(key, titles[key], count(key), icons[key]),
+            )}
         </nav>
         {tags.length > 1 && (
           <div className="ag-tags">
@@ -306,7 +315,7 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
             <input
               value={query}
               aria-label="搜索全部任务"
-              placeholder="搜标题、来源、核对点"
+              placeholder="搜标题、来源或问题"
               onChange={(e) => {
                 setQuery(e.target.value);
                 setDirect(false);

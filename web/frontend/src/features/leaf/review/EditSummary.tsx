@@ -2,26 +2,48 @@ import { useState } from 'react';
 import { ChevronDown, MessageSquareQuote, Feather } from 'lucide-react';
 import type { ReviewItem } from './api';
 
-export function EditSummary({ item, source }: { item: ReviewItem; source: (index?: number) => void }) {
+interface Props {
+  item: ReviewItem;
+  source: (index?: number) => void;
+  busy: boolean;
+  rewrite?: (instruction: string) => void;
+}
+
+export function EditSummary({ item, source, busy, rewrite }: Props) {
   const [expanded, show] = useState(false);
   const { editor, thread } = item;
-  const summary = editor?.summary?.trim() || item.reason;
+  const proof = !item.blocked && item.state !== 'ignored' ? item.proof : null;
+  const deciding = proof?.status === 'decision' && item.state !== 'done';
+  const summary = proof
+    ? proof.note || (proof.status === 'verified' ? '校对完成' : '')
+    : editor?.summary?.trim() || item.reason;
   const focus = item.blocked
     ? '原讨论有暂停要求或尚未核实，请先查看原讨论。'
-    : item.failed
-      ? item.progress || item.warnings[0] || '自动处理未完成，可以补做或手动修改。'
-      : editor?.focus ||
-        item.warnings[0] ||
-        (item.state === 'check' ? item.progress || '请核对原讨论和译稿。' : '');
+    : proof
+      ? deciding
+        ? proof.question || editor?.focus
+        : ''
+      : item.failed
+        ? item.progress || item.warnings[0] || '自动处理未完成，可以补做或手动修改。'
+        : editor?.focus ||
+          item.warnings[0] ||
+          (item.state === 'check' ? item.progress || '请核对原讨论和译稿。' : '');
   const references = Array.from(new Set(editor?.evidence ?? [])).filter((index) => !!thread[index]);
-  const more = Array.from(new Set([...(editor?.findings ?? []), ...item.warnings])).filter(
-    (note) => note && note !== focus && note !== summary,
-  );
+  const more = Array.from(
+    new Set(
+      proof ? [editor?.summary, ...(proof.changes ?? [])] : [...(editor?.findings ?? []), ...item.warnings],
+    ),
+  ).filter((note) => note && note !== focus && note !== summary);
   if (!summary && !focus && !more.length) return null;
   return (
     <div className={'editor-note' + (focus ? ' needs-input' : '')}>
       <Feather className="note-mark" aria-hidden="true" />
       <div className="note-copy">
+        {proof && (
+          <strong className="proof-label">
+            {proof.status === 'decision' ? '待决定' : proof.status === 'error' ? '校对未完成' : '自动校对'}
+          </strong>
+        )}
         {summary && <span>{summary}</span>}
         {references.map((index, n) => (
           <button
@@ -45,6 +67,22 @@ export function EditSummary({ item, source }: { item: ReviewItem; source: (index
           <p role="status" className="editor-focus">
             {focus}
           </p>
+        )}
+        {deciding && !!proof.options?.length && !item.revising && !item.hasRevision && (
+          <div className="proof-options">
+            {proof.options.map((choice, i) => {
+              const instruction =
+                '按我的选择调整译稿。' + (focus || '') + ' 我的选择是「' + choice + '」。其他内容不变。';
+              return rewrite && instruction.length <= 600 ? (
+                <button key={i} disabled={busy} onClick={() => rewrite(instruction)}>
+                  <span>{choice}</span>
+                  <b>按此改稿</b>
+                </button>
+              ) : (
+                <span key={i}>{choice}</span>
+              );
+            })}
+          </div>
         )}
         {expanded && (
           <ul>
