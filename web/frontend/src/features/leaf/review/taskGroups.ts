@@ -1,6 +1,6 @@
 import type { ReviewSummary as Task } from './api';
 
-export const groups = ['ready', 'compare', 'check', 'retry', 'working', 'paused', 'done', 'ignored'] as const;
+export const groups = ['check', 'compare', 'ready', 'retry', 'working', 'paused', 'done', 'ignored'] as const;
 export type Group = (typeof groups)[number];
 export const titles: Record<Group, string> = {
   ready: '审核并复制',

@@ -30,7 +30,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const shortcuts = () => Array.from(host.querySelectorAll('header nav a'), a => a.getAttribute('href'));
+const shortcuts = () => Array.from(host.querySelectorAll('header nav a:not(.leaf-home)'), a => a.getAttribute('href'));
 const click = async (selector: string) => {
   const el = document.querySelector<HTMLElement>(selector);
   expect(el, selector).toBeTruthy();
@@ -44,7 +44,11 @@ const open = async () => {
 it('keeps four shortcuts visible, remembers the Slack thread and offers other tools only once', async () => {
   await act(async () => router.navigate('/workbench'));
   expect(shortcuts()).toEqual(['/post', '/articles', '/slack?thread=abc', '/skills']);
-  expect(host.querySelectorAll('header a')).toHaveLength(5);
+  const bar = host.querySelector('.leaf-bar')!;
+  expect(Array.from(bar.children, n => n.className)).toEqual(['leaf-location', 'leaf-shortcuts', 'leaf-actions']);
+  expect(bar.querySelector('nav a:first-child')?.textContent).toBe('工作台');
+  expect(bar.querySelector('nav [aria-current]')?.getAttribute('href')).toBe('/workbench');
+  expect(bar.querySelectorAll('nav a')).toHaveLength(5);
   const menu = await open();
   expect(Array.from(menu.querySelectorAll('a'), a => a.getAttribute('aria-label'))).toEqual(
     ['音视频', '微信排版', '工具箱', '术语库'],

@@ -44,7 +44,7 @@ export function Sidebar({ tasks, board, selected, choose, scope, refresh, busy, 
               {items.map((t) => (
                 <button key={t.id} aria-current={t.id === selected} disabled={busy} onClick={() => choose(t)}>
                   <strong>{t.title}</strong>
-                  <span>{taskType(t)} · {promptFor(t)}</span>
+                  <span>{taskType(t)} · {key === 'ready' ? t.chars + ' 字' : promptFor(t)}</span>
                 </button>
               ))}
             </section>

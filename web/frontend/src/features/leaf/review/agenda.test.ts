@@ -95,9 +95,9 @@ describe('task agenda', () => {
       make('ready', { state: 'ready' }),
       make('d', { direct: true }),
     ]);
-    expect(list.map((i) => i.id)).toEqual(['ready', 'd', 'c', 'blocked']);
+    expect(list.map((i) => i.id)).toEqual(['d', 'c', 'ready', 'blocked']);
     expect(nextAction(list, 'ready')?.id).toBe('d');
-    expect(nextAction(list.slice(2), 'c')).toBeUndefined();
+    expect(nextAction(list.slice(2), 'ready')).toBeUndefined();
     expect(nextAction(list, 'c')?.id).toBe('ready');
   });
 });
