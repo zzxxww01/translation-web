@@ -1,0 +1,136 @@
+import { apiClient, ApiErrorWrapper } from '@/shared/api/client';
+
+export interface ReviewSummary {
+  id: string;
+  version: string;
+  title: string;
+  kind: string;
+  channel: string;
+  who: string;
+  updated: number;
+  state: 'ready' | 'check' | 'done' | 'working' | 'ignored';
+  reason: string;
+  progress: string;
+  chars: number;
+  manual: boolean;
+  copied_at: number | null;
+  slack_url: string;
+  draft_id: string;
+  blocked?: boolean;
+  failed?: boolean;
+}
+export const tabNames = {
+  ready: '待审核',
+  check: '需核对',
+  done: '已复制',
+  working: '处理中',
+  ignored: '已收起',
+};
+export type Tab = keyof typeof tabNames;
+export const displayTime = (at: number) =>
+  at
+    ? new Date(at * 1000).toLocaleString('zh-CN', {
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '';
+
+export interface ReviewItem extends ReviewSummary {
+  source: string;
+  body: string;
+  stages: string[];
+  checks: string[];
+  warnings: string[];
+  thread: { who: string; time: number; text: string }[];
+  suggestion: string;
+}
+
+export interface ReviewBoard {
+  items: ReviewSummary[];
+  enabled: boolean;
+  sync: {
+    conversations: number;
+    history_complete: number;
+    threads: number;
+    threads_complete: number;
+    gaps: number;
+    last_sync: number;
+    retry_after: number;
+    error: string;
+    legacy_pending?: number;
+    legacy_unavailable?: number;
+  };
+}
+
+export type Format = 'body' | 'both' | 'title';
+export type ReviewOp = 'edit' | 'copy' | 'reopen' | 'resolve' | 'retry' | 'ignore' | 'adopt' | 'restore';
+export type Draft = Pick<ReviewItem, 'title' | 'body'>;
+const path = (id: string) => '/review/' + encodeURIComponent(id);
+export const boardKey = ['review-board'];
+export const loadBoard = (signal: AbortSignal) =>
+  apiClient.get<ReviewBoard>('/review', { retry: false, signal });
+export const loadItem = (id: string, signal?: AbortSignal) =>
+  apiClient.get<ReviewItem>(path(id), { retry: false, signal });
+export const updateItem = (item: ReviewItem, op: ReviewOp, draft?: Draft) =>
+  apiClient.post<ReviewItem>(path(item.id), { op, version: item.version, ...draft }, { retry: false });
+
+export class CopyFailure extends Error {
+  constructor(public text: string) {
+    super('浏览器未允许复制，审核状态未改变');
+  }
+}
+export const copyText = (item: Draft, format: Format) =>
+  format === 'title' ? item.title : format === 'both' ? item.title + '\n\n' + item.body : item.body;
+
+/** Re-read before touching the clipboard. The POST checks the same token again. */
+export async function confirmCopy(
+  item: ReviewItem,
+  format: Format,
+  clipboard: Pick<Clipboard, 'writeText'> & Partial<Pick<Clipboard, 'write'>> = navigator.clipboard,
+) {
+  const text = copyText(item, format);
+  const validate = loadItem(item.id).then((latest) => {
+    if (
+      latest.version !== item.version ||
+      latest.blocked ||
+      latest.state !== item.state ||
+      !['ready', 'done'].includes(latest.state) ||
+      !latest.body.trim() ||
+      copyText(latest, format) !== text
+    ) {
+      throw new ApiErrorWrapper('译稿已变化，请重新核对后复制', 409);
+    }
+    return latest;
+  });
+
+  // WebKit requires write() in the original click, but accepts a promise for the data.
+  if (clipboard?.write && typeof ClipboardItem !== 'undefined') {
+    const content = validate.then(() => new Blob([text], { type: 'text/plain' }));
+    void content.catch(() => {}); // Some browsers reject write before consuming the blob.
+    try {
+      await clipboard.write([new ClipboardItem({ 'text/plain': content })]);
+    } catch {
+      await validate;
+      throw new CopyFailure(text);
+    }
+    await validate;
+  } else {
+    await validate;
+    try {
+      await clipboard.writeText(text);
+    } catch {
+      throw new CopyFailure(text);
+    }
+  }
+  if (format === 'title' || item.state === 'done') return item;
+  try {
+    return await updateItem(item, 'copy');
+  } catch (err) {
+    throw new ApiErrorWrapper(
+      '文字已写入剪贴板，但审核记录未确认，请重新核对。' + (err instanceof Error ? err.message : ''),
+      err instanceof ApiErrorWrapper ? err.status : undefined,
+    );
+  }
+}

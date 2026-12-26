@@ -1,0 +1,363 @@
+"""One persistent, private review per Slack conversation/thread. No delivery side effects."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from threading import RLock
+from urllib.parse import urlencode
+
+from src.core.file_utils import write_json_atomic
+from src.services import leaf_inbox as triage
+from src.services.post_drafts import current_translation, sent_view, slack_draft_id
+from src.services.slack_inbox import TS_RE, article_links
+
+log = logging.getLogger(__name__)
+ACTIVE = 7 * 86400
+REQUEST = re.compile(
+    r"(?:请|需要|帮忙|麻烦|帮我|帮着|能否|可以|帮).{0,12}(?:翻译|翻成|译成|中文版)|"
+    r"翻译[成到为：:]|译成中文|翻成中文|(?:^|\s)翻译一下|"
+    r"(?:^\s*(?:<@\w+>\s*)*|\b(?:please |can you |could you |let['’]s |need (?:a |to )?|pls |kindly ))translate\b|"
+    r"\b(?:translation (?:needed|requested)|(?:post|publish|repost) (?:this )?in (?:chinese|mandarin))", re.I
+)
+NEGATED = re.compile(r"(?:不(?:要|用|必|需要)|无需|别|取消|暂停)翻译|\b(?:don't|don’t|do not|never|stop|no need to) translat", re.I)
+CORRECTION = re.compile(r"勘误|改一下|重译|重新翻译|改正|请改|以此为准|\b(?:typo|fix|instead|should read|correction|use this)\b", re.I)
+SUMMARY = (
+    "id", "version", "title", "kind", "channel", "who", "updated", "state", "reason", "progress",
+    "manual", "copied_at", "slack_url", "draft_id", "blocked", "failed",
+)
+DETAIL = ("source", "body", "stages", "checks", "warnings", "suggestion")
+
+
+class Conflict(ValueError):
+    pass
+
+
+def _require(test):
+    if not test:
+        raise Conflict("内容或状态已变更，请刷新后核对最新译稿")
+
+
+def _time(m):
+    edit = m.get("edited")
+    return float((edit.get("ts") if isinstance(edit, dict) else None) or m["ts"])
+
+
+def _important(m):
+    text = m["text"]
+    return bool(triage.EDIT.search(text) or CORRECTION.search(text) or REQUEST.search(text)
+                or len(text.strip()) >= 120 or m["files"])
+
+
+def _requested(text):
+    return REQUEST.search(text) and not NEGATED.search(text)
+
+
+def _draft(doc):
+    state = doc.get("state") or {}
+    source = (state.get("originalText") or "").strip()
+    body = current_translation(state).strip()
+    titles = state.get("generatedTitles") or []
+    title = state.get("selectedTitle") or (titles[0] if titles else "")
+    versions = [v for v in state.get("versions", []) if v.get("content")]
+    manual = bool(body and (len(versions) > 1 or not doc.get("auto", True)
+                           or versions and versions[-1].get("type") != "translation"))
+    return source, body, title, manual, versions
+
+
+def _summary(r):
+    return {k: r[k] for k in SUMMARY} | {"chars": len(r["body"])}
+
+
+def _context(messages):
+    return [dict(who=m["user_name"], time=float(m["ts"]),
+                 text=m["text"] or "、".join(f["name"] for f in m["files"])) for m in messages]
+
+
+def _brief(doc, messages):
+    ext = doc.get("extraction") or {}
+    for key in ("instruction", "note"):
+        text = (ext.get(key) or "").strip()
+        if text and ext.get("has_post") is not False:
+            return text[:200]
+    for m in reversed(messages):
+        if not m["is_me"] and REQUEST.search(m["text"]):
+            return m["text"].splitlines()[0][:160]
+    return "核对中文终稿，确认后复制正文或连同标题一起复制。"
+
+
+class Desk:
+    def __init__(self, path, inbox, drafts, ws, guard=None):
+        self.path, self.inbox, self.drafts, self.ws = path, inbox, drafts, ws
+        self.guard = guard
+        self.lock = RLock()
+        self.rows = {}
+        self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for file in path.glob("*.json"):
+            row = json.loads(file.read_text(encoding="utf-8"))
+            if row["id"] == file.stem == triage.digest([row["cid"], row["ts"]]):
+                self.rows[file.stem] = row
+
+    def _save(self, row, *, bump=True, **fields):
+        new = dict(row, **fields)
+        new["version"] = str(int(row.get("version", "0")) + int(bump))
+        write_json_atomic(self.path / (new["id"] + ".json"), new, indent=None)
+        self.rows[new["id"]] = new
+        return new
+
+    def _row(self, key, allowed):
+        row = self.rows[key]
+        if row["cid"] not in allowed:
+            raise KeyError(key)
+        return row
+
+    def items(self, allowed):
+        with self.lock:
+            return sorted((_summary(r) for r in self.rows.values() if r["cid"] in allowed),
+                          key=lambda r: -(r["copied_at"] if r["state"] == "done" else r["updated"]))
+
+    def pending(self, allowed):
+        return [r["id"] for r in self.items(allowed) if r["state"] == "working" and not r["blocked"]]
+
+    def _paused(self, c, t, messages):
+        # A manual release on the original workbench only clears the notices it covered.
+        with self.ws.lock:
+            linked = [p for p in self.ws.data["projects"].values() if [c, t] in p["threads"]]
+            if any(p["hold"] for p in linked):
+                return True
+            cleared = max((e["at"] for p in linked for e in p.get("history", []) if e.get("resume")), default=0)
+        return any(float(m["ts"]) > cleared and (triage.blocked(m) or NEGATED.search(m["text"]))
+                   for m in messages)
+
+    def scan(self, allowed, *, discover=True, skipped=(), busy=None, repost=()):
+        candidates = set()
+        index = self.drafts.slack_index()
+        for key, item in index.items():
+            c, t = key.split(":", 1)
+            if not (item["sent"] or item["sent_auto"] or item.get("no_post")):
+                candidates.add((c, t))
+        if discover:
+            # All visible conversations, including direct messages. Do not send arbitrary chat to a model.
+            me = self.inbox.auth()["user_id"]
+            for m in self.inbox.db.messages_in(allowed, time.time() - ACTIVE, limit=-1):
+                c, t = m["channel_id"], m.get("thread_ts") or m["ts"]
+                if m.get("user") == me or not TS_RE.fullmatch(t):
+                    continue
+                info = index.get(f"{c}:{t}", {})
+                text = m.get("text") or ""
+                if not (_requested(text) or (info.get("no_post") and f"<@{me}" in text and "/p/" in text)):
+                    continue
+                if info.get("sent") or info.get("sent_auto"):
+                    continue
+                # Existing mention/repost worker owns first extraction. Allow for its settling interval.
+                if not info and (c in repost or f"<@{me}" in text) and time.time() - float(m["ts"]) < 1200:
+                    continue
+                candidates.add((c, t))
+        with self.lock:
+            candidates.update((r["cid"], r["ts"]) for r in self.rows.values()
+                              if r["state"] not in ("ignored", "done") or r["updated"] > time.time() - ACTIVE)
+        for c, t in sorted(candidates):
+            if c not in allowed or (busy and busy(c, t)):
+                continue
+            try:
+                self._sync(c, t, allowed, skipped=f"{c}:{t}" in skipped)
+            except Exception as exc:
+                log.warning("Review input unavailable (%s)", type(exc).__name__)
+
+    def _sync(self, c, t, allowed, skipped=None):
+        if skipped is None and self.guard:
+            skipped = self.guard(c, t)
+        key = triage.digest([c, t])
+        doc = self.drafts.get(slack_draft_id(c, t)) or {}
+        ext = doc.get("extraction") or {}
+        raw = self.inbox.db.thread(c, t)
+        msgs = [self.inbox.normalize_message(c, m) for m in raw]
+        source, body, title, manual, versions = _draft(doc)
+        stamp = triage.digest([source, body, title, manual])
+        sigs = {m["ts"]: triage.signature([m]) for m in msgs}
+        missing = not msgs or msgs[0]["ts"] != t
+        gap = missing or (raw[0].get("reply_count") or 0) > len(msgs) - 1
+        paused = self._paused(c, t, msgs)
+        sent = sent_view(doc)["sent"] or doc.get("status") in ("done", "completed")
+        with self.lock:
+            old = self.rows.get(key, {})
+            if skipped is None:
+                skipped = old.get("skip", False)
+            if not old and (sent or skipped or missing or sent_view(doc)["sent_auto"]):
+                return None, msgs
+            stop = ("原帖已不可见" if missing else "旧稿已删除" if old.get("draft_id") and not doc else
+                    "原稿已处理或跳过" if sent or skipped else
+                    "原讨论要求暂停或取消，请核对后在旧工作台解除暂停" if paused else
+                    "正在补齐讨论串，收到完整回复后自动继续" if gap else "")
+            fingerprint = triage.digest([sigs, stamp, stop, allowed[c], ext.get("has_post")])
+            if old.get("fingerprint") == fingerprint:
+                return old, msgs
+            if not old and not doc and not any(_requested(m["text"]) for m in msgs):
+                return None, msgs
+            # A new correction, revision or removed source invalidates the generated suggestion.
+            prev = old.get("sigs")
+            if prev is None:
+                edit = any(_time(m) > float(ext.get("extracted_at") or time.time()) and m.get("edited")
+                           for m in raw)
+                changed = edit or any(float(m["ts"]) > float(ext.get("latest_ts") or time.time())
+                                      and _important(m) for m in msgs)
+                changed = changed or bool(set(ext.get("message_ts") or []) - sigs.keys())
+            else:
+                changed = bool(prev.keys() - sigs.keys()) or any(
+                    sigs[m["ts"]] != prev.get(m["ts"]) and (m["ts"] in prev or _important(m)) for m in msgs)
+            updated = max([_time(m) for m in raw] + [doc.get("created_at") or 0])
+            meta = dict(id=key, cid=c, ts=t, channel=allowed[c].lstrip("#"), brief=_brief(doc, msgs),
+                        who=msgs[0]["user_name"] if msgs else "", updated=updated, sigs=sigs, stamp=stamp,
+                        draft_id=doc.get("id") or old.get("draft_id", ""), slack_url="/slack?" + urlencode(dict(tc=c, t=t)),
+                        fingerprint=fingerprint, blocked=bool(stop), stop=stop, skip=skipped)
+            if old and old["stamp"] == stamp and not changed and old.get("stop") == stop:
+                return self._save(old, bump=False, **meta), msgs
+            preserve = bool(old.get("body") and (old["manual"] or old["copied_at"] or changed))
+            previous = old["body"] if preserve else body
+            custom = bool(preserve or manual)
+            edited = bool(changed or old.get("recheck") or (old and old["stamp"] != stamp))
+            draft_source = source
+            if old and (not source or old["stamp"] == stamp) and old["source"]:
+                source = old["source"]
+            # The legacy post translator truncated long input. Never reuse a partial translation.
+            long = len(source) > 10000 or any(len(m["text"]) > 4000 for m in msgs)
+            extract = bool(not source or changed or long or old.get("extract"))
+            initial = body if not long and not manual and source == draft_source else ""
+            full = [v["content"] for v in versions if v.get("type") in ("translation", "optimization")][:4]
+            reuse = bool(manual and not extract and not preserve)
+            title = title or (old.get("title") if old else "")
+            kind = "文章" if len(source) >= 4000 else "短讯" if len(source) <= 140 and source else "帖子"
+            if not source and article_links(msgs):
+                kind = "文章"
+            meta.update(source=source, kind=kind, initial=initial, extract=extract, recheck=edited,
+                        title=old["title"] if preserve else (title or ""), base_title=title or "",
+                        manual=custom, copied_at=old.get("copied_at"), body=previous, failed=False, attempts=0,
+                        checks=[], warnings=[], source_warnings=[], suggestion="", auto_title=title or "",
+                        stages=full if reuse else ([initial] if initial and not extract else []),
+                        state="working", reason="讨论有更新，正在重新核对" if edited else "自动翻译并润色",
+                        progress="核对原文" if extract else "润色中" if initial else "初译中")
+            if not meta["title"]:
+                meta["title"] = (source or (msgs[0]["text"] if msgs else "")).strip()[:48] or "待提取原文"
+            if manual and preserve and not extract and old["stamp"] != stamp and previous != body:
+                warning = "旧工作台的译文已变化，已保留你的手改，请对照新版本。"
+                meta.update(state="check", reason=warning, progress="版本有更新", suggestion=body,
+                            stages=full, warnings=[warning])
+            elif reuse:
+                meta.update(state="ready", reason="保留原有编辑版本", progress="已有译稿",
+                            checks=["已保留旧工作台选中的译稿"])
+            if stop:
+                meta.update(state="check", warnings=[stop], reason=stop, progress="已暂停")
+            if old.get("state") == "ignored":
+                meta.update(state="ignored", reason="已收起")
+            return self._save(old, **meta), msgs
+
+    def _apply(self, r, cmd):
+        _require(cmd["version"] == r["version"])
+        op, state = cmd["op"], r["state"]
+        if op == "ignore":
+            return self._save(r, state="ignored", reason="已收起")
+        if op == "edit":
+            body = cmd.get("body", r["body"]).strip()
+            _require(state in ("check", "ready") and body)
+            return self._save(r, title=cmd.get("title", r["title"]).strip(), body=body, manual=True, failed=False,
+                              reason="已保存手改" if state == "ready" else r["reason"])
+        _require(not r["blocked"])
+        if op == "copy":
+            _require(state == "ready" and r["body"].strip())
+            return self._save(r, state="done", copied_at=time.time(), reason="已确认并复制")
+        if op == "reopen":
+            _require(state == "done")
+            return self._save(r, state="ready", copied_at=None, reason="已放回待审核")
+        if op == "resolve":
+            _require(state == "check" and r["body"].strip() and not r["failed"])
+            return self._save(r, state="ready", reason="已人工核对", warnings=[], recheck=False,
+                              suggestion="", progress="已核对")
+        if op == "retry":
+            _require(state == "ignored" or state == "check" and (r["failed"] or not r["body"]))
+            return self._save(r, state="working", attempts=0, failed=False, retry_at=0,
+                              reason="重新制作译稿", progress="排队中", warnings=[])
+        if op in ("adopt", "restore"):
+            _require(state in ("ready", "check") and not r["failed"])
+            _require(r["suggestion"] if op == "adopt" else r["stages"])
+            return self._save(r, body=r["suggestion"] if op == "adopt" else r["stages"][-1],
+                              title=r["auto_title"] or r["title"], manual=False, suggestion="")
+        raise Conflict("该操作已不可用")
+
+    def detail(self, key, allowed, command=None):
+        r = self._row(key, allowed)
+        _, msgs = self._sync(r["cid"], r["ts"], allowed)
+        with self.lock:
+            r = self._row(key, allowed)
+            if command:
+                r = self._apply(r, command)
+            return _summary(r) | {k: r[k] for k in DETAIL} | {"thread": _context(msgs), "reason": r["brief"]}
+
+    def _advance(self, r, **changes):
+        with self.lock:
+            _require(self.rows[r["id"]]["version"] == r["version"])
+            return self._save(self.rows[r["id"]], **changes)
+
+    async def process(self, key, allowed, extract, produce):
+        row = self._row(key, allowed)
+        r, messages = await asyncio.to_thread(self._sync, row["cid"], row["ts"], allowed)
+        if r["state"] != "working" or r["blocked"]:
+            return
+
+        async def save(**changes):
+            nonlocal r
+            r = await asyncio.to_thread(self._advance, r, **changes)
+
+        async def checkpoint(stages):
+            await save(stages=stages, progress=f"已完成 {len(stages)}/4")
+
+        try:
+            if r["extract"]:
+                result = await extract(messages, r["source"])
+                source = result["source"].strip()
+                warnings = result["warnings"]
+                if not source:
+                    reason = warnings[0] if warnings else "未找到可确认的原文，请查看原讨论"
+                    await save(state="check", reason=reason, warnings=warnings or [reason], progress="待核对")
+                    return
+                same = source == r["source"]
+                await save(source=source, extract=False, kind=result["kind"], warnings=warnings, source_warnings=warnings,
+                           stages=[r["initial"]] if same and r["initial"] else [],
+                           base_title=r["base_title"] if same else "", progress="原文已确认")
+            output = await produce(r["source"], stages=r["stages"], title=r["base_title"], checkpoint=checkpoint)
+            # Re-read the local thread before accepting a slow completion, including on restart.
+            await asyncio.to_thread(self._sync, r["cid"], r["ts"], allowed)
+            body = output["stages"][-1]
+            keep = bool(r["manual"] and r["body"])
+            warnings = r["source_warnings"] + output["warnings"]
+            if r["recheck"]:
+                warnings = ["原帖或版本有更新，请对照讨论核对最新表述。"] + warnings
+            if keep and r["body"] != body:
+                warnings.insert(0, "已保留之前的译文，请比较新建议稿。")
+            await save(state="check" if warnings else "ready", progress="已完成 4/4",
+                       reason=warnings[0] if warnings else "已完成初译和三轮润色",
+                       warnings=warnings, checks=output["checks"], stages=output["stages"],
+                       title=r["title"] if keep else output["title"], auto_title=output["title"],
+                       body=r["body"] if keep else body, suggestion=body if keep and body != r["body"] else "",
+                       attempts=0, failed=False, recheck=False)
+        except Conflict:
+            return
+        except Exception as exc:
+            log.warning("Review generation interrupted (%s)", type(exc).__name__)
+            attempts = r["attempts"] + 1
+            reason = "自动处理未完成，已保留进度"
+            try:
+                await save(state="check", progress="稍后重试" if attempts < 3 else "可重试",
+                           reason=reason, failed=True, attempts=attempts, retry_at=time.time() + 60 * attempts,
+                           warnings=[reason])
+            except Conflict:
+                pass
+
+    def retry_due(self, allowed):
+        with self.lock:
+            for r in list(self.rows.values()):
+                if (r["cid"] in allowed and r["state"] == "check" and r["failed"] and not r["manual"]
+                        and r["attempts"] < 3 and time.time() >= r["retry_at"]):
+                    self._save(r, state="working", failed=False, progress="继续处理", warnings=[])

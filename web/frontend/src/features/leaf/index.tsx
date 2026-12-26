@@ -12,8 +12,16 @@ import { connections, searchFiles } from './picker';
 import type { Incoming } from './queue';
 import { Editor } from './Editor';
 import './leaf.css';
+import { ReviewDesk } from './review/ReviewDesk';
 
 export default function Leaf() {
+  const [params] = useSearchParams();
+  const { pathname } = useLocation();
+  const classic = ['classic', 'p', 'pick', 'channel', 'thread', 'target', 'stage', 'tab'].some((key) => params.has(key));
+  return pathname === '/media' || classic ? <ClassicDesk /> : <ReviewDesk />;
+}
+
+function ClassicDesk() {
   const [params, set] = useSearchParams();
   const media = useLocation().pathname === '/media';
   const [busy, wait] = useState(false);
@@ -60,7 +68,7 @@ export default function Leaf() {
       ) : (
         <div className="leaf opened">
           <header className="leaf-top">
-            <button className="return-home" onClick={() => set({})}>
+            <button className="return-home" onClick={() => set(media ? {} : { classic: '1' })}>
               <ArrowLeft size={16} />
               {media ? '音视频' : '工作台'}
             </button>
@@ -143,7 +151,8 @@ function Picker({
         '/leaf/sources/slack/' + encodeURIComponent(channel) + '/' + encodeURIComponent(thread),
       ),
   });
-  const close = () => set(params.get('p') ? { p: params.get('p')! } : {});
+  const media = useLocation().pathname === '/media';
+  const close = () => set(params.get('p') ? { p: params.get('p')! } : media ? {} : { classic: '1' });
   const target = params.get('target');
   const version = params.get('version');
   const matches = (activity.data?.items ?? []).filter(
