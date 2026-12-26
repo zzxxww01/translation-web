@@ -3,8 +3,8 @@ Tools chatbot endpoints: multi-turn chat with an LLM, conversations kept on the 
 
 - /chat/sessions...：会话存在 data/chat_sessions（src/services/chat_sessions.py），可列出、切换、改名、删除。
   发消息时先存下用户的话，再生成回复；回复失败用户的话还在，页面上点重试走 /reply。
-- web_search=true 时用模型自带的联网搜索（src/llm/web_search.py，官方 OpenAI / Gemini），搜不搜由模型决定；
-  模型不能联网或搜索失败就照常回答，并在回复下面注明。
+- web_search=true 时用模型自带的联网搜索（src/llm/web_search.py，官方 OpenAI / Gemini）。
+  默认模型按任务配置依次联网。模型不能联网或手选模型搜索暂时失败时，改用普通回答并注明。
 - /chat：旧接口（整段对话由页面带来），给还开着旧页面的浏览器用。
 History is flattened into one prompt so every configured provider (and the task fallback) works the same way.
 """
@@ -22,7 +22,8 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from src.api.utils.concurrency import run_blocking, run_llm_blocking
-from src.llm.factory import get_task_model_alias
+from src.llm.errors import LLMError, LLMTransportError, is_permanent_http_error
+from src.llm.factory import get_task_fallback_aliases, get_task_model_alias
 from src.llm.web_search import generate_with_web_search
 from src.prompts import get_prompt_manager
 from src.services.chat_sessions import ChatSessionError, ChatSessionStore
@@ -31,7 +32,7 @@ from src.settings import settings
 from ..middleware import APIException
 from ..middleware.rate_limit import limiter
 from ..utils.llm_errors import raise_llm_service_unavailable
-from ..utils.llm_factory import generate_with_fallback_budget
+from ..utils.llm_factory import SHORT_FORM_TOTAL_TIMEOUT_SECONDS, generate_with_fallback_budget
 from .tools_models import MAX_CHAT_MESSAGE_LENGTH, ChatMessage, ChatRequest, ChatResponse
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ prompt_manager = get_prompt_manager()
 # Only the most recent turns go to the model; long chats stay usable without growing the prompt forever.
 MAX_HISTORY_CHARS = 60_000
 ROLE_LABELS = {"user": "用户", "assistant": "助手"}
-# 联网回答要多等一会儿（搜索 + 读网页常见 20~40 秒）；失败后不联网再答一次
+# 单次搜索的上限。所有模型共用一次短请求的总预算。
 SEARCH_TIMEOUT_SECONDS = 110
 SEARCH_HINT = "你可以联网搜索。问题涉及最新消息、新闻、价格、日期或你不确定的事实时，先搜索再回答，并在相关句子后标出来源。\n"
 NOTE_NO_SEARCH_MODEL = "这个模型不能联网，回答没有用搜索"
@@ -116,7 +117,7 @@ class PinSessionRequest(BaseModel):
 
 
 class ReplyRequest(BaseModel):
-    # 不传 = 用 task_defaults.chat（GPT-6.2 Sol）
+    # 不传时才启用 task_defaults.chat 和 task_fallbacks.chat。
     model: Optional[str] = Field(default=None, max_length=100)
     web_search: bool = True
 
@@ -130,23 +131,45 @@ async def generate_reply(messages: List[Dict[str, Any]], model: Optional[str], w
     history = [ChatMessage.model_construct(role=m["role"], content=m["content"]) for m in messages]
     alias = model or get_task_model_alias("chat")
     note = ""
+    metadata: Dict[str, Any] = {}
+    plain_timeout = SHORT_FORM_TOTAL_TIMEOUT_SECONDS
     if web_search and alias:
+        deadline = time.monotonic() + SHORT_FORM_TOTAL_TIMEOUT_SECONDS
+        search_budget = SEARCH_TIMEOUT_SECONDS if model else SHORT_FORM_TOTAL_TIMEOUT_SECONDS
         try:
             result = await asyncio.wait_for(
-                run_llm_blocking(generate_with_web_search, render_prompt(history, True), alias, SEARCH_TIMEOUT_SECONDS),
-                timeout=SEARCH_TIMEOUT_SECONDS + 5)
-        except Exception as exc:  # noqa: BLE001 — 搜索失败就不联网再答一次
+                run_llm_blocking(
+                    generate_with_web_search, render_prompt(history, True), alias, SEARCH_TIMEOUT_SECONDS,
+                    total_timeout=search_budget,
+                    task_fallback_models=() if model else get_task_fallback_aliases("chat"),
+                    result_metadata=metadata,
+                ),
+                timeout=search_budget,
+            )
+        except Exception as exc:
             logger.warning("[Chat] web search failed for model=%s: %s", alias, type(exc).__name__)
+            # 默认搜索已经用过备用模型。手选模型也不能在取消、容量不足或永久错误后再发请求。
+            if (not model or is_permanent_http_error(exc)
+                    or (isinstance(exc, LLMError) and not isinstance(exc, LLMTransportError))):
+                raise_llm_service_unavailable(operation="Chat", exc=exc)
             note = NOTE_SEARCH_FAILED
         else:
             if result is not None:
-                return {"content": result["text"].strip(), "model": alias, "sources": result.get("sources") or [], "note": ""}
+                return {"content": result["text"].strip(), "model": metadata.get("model_used") or alias,
+                        "sources": result.get("sources") or [], "note": ""}
             note = NOTE_NO_SEARCH_MODEL
+        plain_timeout = int(deadline - time.monotonic())
+        if plain_timeout <= 0:
+            raise_llm_service_unavailable(operation="Chat", exc=asyncio.TimeoutError())
+        metadata = {}
     try:
-        reply = await generate_with_fallback_budget(render_prompt(history), task_type="chat", model=model or None)
+        reply = await generate_with_fallback_budget(
+            render_prompt(history), task_type="chat", model=model or None,
+            total_timeout=plain_timeout, result_metadata=metadata, single_attempt=bool(web_search and model),
+        )
     except Exception as e:
         raise_llm_service_unavailable(operation="Chat", exc=e)
-    return {"content": reply.strip(), "model": alias or "", "sources": [], "note": note}
+    return {"content": reply.strip(), "model": metadata.get("model_used") or alias or "", "sources": [], "note": note}
 
 
 async def _answer(session_id: str, doc: Dict[str, Any], model: Optional[str], web_search: bool) -> Dict[str, Any]:

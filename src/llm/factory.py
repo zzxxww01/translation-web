@@ -131,6 +131,26 @@ def get_task_fallback_aliases(task_type: str) -> tuple[str, ...]:
     return ()
 
 
+def with_longform_fallbacks(provider: LLMProvider) -> LLMProvider:
+    """Derive a task-local facade, retaining the phase's configured first choice."""
+    from .provider_adapter import ProviderAdapter
+
+    adapter = getattr(provider, "_route_adapter", None)
+    if not isinstance(adapter, ProviderAdapter) or not hasattr(adapter, "fallback_strategy"):
+        return provider
+    primary = get_task_model_alias("longform")
+    backups = get_task_fallback_aliases("longform")
+    if not backups:
+        return provider
+    if adapter.model_alias == backups[0]:
+        backups = (primary, *backups[1:])
+    elif adapter.model_alias != primary:
+        return provider
+    if getattr(provider, "_task_fallback_models", ()) == backups:
+        return provider
+    return adapter.as_llm_provider(task_fallback_models=backups)
+
+
 def get_llm_provider_for_task(task_type: str) -> LLMProvider:
     """Get LLM provider configured for a specific task type.
 
@@ -152,7 +172,8 @@ def get_llm_provider_for_task(task_type: str) -> LLMProvider:
         model_alias,
     )
 
-    return create_llm_provider(model_alias)
+    provider = create_llm_provider(model_alias)
+    return with_longform_fallbacks(provider) if task_type == "longform" else provider
 
 
 def create_llm_provider(provider: str | None = None, model: str | None = None, **kwargs) -> LLMProvider:
@@ -182,7 +203,11 @@ def create_llm_provider(provider: str | None = None, model: str | None = None, *
         if provider and provider.lower() not in _PROVIDER_FACTORIES:
             return get_provider_adapter(model or provider).as_llm_provider()
         if provider is None:
-            return get_provider_adapter(model or get_task_model_alias("longform")).as_llm_provider()
+            if model:
+                return get_provider_adapter(model).as_llm_provider()
+            return get_provider_adapter(get_task_model_alias("longform")).as_llm_provider(
+                task_fallback_models=get_task_fallback_aliases("longform")
+            )
         if provider.lower() in {"gemini", "vectorengine"}:
             loader = get_config_loader()
             config = loader.get_primary_provider_by_type(provider.lower())

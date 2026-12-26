@@ -160,11 +160,14 @@ class BatchTranslationService:
             analysis_llm_provider: 分析专用LLM（可选）
             user_model_override: 用户指定的模型名称，如果提供则全流程使用该模型
         """
-        self.llm = llm_provider
+        from src.llm.factory import with_longform_fallbacks
+        self.llm = llm_provider if user_model_override else with_longform_fallbacks(llm_provider)
         self.project_manager = project_manager
         self.translation_mode = translation_mode
         self.max_concurrent_sections = max_concurrent_sections
-        self.analysis_llm = analysis_llm_provider or llm_provider
+        self.analysis_llm = analysis_llm_provider or self.llm
+        if not user_model_override and analysis_llm_provider is not None:
+            self.analysis_llm = with_longform_fallbacks(analysis_llm_provider)
         self.user_model_override = user_model_override
         from src.config.efficiency import EfficiencyOptions
         if efficiency_options is not None and efficiency is not None:
@@ -210,7 +213,7 @@ class BatchTranslationService:
             logger.warning("Failed to load TranslationMemoryService: %s", e)
 
         self.translator = FourStepTranslator(
-            llm_provider=llm_provider,
+            llm_provider=self.llm,
             context_manager=self.context_manager,
             memory_service=memory_service,
             get_provider_for_phase=self._get_provider_for_phase,
@@ -301,8 +304,11 @@ class BatchTranslationService:
         cache = getattr(self, "_phase_facade_cache", None)
         if cache is None:
             cache = self._phase_facade_cache = {}
-        key = (id(raw), fingerprint(config))
+        key = (id(raw), fingerprint(config), bool(override))
         if key not in cache:
+            if not override:
+                from src.llm.factory import with_longform_fallbacks
+                raw = with_longform_fallbacks(raw)
             cache[key] = phase_provider(raw, config)
         return cache[key]
 

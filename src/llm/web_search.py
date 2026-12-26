@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from .config_models import is_relay_provider
 from .provider_adapter import get_provider_adapter
 
 
@@ -19,36 +18,27 @@ def supports_web_search(model_alias: str) -> bool:
         adapter = get_provider_adapter(model_alias)
     except ValueError:
         return False
-    return bool(_search_plans(adapter))
+    return bool(adapter.web_search_attempt_plan())
 
 
-def _search_plans(adapter: Any) -> list:
-    """能联网的路线：官方 OpenAI / Gemini，且必须是用户选的同一个模型（中转的 Gemini 3.8 Flash 可以走官方的
-    Gemini 3.8 Flash 搜；Qwen 不能为了搜索换成 Gemini 回答）。"""
-    plans = adapter._bounded_attempt_plan()
-    if not plans:
-        return []
-    real_model = plans[0].model.real_model
-    out = []
-    for plan in plans:
-        if (not is_relay_provider(plan.provider) and plan.provider.type in ("openai", "gemini")
-                and plan.model.real_model == real_model and plan not in out):
-            out.append(plan)
-    return out
-
-
-def generate_with_web_search(prompt: str, model_alias: str, timeout: int) -> Optional[Dict[str, Any]]:
-    """返回 {"text", "sources"}；这个模型不能联网返回 None。官方路线上换 Key 重试一次，失败抛最后的错。"""
+def generate_with_web_search(
+    prompt: str,
+    model_alias: str,
+    timeout: int,
+    *,
+    total_timeout: int | None = None,
+    task_fallback_models: tuple[str, ...] = (),
+    result_metadata: Dict[str, Any] | None = None,
+) -> Optional[Dict[str, Any]]:
+    """返回 {"text", "sources"}；不支持联网时返回 None。所有搜索共用一次生成预算。"""
     adapter = get_provider_adapter(model_alias)
-    plans = _search_plans(adapter)
-    if not plans:
+    if not adapter.web_search_attempt_plan():
         return None
-    last_error: Optional[Exception] = None
-    for plan in plans[:2]:
-        provider = adapter.create_provider(plan)
-        try:
-            return provider.generate_with_web_search(prompt, model=plan.model.real_model, timeout=timeout)
-        except Exception as exc:  # noqa: BLE001 — 换下一个 Key，都不行再抛
-            last_error = exc
-    assert last_error is not None
-    raise last_error
+    return adapter.generate_with_fallback(
+        prompt,
+        web_search=True,
+        timeout=timeout,
+        total_timeout=total_timeout if total_timeout is not None else timeout,
+        task_fallback_models=task_fallback_models,
+        result_metadata=result_metadata,
+    )

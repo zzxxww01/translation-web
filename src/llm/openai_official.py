@@ -108,6 +108,8 @@ class OpenAIOfficialProvider(VectorEngineProvider):
             usage = response.usage
             if response.model != model_name:
                 raise LLMConfigurationError("Official OpenAI returned an unexpected model identity")
+            if response.status != "completed":
+                raise LLMError(f"Official OpenAI search did not finish ({response.status})")
             content = response.output_text
             if not isinstance(content, str) or not content.strip():
                 raise LLMUpstreamUnavailableError("Official OpenAI returned empty content")

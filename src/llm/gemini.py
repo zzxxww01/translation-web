@@ -1032,6 +1032,8 @@ class GeminiProvider(LLMProvider):
             raise LLMConfigurationError("Gemini web search needs the SDK transport")
         model_name = self.resolve_model_name(model) if model else self.model_name
         attempts = [a for a in self._build_attempt_plan(model_name) if not a.uses_backup_model]
+        if _kwargs.get("_single_attempt"):
+            attempts = attempts[:1]
         effective_timeout = timeout if timeout is not None else self.request_timeout
         last_error: Optional[Exception] = None
         for attempt in attempts:
@@ -1055,11 +1057,15 @@ class GeminiProvider(LLMProvider):
 
             try:
                 resp = self._generate_with_timeout_fn(_call, remaining_timeout(effective_timeout))
+                candidates = getattr(resp, "candidates", None) or []
+                if candidates:
+                    ensure_complete_generation(getattr(candidates[0], "finish_reason", None))
+                if getattr(getattr(resp, "prompt_feedback", None), "block_reason", None):
+                    raise LLMConfigurationError("Gemini blocked this generation")
                 text = (resp.text or "").strip()
                 if not text:
                     raise LLMUpstreamUnavailableError("Gemini returned no text")
                 sources: List[Dict[str, str]] = []
-                candidates = getattr(resp, "candidates", None) or []
                 metadata = getattr(candidates[0], "grounding_metadata", None) if candidates else None
                 for chunk in getattr(metadata, "grounding_chunks", None) or []:
                     web = getattr(chunk, "web", None)

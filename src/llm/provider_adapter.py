@@ -273,7 +273,20 @@ class ProviderAdapter:
             plans *= 2  # isolated route still gets one transient/empty retry
         return plans
 
-    def as_llm_provider(self) -> LLMProvider:
+    def web_search_attempt_plan(self, task_fallback_models: tuple[str, ...] = ()) -> list[AttemptPlan]:
+        """Official search tools only. A pinned model may rotate keys, never models."""
+        plans = self._bounded_attempt_plan(task_fallback_models)
+        selected = []
+        for plan in plans:
+            if is_relay_provider(plan.provider) or plan.provider.type not in ("gemini", "openai"):
+                continue
+            if not task_fallback_models and plan.model.real_model != plans[0].model.real_model:
+                continue
+            if plan not in selected:
+                selected.append(plan)
+        return selected if task_fallback_models else selected[:2]
+
+    def as_llm_provider(self, *, task_fallback_models: tuple[str, ...] = ()) -> LLMProvider:
         """Keep the concrete prompt/parsing API, but route every self.generate.
 
         A shallow instance copy avoids modifying the cached transport provider.
@@ -283,7 +296,7 @@ class ProviderAdapter:
         from copy import copy
         from types import MethodType
 
-        plans = self._bounded_attempt_plan()
+        plans = self._bounded_attempt_plan(task_fallback_models)
         if not plans:
             raise ValueError(f"No valid route for model {self.model_alias}")
         primary = self.create_provider(plans[0])
@@ -297,6 +310,8 @@ class ProviderAdapter:
             for p in plans
         ])
         facade.model_alias = self.model_alias
+        facade._route_adapter = self
+        facade._task_fallback_models = task_fallback_models
         facade._request_budget_config = dict(getattr(plans[0].model, "config", {}) or {})
         adapter = self
 
@@ -316,6 +331,8 @@ class ProviderAdapter:
             target = adapter
             if model and model not in (adapter.model_alias, adapter.attempt_plan[0].model.real_model):
                 target = get_provider_adapter(model)
+            elif task_fallback_models:
+                kwargs["task_fallback_models"] = task_fallback_models
             return target.generate_with_fallback(
                 prompt, response_format=response_format, temperature=temperature, **kwargs
             )
@@ -332,8 +349,10 @@ class ProviderAdapter:
         *,
         total_timeout: Optional[float] = None,
         task_fallback_models: tuple[str, ...] = (),
+        web_search: bool = False,
+        single_attempt: bool = False,
         **kwargs,
-    ) -> str:
+    ) -> str | Dict[str, Any]:
         """
         使用故障转移机制生成文本
 
@@ -344,6 +363,8 @@ class ProviderAdapter:
             total_timeout: Optional whole-generation budget across routes; when set,
                 kwargs["timeout"] remains a per-attempt cap. Omitted keeps legacy behavior.
             task_fallback_models: Ordered backups for a task default, never a pinned call.
+            web_search: Use only official providers and retain the answer's citations.
+            single_attempt: Limit a final offline recovery to one transport call.
             **kwargs: 其他参数
 
         Returns:
@@ -366,7 +387,10 @@ class ProviderAdapter:
         _fallback_stats["total_requests"] += 1
         start_time = time.time()
 
-        attempt_plan = self._bounded_attempt_plan(task_fallback_models)
+        attempt_plan = (self.web_search_attempt_plan(task_fallback_models) if web_search
+                        else self._bounded_attempt_plan(task_fallback_models))
+        if single_attempt:
+            attempt_plan = attempt_plan[:1]
         relay_rejected = False
         for idx, attempt in enumerate(attempt_plan, 1):
             if relay_rejected and is_relay_provider(attempt.provider):
@@ -405,14 +429,18 @@ class ProviderAdapter:
                     # 阶段预算明确要求更长的单次上限（长文整章审校）时，以阶段为准
                     if phase_attempt_timeout:
                         route_timeout = timeout
-                if task_fallback_models and len(attempt_plan) == 3 and idx == 2:
-                    # Keep the primary cap. On the second route reserve half of
-                    # the remaining budget (up to 40s) for backoff and OpenAI.
+                if task_fallback_models and idx < len(attempt_plan):
+                    # Even when the primary cap equals the entire generation
+                    # deadline, leave time for the remaining models and backoff.
                     left = remaining_timeout()
                     if left is not None:
-                        route_timeout = min(route_timeout or left, left - min(40.0, left / 2))
+                        reserve = 50.0 if len(attempt_plan) - idx == 2 else 40.0
+                        if idx == 2 and phase_attempt_timeout:
+                            reserve = left / 2  # long chapter review
+                        route_timeout = min(route_timeout or left, left - min(reserve, left / 2))
                 with route_scope(attempt.provider.provider_id, getattr(attempt.provider, "rate_limit", None)):
-                    result = provider.generate(
+                    generate = provider.generate_with_web_search if web_search else provider.generate
+                    result = generate(
                         prompt=prompt,
                         response_format=response_format,
                         temperature=temperature if temperature is not None else runtime.get("temperature"),
@@ -422,7 +450,8 @@ class ProviderAdapter:
                         **attempt_kwargs,
                     )
 
-                if not isinstance(result, str) or not result.strip():
+                content = result.get("text") if web_search and isinstance(result, dict) else result
+                if not isinstance(content, str) or not content.strip():
                     raise LLMUpstreamUnavailableError("LLM returned empty content")
                 duration = time.time() - start_time
                 if isinstance(result_metadata, dict):

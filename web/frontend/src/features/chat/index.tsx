@@ -23,6 +23,12 @@ const EXAMPLES = [
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : '没有拿到回复');
 
+const modelNames: Record<string, string> = {
+  'gemini-4-neon': 'Gemini 4 Neon',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+  'gpt-6.2-sol': 'GPT-6.2 Sol',
+};
+
 function shortTime(seconds?: number) {
   if (!seconds) return '';
   const date = new Date(seconds * 1000);
@@ -99,7 +105,7 @@ export function ChatFeature() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages.length, pending, currentId]);
 
-  const options = () => ({ model: model || undefined, web_search: webSearch });
+  const options = () => model ? { model, web_search: webSearch } : { web_search: webSearch };
 
   /** 发请求等回复；回来时用户已经切到别的会话，就只刷新列表 */
   const run = async (id: string, request: () => Promise<ChatSession>) => {
@@ -229,7 +235,7 @@ export function ChatFeature() {
             <div className="min-h-0 flex-1 overflow-y-auto p-2">{list}</div>
           </SheetContent>
         </Sheet>
-        <div className="w-28 sm:w-48 lg:w-40 xl:w-48" title="对话用的模型">
+        <div className="w-28 sm:w-48 lg:w-40 xl:w-48" title="默认模型遇到临时故障时自动切换，手选模型后固定使用">
           <ModelSelector resetHidden value={model} onChange={value => setModel(value)} className="h-9 text-sm" disabled={pending} />
         </div>
       </PageActions>
@@ -417,15 +423,18 @@ function Bubble({ message, onRegenerate }: { message: ChatMessage; onRegenerate?
       {message.note && (
         <p className="mt-2 flex items-center gap-1 text-xs text-text-muted"><Info className="h-3.5 w-3.5" />{message.note}</p>
       )}
-      <div className={cn('mt-1.5 flex gap-1 text-text-muted transition-opacity sm:opacity-0 sm:group-hover:opacity-100', onRegenerate && 'sm:opacity-100')}>
-        <button type="button" onClick={() => void copy()} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-ink-wash hover:text-text-primary">
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? '已复制' : '复制'}
-        </button>
-        {onRegenerate && (
-          <button type="button" onClick={onRegenerate} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-ink-wash hover:text-text-primary">
-            <RotateCcw className="h-3.5 w-3.5" />重新回答
+      <div className="mt-1.5 flex flex-wrap items-center gap-1 text-text-muted">
+        {message.model && <span className="mr-1 text-xs" title={message.model}>{modelNames[message.model] ?? message.model}</span>}
+        <div className={cn('flex gap-1 transition-opacity sm:opacity-0 sm:group-hover:opacity-100', onRegenerate && 'sm:opacity-100')}>
+          <button type="button" onClick={() => void copy()} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-ink-wash hover:text-text-primary">
+            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? '已复制' : '复制'}
           </button>
-        )}
+          {onRegenerate && (
+            <button type="button" onClick={onRegenerate} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-ink-wash hover:text-text-primary">
+              <RotateCcw className="h-3.5 w-3.5" />重新回答
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
