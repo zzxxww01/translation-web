@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '@/shared/api/client';
 import { ReviewDesk } from './ReviewDesk';
@@ -49,10 +49,18 @@ const btn = (name: string) =>
 const renderUpdates = async (perform: () => void) => {
   await act(async () => {
     perform();
-    await new Promise((resolve) => setTimeout(resolve, 10));
   });
 };
+const waitForButton = (name: string) =>
+  vi.waitFor(() => {
+    const button = btn(name);
+    expect(button, name).toBeTruthy();
+    expect(button.disabled, name).toBe(false);
+    return button;
+  });
 beforeEach(async () => {
+  // Flush query notifications inside act, independent of CI timer granularity.
+  notifyManager.setScheduler(queueMicrotask);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   items = [createItem('a'), createItem('b')];
@@ -97,12 +105,12 @@ beforeEach(async () => {
       </QueryClientProvider>,
     ),
   );
-  await renderUpdates(() => {});
-  await renderUpdates(() => {});
+  await waitForButton('确认并复制');
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
+  notifyManager.setScheduler(defaultScheduler);
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -242,8 +250,10 @@ it('requests a rewrite, navigates while it runs, and only edits after explicit a
 it('can cancel generation and keep the saved version', async () => {
   await renderUpdates(() => btn('更简练').click());
   expect(items[0].revisionRequest).toBeTruthy();
-  await renderUpdates(() => btn('取消改稿').click());
+  const cancel = await waitForButton('取消改稿');
+  await renderUpdates(() => cancel.click());
+  await waitForButton('确认并复制');
   expect(items[0].revising).toBe(false);
   expect(items[0].body).toBe('译文 a');
-  expect(btn('确认并复制')).toBeTruthy();
+  expect(writeText).not.toHaveBeenCalled();
 });
