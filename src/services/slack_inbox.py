@@ -298,7 +298,12 @@ class SlackReadOnlyClient:
         except httpx.HTTPError as exc:
             raise SlackInboxError("SLACK_UNREACHABLE", f"连不上 Slack：{exc.__class__.__name__}") from exc
         if resp.status_code == 429:
-            raise SlackInboxError("RATE_LIMITED", "Slack 限流了，稍等一分钟再刷新", 429)
+            error = SlackInboxError("RATE_LIMITED", "Slack 限流了，稍等一分钟再刷新", 429)
+            try:
+                error.retry_after = max(1, int(resp.headers.get("Retry-After", "60")))
+            except ValueError:
+                error.retry_after = 60
+            raise error
         try:
             data = resp.json()
         except ValueError as exc:
@@ -309,6 +314,8 @@ class SlackReadOnlyClient:
                 raise SlackInboxError("CREDENTIALS_EXPIRED", "Slack 凭证已失效，请重新复制一份填进来", 401)
             if error == "ratelimited":
                 raise SlackInboxError("RATE_LIMITED", "Slack 限流了，稍等一分钟再刷新", 429)
+            if error == "invalid_cursor":
+                raise SlackInboxError("INVALID_CURSOR", "Slack 翻页游标已失效")
             raise SlackInboxError("SLACK_ERROR", f"Slack 接口 {method} 报错：{error}")
         return data
 
@@ -677,20 +684,37 @@ class SlackInbox:
             raise SlackInboxError("CREDENTIALS_MISSING", "还没有配置 Slack 凭证", 400)
         with self._lock:
             if self._client is None or creds != self._client_creds:
-                self._client = self._client_factory(creds)
+                client = self._client_factory(creds)
+                info = self._authenticate(client)
+                self._client = client
                 self._client_creds = creds
                 self._cache.clear()
+                self._cache.put("auth", info)
             return self._client
 
     def save_credentials(self, token: str, cookie_d: str) -> Dict[str, Any]:
-        self.store.save(token, cookie_d)
+        # 验证成功才替换原凭证，避免跨账号复用消息、用户和附件缓存。
+        creds = normalize_credentials(token, cookie_d)
+        client = self._client_factory(creds)
+        info = self._authenticate(client)
+        with self._lock:
+            self.store.save(token, cookie_d)
+            self._client, self._client_creds = client, creds
+            self._cache.clear()
+            self._cache.put("auth", info)
         return self.status()
 
     def auth(self) -> Dict[str, Any]:
+        client = self.client()  # 即使 auth 缓存没过期，也要检查凭证文件有无变化
         cached = self._cache.get("auth", AUTH_TTL_S)
-        if cached and "team_id" in cached:  # 旧缓存没有 team_id（页面的「在 Slack App 打开」要用）：重新取
+        if cached:
             return cached
-        data = self.client().call("auth.test")
+        info = self._authenticate(client)
+        self._cache.put("auth", info)
+        return info
+
+    def _authenticate(self, client: SlackReadOnlyClient) -> Dict[str, Any]:
+        data = client.call("auth.test")
         info = {
             "user": data.get("user", ""),
             "user_id": data.get("user_id", ""),
@@ -698,7 +722,8 @@ class SlackInbox:
             "team_id": data.get("team_id", ""),
             "url": (data.get("url") or "").rstrip("/"),
         }
-        self._cache.put("auth", info)
+        if not self.db.bind_owner(info["team_id"] or info["url"], info["user_id"]):
+            raise SlackInboxError("ACCOUNT_MISMATCH", "当前缓存属于其他 Slack 账号，请使用独立缓存目录", 403)
         return info
 
     def status(self) -> Dict[str, Any]:
@@ -794,6 +819,7 @@ class SlackInbox:
         cached = None if refresh else self._cache.get("boot", BOOT_TTL_S)
         if cached is not None:
             return cached
+        unavailable = False
         try:
             data = self.client().call("client.userBoot")
         except SlackInboxError as exc:
@@ -801,7 +827,8 @@ class SlackInbox:
                 raise
             logger.warning("client.userBoot 不可用，会话列表只用 client.counts：%s", exc.message)
             data = {}
-        boot = {"channels": data.get("channels") or [], "ims": data.get("ims") or [], "is_open": data.get("is_open"),
+            unavailable = True
+        boot = {"unavailable": unavailable, "channels": data.get("channels") or [], "ims": data.get("ims") or [], "is_open": data.get("is_open"),
                 "my_groups": _my_subteams(data)}
         self._cache.put("boot", boot)
         return boot
@@ -993,9 +1020,11 @@ class SlackInbox:
             if cursor:
                 args["cursor"] = cursor
             data = self.client().call("conversations.history", **args)
-            collected.extend(data.get("messages") or [])
+            if not isinstance(data.get("messages"), list):
+                raise SlackInboxError("SLACK_BAD_RESPONSE", "未获得历史消息列表")
+            collected.extend(data["messages"])
             cursor = (data.get("response_metadata") or {}).get("next_cursor")
-            if not data.get("has_more"):
+            if not data.get("has_more") and not cursor:
                 return collected, False
             if not cursor:
                 return collected, True  # 还有更多但翻不了页：当作没拉全
@@ -1026,7 +1055,10 @@ class SlackInbox:
                 )
             else:
                 if latest_hint is None or float(latest_hint) > float(state["newest_ts"] or 0):
-                    new, _ = self._fetch_history(channel_id, 25, oldest=state["newest_ts"], limit=200)
+                    new, more = self._fetch_history(channel_id, 3, oldest=state["newest_ts"], limit=200)
+                    if more:
+                        self.db.queue_gap(channel_id)
+                        self.db.set_conv_state(channel_id, complete=False)
                     if new:
                         self.db.upsert(channel_id, new, in_history=True)
                         newest = max([str(m["ts"]) for m in new if m.get("ts")] + [state["newest_ts"]], key=float)
@@ -1061,7 +1093,7 @@ class SlackInbox:
             self.db.upsert(channel_id, older, in_history=True)
             tss = [str(m.get("ts")) for m in older if m.get("ts")]
             oldest = min(tss + ([state["oldest_ts"]] if state["oldest_ts"] else []), key=float) if tss or state["oldest_ts"] else None
-            self.db.set_conv_state(channel_id, oldest_ts=oldest, complete=not more or not older)
+            self.db.set_conv_state(channel_id, oldest_ts=oldest, complete=not more)
 
     def _latest_hint(self, channel_id: str) -> Optional[str]:
         conv = next((c for c in self.conversations() if c["id"] == channel_id), None)
@@ -1094,22 +1126,26 @@ class SlackInbox:
             if force or now - state["full_at"] > THREAD_FULL_EVERY_S:
                 collected: List[Dict[str, Any]] = []
                 cursor = None
-                for _ in range(5):  # 最多 1000 条，够任何一个帖子 thread
+                for _ in range(5):  # 交互请求有上限，超出部分由后台续跑
                     params: Dict[str, Any] = {"channel": channel_id, "ts": thread_ts, "limit": 200}
                     if cursor:
                         params["cursor"] = cursor
                     data = self.client().call("conversations.replies", **params)
                     collected.extend(data.get("messages") or [])
                     cursor = (data.get("response_metadata") or {}).get("next_cursor")
-                    if not data.get("has_more") or not cursor:
+                    if not cursor:
                         break
                 self._store_thread(channel_id, thread_ts, collected)
                 fetched = collected
                 seen = {str(m.get("ts")) for m in collected}
-                self.db.mark_deleted(channel_id, [m["ts"] for m in self.db.thread(channel_id, thread_ts)
-                                                  if m["ts"] not in seen and m["ts"] != thread_ts])
-                self.db.set_thread_state(channel_id, thread_ts, full_at=now, fetched_at=now,
-                                         newest_ts=max(seen, key=float) if seen else thread_ts)
+                if data.get("has_more") or cursor or thread_ts not in seen:
+                    self.db.queue_gap(channel_id, thread_ts)
+                    self.db.set_thread_state(channel_id, thread_ts, fetched_at=now)
+                else:
+                    self.db.mark_deleted(channel_id, [m["ts"] for m in self.db.thread(channel_id, thread_ts)
+                                                      if m["ts"] not in seen and m["ts"] != thread_ts])
+                    self.db.set_thread_state(channel_id, thread_ts, full_at=now, fetched_at=now,
+                                             newest_ts=max(seen, key=float))
             elif now - state["fetched_at"] > THREAD_FETCH_TTL_S:
                 data = self.client().call("conversations.replies", channel=channel_id, ts=thread_ts,
                                           oldest=state["newest_ts"] or thread_ts, limit=200)
@@ -1117,6 +1153,8 @@ class SlackInbox:
                 self._store_thread(channel_id, thread_ts, newer)
                 fetched = newer
                 tss = [str(m.get("ts")) for m in newer if m.get("ts")] + [state["newest_ts"] or thread_ts]
+                if data.get("has_more") or (data.get("response_metadata") or {}).get("next_cursor"):
+                    self.db.queue_gap(channel_id, thread_ts)
                 self.db.set_thread_state(channel_id, thread_ts, fetched_at=now, newest_ts=max(tss, key=float))
         self._prefetch_images(fetched)
 

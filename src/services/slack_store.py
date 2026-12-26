@@ -58,6 +58,31 @@ CREATE TABLE IF NOT EXISTS thread_state (
     full_at REAL NOT NULL DEFAULT 0,      -- 上次整个 thread 重拉的时间
     PRIMARY KEY (channel_id, thread_ts)
 );
+
+-- 旧库第一次经 auth.test 确认后绑定。不能把其他工作区或用户的消息混入本库。
+CREATE TABLE IF NOT EXISTS cache_owner (
+    id INTEGER PRIMARY KEY CHECK(id=1), team TEXT NOT NULL, user TEXT NOT NULL
+);
+
+-- 一个任务代表一个会话的历史或一条讨论串。游标失效时从时间边界继续。
+CREATE TABLE IF NOT EXISTS slack_backfill (
+    channel_id TEXT NOT NULL, thread_ts TEXT NOT NULL DEFAULT '',
+    signature TEXT NOT NULL DEFAULT '', cursor TEXT NOT NULL DEFAULT '', edge TEXT NOT NULL DEFAULT '',
+    started REAL NOT NULL DEFAULT 0, touched REAL NOT NULL DEFAULT 0,
+    complete INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(channel_id, thread_ts)
+);
+CREATE INDEX IF NOT EXISTS idx_slack_due ON slack_backfill(due, touched);
+CREATE TABLE IF NOT EXISTS slack_worker (
+    id INTEGER PRIMARY KEY CHECK(id=1), available REAL NOT NULL DEFAULT 0,
+    last_sync REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+    failures INTEGER NOT NULL DEFAULT 0, prefer_thread INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO slack_worker (id) VALUES (1);
+CREATE TABLE IF NOT EXISTS slack_scope (channel_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS slack_seed (id INTEGER PRIMARY KEY CHECK(id=1), position INTEGER NOT NULL);
+INSERT OR IGNORE INTO slack_seed VALUES (1, 0);
 """
 
 
@@ -91,17 +116,29 @@ class SlackStore:
         """写入 / 更新消息。in_history 只升不降：thread 里拉到的根消息不会把它从主消息流里拿掉。"""
         now = self._now()
         rows = []
+        roots = []
         for m in messages:
             ts = str(m.get("ts") or "")
             if not ts:
                 continue
+            if in_history and (m.get("reply_count") or m.get("latest_reply")) and (m.get("thread_ts") or ts) == ts:
+                roots.append((channel_id, ts, f"{m.get('reply_count', '')}:{m.get('latest_reply', '')}"))
             rows.append((channel_id, ts, _num(ts), m.get("thread_ts"), 1 if in_history else 0,
                          json.dumps(m, ensure_ascii=False), now))
         if not rows:
             return 0
         with self._lock:
             self._db.execute("BEGIN")
-            self._db.executemany(
+            try:
+                self._upsert_rows(rows, roots)
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+        return len(rows)
+
+    def _upsert_rows(self, rows: list, roots: list) -> None:
+        self._db.executemany(
                 """INSERT INTO messages (channel_id, ts, ts_num, thread_ts, in_history, deleted, raw, updated_at)
                    VALUES (?, ?, ?, ?, ?, 0, ?, ?)
                    ON CONFLICT (channel_id, ts) DO UPDATE SET
@@ -110,8 +147,15 @@ class SlackStore:
                      deleted = 0, raw = excluded.raw, updated_at = excluded.updated_at""",
                 rows,
             )
-            self._db.execute("COMMIT")
-        return len(rows)
+        # 常规增量同步也能发现未关注线程。只有根帖回复数或最后回复变更才重新入队。
+        if roots:
+            self._db.executemany(
+                """INSERT INTO slack_backfill(channel_id, thread_ts, signature) VALUES (?, ?, ?)
+                   ON CONFLICT(channel_id, thread_ts) DO UPDATE SET
+                       signature=excluded.signature, complete=0, due=0, cursor='', edge='', started=0,
+                       touched=0, attempts=0
+                   WHERE slack_backfill.signature!=excluded.signature""", roots,
+            )
 
     def mark_deleted(self, channel_id: str, ts_list: Iterable[str]) -> int:
         ts_list = list(ts_list)
@@ -254,6 +298,151 @@ class SlackStore:
                 (channel_id, thread_ts, ts, self._now()),
             )
         return True
+
+
+    def bind_owner(self, team: str, user: str) -> bool:
+        if not team or not user:
+            return False
+        with self._lock:
+            self._db.execute("INSERT OR IGNORE INTO cache_owner VALUES (1, ?, ?)", (team, user))
+            row = self._db.execute("SELECT team, user FROM cache_owner").fetchone()
+            return tuple(row) == (team, user)
+
+    # -- 历史及讨论串后台补齐。网络调用在事务、数据库锁之外。
+
+    def queue_gap(self, channel: str, thread: str = "") -> None:
+        with self._lock:
+            self._db.execute(
+                """INSERT INTO slack_backfill(channel_id, thread_ts, error) VALUES (?, ?, 'PARTIAL')
+                   ON CONFLICT(channel_id, thread_ts) DO UPDATE SET complete=0, due=0,
+                       error='PARTIAL', cursor='', edge='', started=0 WHERE complete=1 OR started=0""",
+                (channel, thread),
+            )
+
+    def seed_backfill(self) -> None:
+        """后台分批索引老库。是否允许读取仍由每轮授权清单决定。"""
+        with self._lock:
+            position = self._db.execute("SELECT position FROM slack_seed").fetchone()[0]
+            if position < 0:
+                return
+            rows = self._db.execute(
+                """SELECT rowid, channel_id, ts, raw FROM messages WHERE rowid>?
+                   AND in_history=1 AND deleted=0 ORDER BY rowid LIMIT 500""", (position,),
+            ).fetchall()
+            roots = []
+            for row in rows:
+                msg = json.loads(row["raw"])
+                if (msg.get("reply_count") or msg.get("latest_reply")) and (msg.get("thread_ts") or row["ts"]) == row["ts"]:
+                    roots.append((row["channel_id"], row["ts"], f"{msg.get('reply_count', '')}:{msg.get('latest_reply', '')}"))
+            if roots:
+                self._db.executemany(
+                    "INSERT OR IGNORE INTO slack_backfill(channel_id, thread_ts, signature) VALUES (?, ?, ?)", roots,
+                )
+            self._db.execute("UPDATE slack_seed SET position=?", (rows[-1]["rowid"] if len(rows) == 500 else -1,))
+
+    def claim_backfill(self, now: float) -> bool:
+        # 同一缓存多个进程同时运行时只有一个能拿到本轮。进程崩溃后租约自动失效。
+        with self._lock:
+            return self._db.execute(
+                "UPDATE slack_worker SET available=? WHERE id=1 AND available<=?", (now + 120, now)
+            ).rowcount == 1
+
+    def release_backfill(self, now: float, delay: float, error: str, success: bool) -> None:
+        with self._lock:
+            self._db.execute(
+                """UPDATE slack_worker SET available=?, error=?,
+                   last_sync=CASE WHEN ? THEN ? ELSE last_sync END,
+                   failures=CASE WHEN ? THEN failures+1 ELSE 0 END,
+                   prefer_thread=CASE WHEN ? THEN 1-prefer_thread ELSE prefer_thread END WHERE id=1""",
+                (now + delay, error, success, now, bool(error), success),
+            )
+
+    def next_backfill(self, channels: set, now: float) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            previous = {r[0] for r in self._db.execute("SELECT channel_id FROM slack_scope")}
+            if previous != channels:
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    self._db.executemany("DELETE FROM slack_scope WHERE channel_id=?",
+                                         ((c,) for c in previous - channels))
+                    self._db.executemany("INSERT OR IGNORE INTO slack_scope VALUES (?)",
+                                         ((c,) for c in channels - previous))
+                    self._db.executemany("INSERT OR IGNORE INTO slack_backfill(channel_id) VALUES (?)",
+                                         ((c,) for c in channels - previous))
+                    self._db.execute("COMMIT")
+                except Exception:
+                    self._db.execute("ROLLBACK")
+                    raise
+            # 交替调度主消息和讨论串。页尾重新排队，避免一个大频道一直占用。
+            row = self._db.execute(
+                """SELECT b.* FROM slack_backfill b JOIN slack_scope s USING(channel_id)
+                   WHERE due<=? ORDER BY (thread_ts!='')=(SELECT prefer_thread FROM slack_worker) DESC,
+                   (cursor!='') DESC, touched, thread_ts DESC LIMIT 1""", (now,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def save_backfill(self, job: Dict[str, Any], now: float, delay: float, *,
+                      cursor: str = "", edge: str = "", error: str = "", done: bool = False) -> None:
+        with self._lock:
+            self._db.execute(
+                """UPDATE slack_backfill SET cursor=?, edge=?, started=?, touched=?, complete=?, due=?,
+                       error=?, attempts=? WHERE channel_id=? AND thread_ts=? AND signature=?""",
+                (cursor, edge, 0 if done else job["started"] or now, now, done, now + delay,
+                 error, job["attempts"] + 1 if error else 0, job["channel_id"], job["thread_ts"], job["signature"]),
+            )
+
+    def merge_history(self, channel: str, stamps: list, complete: bool) -> None:
+        newest = max(stamps, key=float, default="0")
+        oldest = min(stamps, key=float, default=None)
+        with self._lock:
+            self._db.execute(
+                """INSERT INTO conv_state(channel_id, newest_ts, oldest_ts, complete)
+                   VALUES (?, ?, ?, ?) ON CONFLICT(channel_id) DO UPDATE SET
+                   newest_ts=CASE WHEN newest_ts IS NULL OR CAST(newest_ts AS REAL)<CAST(excluded.newest_ts AS REAL)
+                                  THEN excluded.newest_ts ELSE newest_ts END,
+                   oldest_ts=CASE WHEN oldest_ts IS NULL OR CAST(oldest_ts AS REAL)>CAST(excluded.oldest_ts AS REAL)
+                                  THEN excluded.oldest_ts ELSE oldest_ts END,
+                   complete=MAX(complete, excluded.complete)""", (channel, newest, oldest, complete),
+            )
+
+    def finish_thread(self, job: dict, now: float, edge: str) -> bool:
+        channel, thread = job["channel_id"], job["thread_ts"]
+        # 页内消息 upsert 时都会刷新 updated_at。只在整个版本走到末页后才清理旧回复。
+        with self._lock:
+            expected = job["signature"].split(":")[0]
+            if expected.isdigit():
+                seen = self._db.execute(
+                    """SELECT COUNT(*) FROM messages WHERE channel_id=? AND thread_ts=? AND ts!=?
+                       AND updated_at>=? AND deleted=0""", (channel, thread, thread, job["started"]),
+                ).fetchone()[0]
+                if seen < int(expected):
+                    return False
+            self._db.execute(
+                """UPDATE messages SET deleted=1, updated_at=?
+                   WHERE channel_id=? AND thread_ts=? AND ts!=? AND updated_at<? AND deleted=0
+                     AND EXISTS (SELECT 1 FROM slack_backfill WHERE channel_id=? AND thread_ts=? AND signature=?)""",
+                (now, channel, thread, thread, job["started"], channel, thread, job["signature"]),
+            )
+        self.set_thread_state(channel, thread, newest_ts=edge, fetched_at=now, full_at=now)
+        return True
+
+    def backfill_summary(self) -> Dict[str, Any]:
+        with self._lock:
+            status = dict(self._db.execute("SELECT * FROM slack_worker").fetchone())
+            rows = self._db.execute(
+                """SELECT COUNT(*) AS conversations, COUNT(*) FILTER (WHERE complete) AS history_complete
+                   FROM slack_backfill JOIN slack_scope USING(channel_id) WHERE thread_ts=''"""
+            ).fetchone()
+            threads = self._db.execute(
+                """SELECT COUNT(*) AS threads, COUNT(*) FILTER (WHERE complete) AS threads_complete
+                   FROM slack_backfill JOIN slack_scope USING(channel_id) WHERE thread_ts!=''"""
+            ).fetchone()
+            gaps = self._db.execute(
+                """SELECT COUNT(*) FROM slack_backfill b WHERE error!='' AND
+                   (EXISTS (SELECT 1 FROM slack_scope s WHERE s.channel_id=b.channel_id)
+                    OR NOT EXISTS (SELECT 1 FROM slack_scope))"""
+            ).fetchone()[0]
+        return {**status, **rows, **threads, "gaps": gaps}
 
     def stats(self) -> Dict[str, Any]:
         with self._lock:
