@@ -169,8 +169,9 @@ function Row({ task: t, index, open }: { task: Task; index: number; open: Props[
 }
 
 export function Agenda({ tasks, board, active, open, refresh, scope, fetching }: Props) {
-  const [filter, setFilter] = useState<Filter>('all');
+  const [category, setCategory] = useState<Filter>('mine');
   const [query, setQuery] = useState('');
+  const filter = query.trim() ? 'all' : category;
   const [direct, setDirect] = useState(false);
   const [issue, setIssue] = useState('');
   const [collapsed, collapse] = useState<Group[]>([]);
@@ -206,18 +207,21 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
     if (scroller.current) scroller.current.scrollTop = 0;
     lastTask.current = '';
   };
-  function select(key: Filter, tag = '') {
-    setFilter(key);
+  function applyFilters(text: string, tag = '') {
+    setQuery(text);
     setIssue(tag);
-    setQuery('');
     setDirect(false);
     collapse([]);
     resetScroll();
   }
+  function select(key: Filter, tag = '') {
+    setCategory(key);
+    applyFilters('', tag);
+  }
   function enter(t: Task) {
     position.current = scroller.current?.scrollTop ?? 0;
     lastTask.current = t.id;
-    const narrowing = filter !== 'all' || direct || !!query.trim();
+    const narrowing = (filter !== 'all' && filter !== 'mine') || direct || !!query.trim();
     open(t, narrowing ? new Set(matched.map((row) => row.id)) : undefined);
   }
   function nav(key: Filter, label: string, total: number, Icon: LucideIcon) {
@@ -236,8 +240,10 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
     );
   }
   const { sync } = board;
-  const heading = issue || (filter === 'all' ? '任务总览' : filter === 'mine' ? '我的待办' : titles[filter]);
-  const overview = [
+  const heading = issue || (filter === 'all' ? '全部任务' : filter === 'mine' ? '我的待办' : titles[filter]);
+  const emptyInbox = filter === 'mine' && !direct && !mine.length;
+  const overview = (filter === 'mine' || filter === 'all') && !query.trim() && !direct;
+  const totals = [
     ['ready', '待审核'],
     ['compare', '待选稿'],
     ['check', '待决定'],
@@ -245,13 +251,18 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
     ['working', '处理中'],
     ['paused', '暂缓'],
   ] as const;
+  const summary = overview
+    ? totals
+        .map(([key, caption]) => ({ key, caption, total: matched.filter((t) => groupOf(t) === key).length }))
+        .filter(({ total }) => total > 0)
+    : [];
   return (
     <div className="agenda">
       <aside className="ag-rail">
         <nav aria-label="任务分类">
-          {nav('all', '全部任务', tasks.length, Inbox)}
           {nav('mine', '我的待办', mine.length, ListFilter)}
-          <h2>需要你处理</h2>
+          {nav('all', '全部任务', tasks.length, Inbox)}
+          {mine.length > 0 && <h2>需要你处理</h2>}
           {groups.slice(0, 3).map((key) => count(key) > 0 && nav(key, titles[key], count(key), icons[key]))}
           <h2>进度与记录</h2>
           {groups
@@ -291,17 +302,36 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
       <section className="ag-page">
         <header className="ag-head">
           <div>
-            <h1>{heading}</h1>
-            <p>
-              {!board.enabled
-                ? '尚未连接 Slack'
-                : filter === 'all' && !query && !direct
-                  ? overview
-                      .filter(([key]) => count(key))
-                      .map(([key, caption]) => count(key) + ' 篇' + caption)
-                      .join(' · ') || '当前没有需要你处理的任务。'
-                  : '共 ' + matched.length + ' 篇' + (issue ? ' · 同一篇可能有多项问题' : '')}
-            </p>
+            <div className="ag-heading">
+              <h1>{heading}</h1>
+              <ChevronDown aria-hidden="true" />
+              <select
+                aria-label="切换任务分类"
+                value={filter}
+                onChange={(e) => select(e.target.value as Filter)}
+              >
+                <option value="mine">我的待办 · {mine.length}</option>
+                <option value="all">全部任务 · {tasks.length}</option>
+                {groups.map((key) => (
+                  <option key={key} value={key}>
+                    {titles[key]} · {count(key)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {!board.enabled ? (
+              <p>尚未连接 Slack</p>
+            ) : summary.length ? (
+              <p className="ag-counts">
+                {summary.map(({ key, caption, total }) => (
+                  <button key={key} data-group={key} onClick={() => select(key)}>
+                    {total} 篇{caption}
+                  </button>
+                ))}
+              </p>
+            ) : !emptyInbox ? (
+              <p>共 {matched.length} 篇{issue && ' · 同一篇可能有多项问题'}</p>
+            ) : null}
           </div>
           {start && (
             <button className="ag-start" onClick={() => enter(start)}>
@@ -316,21 +346,14 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
             <input
               value={query}
               aria-label="搜索全部任务"
-              placeholder="搜标题、来源或问题"
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setDirect(false);
-                setFilter('all');
-                setIssue('');
-                collapse([]);
-                resetScroll();
-              }}
+              placeholder="搜索全部任务"
+              onChange={(e) => applyFilters(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') setQuery('');
+                if (e.key === 'Escape' && query) applyFilters('');
               }}
             />
             {query && (
-              <button aria-label="清空搜索" onClick={() => setQuery('')}>
+              <button aria-label="清空搜索" onClick={() => applyFilters('')}>
                 <X />
               </button>
             )}
@@ -353,7 +376,7 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
               <select
                 aria-label="按核对问题筛选"
                 value={issue}
-                onChange={(e) => select(e.target.value ? 'check' : 'all', e.target.value)}
+                onChange={(e) => select('check', e.target.value)}
               >
                 <option value="">所有问题</option>
                 {tags.map((tag) => (
@@ -372,9 +395,6 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
             onClick={refresh}
           >
             <RefreshCw />
-          </button>
-          <button className="ag-last" onClick={scope}>
-            {sync.last_sync ? '上次同步 ' + displayTime(sync.last_sync) : '查看同步状态'}
           </button>
         </div>
         <div className="ag-list" ref={scroller}>
@@ -424,15 +444,17 @@ export function Agenda({ tasks, board, active, open, refresh, scope, fetching }:
               <h2>
                 {!board.enabled
                   ? '连接 Slack 开始翻译'
-                  : tasks.length
-                    ? '没有符合条件的任务'
-                    : '暂时没有翻译任务'}
+                  : emptyInbox
+                    ? '暂时没有待办'
+                    : tasks.length
+                      ? '没有符合条件的任务'
+                      : '暂时没有翻译任务'}
               </h2>
               {!board.enabled ? (
                 <Link to="/slack" className="linkbtn">
                   前往 Slack <ArrowRight />
                 </Link>
-              ) : tasks.length ? (
+              ) : emptyInbox || tasks.length ? (
                 <button className="sub" onClick={() => select('all')}>
                   查看全部任务
                 </button>

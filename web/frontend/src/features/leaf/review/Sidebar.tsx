@@ -26,7 +26,7 @@ export function Sidebar({ tasks, board, selected, choose, scope, refresh, busy, 
       <div className="between">
         <button className="ag-back" disabled={busy} onClick={() => choose()}>
           <ArrowLeft />
-          全部任务
+          返回列表
         </button>
         <button className="icon" aria-label="刷新状态" disabled={fetching || busy} onClick={refresh}>
           <RefreshCw />

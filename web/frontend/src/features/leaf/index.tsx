@@ -12,13 +12,13 @@ import { connections, searchFiles } from './picker';
 import type { Incoming } from './queue';
 import { Editor } from './Editor';
 import './leaf.css';
+import { isClassicDesk } from '@/components/layout/navItems';
 import { ReviewDesk } from './review/ReviewDesk';
 
 export default function Leaf() {
   const [params] = useSearchParams();
   const { pathname } = useLocation();
-  const classic = ['classic', 'p', 'pick', 'channel', 'thread', 'target', 'stage', 'tab'].some((key) => params.has(key));
-  return pathname === '/media' || classic ? <ClassicDesk /> : <ReviewDesk />;
+  return pathname === '/media' || isClassicDesk(params) ? <ClassicDesk /> : <ReviewDesk />;
 }
 
 function ClassicDesk() {

@@ -106,6 +106,7 @@ test('background translation tray survives an in-app route change', async ({ pag
   await expect(page.getByText('1/4 段 · 25%', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
+  await page.getByRole('button', { name: '翻译与工具' }).click();
   await page.getByRole('link', { name: '帖子翻译' }).click();
   await expect(page).toHaveURL(/\/post$/);
   // 路由切换时旧页面会留到新页面的代码加载完；等帖子翻译页真正出来再看任务托盘

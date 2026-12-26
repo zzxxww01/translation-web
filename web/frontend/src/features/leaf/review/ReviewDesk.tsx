@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useBeforeUnload, useBlocker } from 'react-router-dom';
-import { ArrowRight, CheckCheck, ChevronLeft, CircleAlert, Clock3, ListChecks, Workflow } from 'lucide-react';
+import { Link, useBeforeUnload, useBlocker, useLocation } from 'react-router-dom';
+import { ArrowRight, CheckCheck, ChevronLeft, CircleAlert, Clock3, SlidersHorizontal } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { PageActions } from '@/components/layout/HeaderSlot';
 import { ApiErrorWrapper } from '@/shared/api/client';
-import { SlackMark } from './Artwork';
 import { Agenda } from './Agenda';
 import { orderedTasks, nextAction, groupOf, titles } from './taskGroups';
 import { Sidebar } from './Sidebar';
@@ -15,6 +14,7 @@ import {
   boardKey,
   canCopyDraft,
   confirmCopy,
+  displayTime,
   CopyFailure,
   loadBoard,
   loadItem,
@@ -54,6 +54,7 @@ function usePreference(key: string, fallback: boolean) {
 }
 
 export function ReviewDesk() {
+  const location = useLocation();
   const board = useQuery({
     queryKey: boardKey,
     queryFn: ({ signal }) => loadBoard(signal),
@@ -85,7 +86,7 @@ export function ReviewDesk() {
         </div>
       </div>
     );
-  return <Workspace board={board.data} fetching={board.isFetching} failed={board.isError} />;
+  return <Workspace key={location.key} board={board.data} fetching={board.isFetching} failed={board.isError} />;
 }
 
 type Editing = { original: ReviewItem; draft: Draft };
@@ -148,6 +149,8 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   const filling =
     enabled && (sync.history_complete < sync.conversations || sync.threads_complete < sync.threads);
   const unsynced = failed || !enabled || !sync.last_sync || !!sync.error || !!sync.gaps || filling;
+  const syncLabel = !enabled ? '连接 Slack' : failed || sync.error || sync.gaps
+    ? '检查同步' : filling ? 'Slack 补齐中' : unsynced ? '等待同步' : 'Slack 已同步';
   const refresh = () => {
     void client.invalidateQueries({ queryKey: boardKey });
     if (selected) void client.invalidateQueries({ queryKey: ['review-detail', selected.id] });
@@ -293,39 +296,22 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   return (
     <div className="review-desk workspace">
       <PageActions>
-        <div className="review-desk top-actions">
-          <button
-            className="toplink"
-            aria-label="Slack 同步范围"
-            title="Slack 同步范围"
-            onClick={() => show({ type: 'scope' })}
-          >
-            <SlackMark />
-            <b>
-              {!enabled ? '连接 Slack' : filling ? 'Slack 补齐中' : unsynced ? '检查同步' : 'Slack 已同步'}
-            </b>
-            {filling && !failed && !sync.error ? (
-              <Clock3 />
-            ) : unsynced ? (
-              <CircleAlert className="amber" />
-            ) : (
-              <i className="dot" />
-            )}
-          </button>
-          <button
-            className="toplink"
-            aria-label="自动化流程"
-            title="自动化流程"
-            onClick={() => show({ type: 'flow' })}
-          >
-            <Workflow />
-            <b>自动化流程</b>
-          </button>
-          <Link className="toplink" aria-label="原工作台" title="原工作台" to="/workbench?classic=1">
-            <ListChecks />
-            <b>原工作台</b>
-          </Link>
-        </div>
+        <button
+          className="leaf-sync"
+          aria-label={syncLabel + '，同步与审核设置'}
+          title={sync.last_sync ? '上次同步 ' + displayTime(sync.last_sync) + ' · 同步与审核设置' : '同步与审核设置'}
+          onClick={() => show({ type: 'scope' })}
+        >
+          {filling && !failed && !sync.error && !sync.gaps ? (
+            <Clock3 />
+          ) : unsynced ? (
+            <CircleAlert className="text-amber-700" />
+          ) : (
+            <i aria-hidden />
+          )}
+          <span>{syncLabel}</span>
+          <SlidersHorizontal aria-hidden />
+        </button>
       </PageActions>
       {failed && (
         <div role="alert" className="warning">
@@ -360,7 +346,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
             <div className="mobile mbar">
               <button className="linkbtn" onClick={() => choose()}>
                 <ChevronLeft />
-                全部任务
+                返回列表
               </button>
               <small>
                 {category && titles[category]} · {rows.findIndex((i) => i.id === selected?.id) + 1} /{' '}
@@ -408,7 +394,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
                 </div>
                 <h2>这篇译稿已不在任务列表中</h2>
                 <button className="sub" onClick={() => choose()}>
-                  返回全部任务
+                  返回列表
                 </button>
               </div>
             )}
