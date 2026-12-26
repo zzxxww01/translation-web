@@ -29,6 +29,20 @@ _CORRECTION = re.compile(
     r"\b(?:correction|corrected|replace|revised|updated (?:post|copy|version)|should (?:say|read|be)|"
     r"use this (?:one|instead|version))\b|更正|修正|改成|改为|替换|以此为准|最新版本", re.I,
 )
+_AVAILABILITY = re.compile(
+    r"\bshould be (?:available|ready|back online|operational) "
+    r"(?:(?:by|later|early) )?(?:tomorrow|today|tonight|soon|next week)\b", re.I,
+)
+_CONTRAST = re.compile(r"\b(?:not|instead|wrong|incorrect|rather than|typo|fix|change to)\b", re.I)
+
+
+def availability_note(message: dict) -> bool:
+    """A status estimate in a reply is not a proposed replacement for the quoted source."""
+    if message.get("is_source", True) or not message.get("after_extraction"):
+        return False
+    text = message.get("text") or ""
+    rest, count = _AVAILABILITY.subn("", text)
+    return bool(count and not _CORRECTION.search(rest) and not _CONTRAST.search(rest))
 
 
 def _result(source: str = "", warning: str = "", *, article: bool = False) -> dict:
@@ -164,7 +178,7 @@ async def extract(messages: list[dict], previous: str, ai, client) -> dict:
         return _result(warning="提取结果引用了不存在的消息，请核对原文。")
     evidence = [texts[i - 1] for i in ids if i] if ids else texts
     recent = [(m, t) for m, t in zip(messages, texts) if not previous or m.get("after_extraction", True)]
-    correction = next((t for _, t in reversed(recent) if _CORRECTION.search(t)), "")
+    correction = next((t for m, t in reversed(recent) if _CORRECTION.search(t) and not availability_note(m)), "")
     if previous and _clean(source) == _clean(previous):
         if correction or any(_source_edited(m, t, previous) for m, t in recent):
             return _result(warning="检测到更新，但无法确认更正已应用，请核对最新版本。")

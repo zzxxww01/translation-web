@@ -13,6 +13,7 @@ from src.core.protected_terms import preserve_protected_terms, source_mentions_t
 from src.core.segmentation import estimate_paragraph_boundaries
 from src.prompts import get_prompt_manager
 from src.prompts.editing_options import POST_OPTIMIZE_OPTIONS
+from src.services import review_numbers
 
 
 _EDITS = ("readable", "idiomatic", "coherence")
@@ -93,14 +94,13 @@ _FIGURE = re.compile(
     r"([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
     r"(thousand\b|million\b|billion\b|trillion\b|万亿|亿|万|%|％)?", re.I
 )
-_SCALE = {"thousand": 10**3, "million": 10**6, "billion": 10**9, "trillion": 10**12,
-          "万": 10**4, "亿": 10**8, "万亿": 10**12}
 
 
 def _figures(text: str) -> Counter:
-    # Keep duplicate figures and distinguish percentages from absolute values.
+    # Preserve this first-pass warning, including for previously saved reviews.
+    # Only a subsequent local AND model check can dismiss a notation difference.
     return Counter(
-        (Decimal(value.replace(",", "")) * _SCALE.get(unit.lower(), 1), unit in ("%", "％"))
+        (Decimal(value.replace(",", "")) * review_numbers.SCALE.get(unit.lower(), 1), unit in ("%", "％"))
         for value, unit in _FIGURE.findall(_URL.sub("", text))
     )
 
@@ -111,6 +111,8 @@ def _inspect(source: str, final: str) -> tuple[list[str], list[str]]:
     checks = ["初译及三轮润色均有正文", "已对照原文检查数字、链接和段落数量"]
     if _figures(source) != _figures(final):
         warnings.append("数字或百分比与原文有差异，请核对数值、单位和量级换算。")
+    elif review_numbers.unit_conflict(_URL.sub("", source), _URL.sub("", final)):
+        warnings.append("金额、量级或单位与原文有差异，请核对。")
     if Counter(u.rstrip(".,;!?)") for u in _URL.findall(source)) != Counter(
             u.rstrip(".,;!?)") for u in _URL.findall(final)):
         warnings.append("正文链接与原文不一致，请检查是否遗漏或改动。")

@@ -140,3 +140,36 @@ def test_editor_flags_real_discrepancy_before_copy(office):
         act(o, initial, "copy")
     assert act(o, scan(o), "resolve")["state"] == "ready"
     assert not o.desk.editor_queue(o.allowed, rewrite=False)
+
+
+def test_one_time_context_repair_never_requeues_an_approved_draft(office):
+    o = office
+    o.db.upsert(o.c, [dict(ts=str(time.time()), thread_ts=o.t, user="U3",
+                           text="The new dashboard should be ready by tomorrow.")], False)
+    key = scan(o)["id"]
+    old = o.desk.rows[key].copy()
+    old.pop("validation", None)
+    o.desk._save(old, state="check", extract=True, warnings=["检测到更新，但无法确认更正已应用"])
+    assert scan(o)["state"] == "working"
+    assert not scan(o)["blocked"]
+    o.desk._save(o.desk.rows[key], state="check")
+    assert scan(o)["state"] == "check"
+    o.desk._save(old, state="done", copied_at=time.time(), extract=True, warnings=["无法确认更正"])
+    assert scan(o)["state"] == "done"
+
+
+def test_revisit_only_verifiable_formatting_and_keep_all_previous_findings(office, monkeypatch):
+    from src.services import review_editor
+
+    monkeypatch.setattr(review_editor, "_equivalent", lambda *args: True)
+    o = office
+    key = run(o)["id"]
+    old = o.desk.rows[key].copy()
+    old.pop("validation", None)
+    warning = "数字或百分比与原文有差异，请核对数值、单位和量级换算。"
+    o.desk._save(old, state="check", editor=dict(findings=["存在疑问"]), assessed=True, warnings=[warning])
+    assert scan(o)["editor"]["findings"]
+    o.desk._save(old, state="check", editor=dict(findings=[]), assessed=True, warnings=[warning])
+    assert scan(o)["state"] == "check" and o.desk.editor_queue(o.allowed, rewrite=False) == [key]
+    asyncio.run(o.desk.edit_pass(key, o.allowed, assess, rewrite=False))
+    assert scan(o)["state"] == "ready" and not o.desk.editor_queue(o.allowed, rewrite=False)
