@@ -198,7 +198,7 @@ def asset_url(file):
     """Slack permalinks keep large media in Slack and enforce its own access controls."""
     url = file.get("permalink") or ""
     fid = re.escape(file["id"])
-    pattern = rf"https://[a-zA-Z0-9-]+\.slack\.com/files/[A-Z0-9]+/{fid}(?:/[^/?#\\\s]+)?"
+    pattern = rf"https://(?:[a-zA-Z0-9-]+\.)+slack\.com/files/[A-Z0-9]+/{fid}(?:/[^/?#\\\s]+)?"
     return url if re.fullmatch(pattern, url) else ""
 
 

@@ -275,6 +275,8 @@ def test_large_asset_uses_only_its_own_slack_permalink():
     def link(value):
         return asset_url({"id":fid, "permalink":value, "size":50000000})
     assert link(url) == url
+    enterprise = url.replace("team.slack.com", "team.enterprise.slack.com")
+    assert link(enterprise) == enterprise
     assert not link(url.replace("team.slack.com", "team.slack.com.untrusted.example"))
     assert not link(url.replace(fid,"F76543210"))
     assert not link(url + "?secret=123")
