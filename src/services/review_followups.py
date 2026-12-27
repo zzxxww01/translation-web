@@ -23,7 +23,12 @@ def signature(msg):
     return digest([msg.get("user"), msg["ts"], msg.get("text"), msg.get("thread_ts")])
 
 
-def _classify(msg, cid, auth):
+_QUESTION = re.compile(r"^(?:hey[,! ]*|hi[,! ]*)?(?:(?:do|did|are|were|have|could|can|will|would|should) (?:you|we)\b"
+                       r"|(?:what|which|when|where|how|who) (?:is|are|was|did|do|can|should|would)\b|你(?:能|有|是|会|知道)|是否|能否)", re.I)
+_SOCIAL = re.compile(r"\b(?:this |the |a )?(?:tweet|repost|social post|post about|post for|post below)\b|(?:这条|这篇)?(?:推文|帖子|社媒文案)", re.I)
+
+
+def _classify(msg, cid, auth, links):
     if msg.get("bot_id") or not msg.get("user") or msg["user"] == auth["user_id"]:
         return None
     text = msg.get("text") or ""
@@ -35,51 +40,177 @@ def _classify(msg, cid, auth):
     if not text or _HOLD.search(text):
         return None
     request = _REQUEST.search(text)
-    verb = re.match(r"(?:translate|subtitle|transcribe|dub|翻译|加字幕|剪辑)\b", text, re.I)
+    verb = re.match(r"(?:(?:translate|subtitle|transcribe|dub)\b|翻译|加字幕|剪辑)", text, re.I)
     if request or verb:
-        if _CLIP.search(text) and (_MEDIA.search(text) or _TRANSLATE.search(text)):
-            return "media", "查看音视频处理要求"
-        if _LONG.search(text) and _TRANSLATE.search(text):
-            return "article", "查看长文翻译要求"
+        if _TRANSLATE.search(text) and (_SOCIAL.search(text) or (len(text) > 420 and not links)):
+            return None
+        if (_CLIP.search(text) or "media" in links) and (_MEDIA.search(text) or _TRANSLATE.search(text)):
+            if re.search(r"subtitle|字幕", text, re.I):
+                return "media", "制作视频字幕"
+            if re.search(r"transcri|转写", text, re.I):
+                return "media", "转写音视频"
+            return "media", "处理音视频"
+        if (_LONG.search(text) or "articles" in links) and _TRANSLATE.search(text):
+            return "article", "翻译长文"
         if _TRANSLATE.search(text) or re.search(r"\b(?:repost|post this|publish)\b|转发|发帖", text, re.I):
             return None  # Handled by the existing translation queue.
-    if request or re.search(r"[?？]", re.sub(r"<?https?://\S+", "", text)):
+    if request or _QUESTION.search(text) or re.search(r"[?？]", re.sub(r"<?https?://\S+", "", text)):
         return ("dm", "回复私信") if cid.startswith("D") else ("channel", "回复 Slack 讨论")
     return None
 
 
-def _detect(desk, cid, ts, auth, since):
-    messages = desk.inbox.db.thread(cid, ts)
+_CANCEL = re.compile(
+    r"^(?:(?:ok|actually|sorry|update)[,，! .]*)?(?:never ?mind|disregard (?:this|that)|ignore (?:this|that)"
+    r"|cancel(?:led)?|no longer needed|no need (?:anymore|to (?:reply|translate|check))|不用了|不需要了|取消了?|撤回)[.!。！,，\s]*$", re.I,
+)
+_PENDING = re.compile(
+    r"[?？]|^(?:thanks?(?: you)?|ok(?:ay)?|sure|got it|noted|on it|checking|one sec|will do|收到|好的?|谢谢|稍等)[!.。！\s]*$"
+    r"|\b(?:will|(?:i|we)['’]ll|let me|going to|need to|can you|could you)\b|再看|我看看|我查|稍后|等下|等会|回头|确认一下", re.I,
+)
+_MATERIAL = {"article": "articles", "media": "media"}
+_ASK = {"article": "Could you send the link to the article you’d like translated?",
+        "media": "Could you share the source file or a link to the clip?"}
+
+
+def separate_request(messages, cid, auth):
+    """A link/file assignment must not also translate the Slack instruction as a short post."""
+    from src.services.review_materials import source_links
+
     for msg in reversed(messages):
-        if float(msg["ts"]) <= since:
-            break
-        if msg.get("user") == auth["user_id"]:
-            break
-        if hit := _classify(msg, cid, auth):
-            text = _TAG.sub("", msg.get("text", ""))
+        if not _TRANSLATE.search(msg.get("text") or ""):
+            continue
+        hit = _classify(msg, cid, auth, source_links(msg))
+        return bool(hit and hit[0] in _MATERIAL)
+    return False
+
+
+def _inspect(desk, cid, root, auth, since):
+    from src.services.review_materials import source_links
+
+    events = []
+    for msg in desk.inbox.db.thread(cid, root):
+        t, user = msg["ts"], msg.get("user")
+        if not user or msg.get("bot_id"):
+            continue
+        mine = user == auth["user_id"]
+        recent = float(t) > since
+        links = source_links(msg) if not mine else {}
+        if not recent and not links:
+            continue
+        raw = msg.get("text") or ""
+        text = _TAG.sub("", raw).strip()
+        hit = _classify(msg, cid, auth, links) if recent else None
+        candidate = None
+        if hit:
             note = " ".join(re.sub(r"<https?://[^>]+>|https?://\S+", "〔链接〕", text).split())
-            return dict(cid=cid, ts=msg["ts"], stamp=signature(msg), kind=hit[0], title=hit[1],
-                        note=note[:280], direct=auth["user_id"] in _TAG.findall(msg.get("text", "")),
-                        root=ts, author=msg.get("username") or "")
-    return None
+            candidate = dict(cid=cid, ts=t, stamp=signature(msg), kind=hit[0], title=hit[1],
+                             note=note[:280], direct=auth["user_id"] in _TAG.findall(raw),
+                             root=root, author=msg.get("username") or
+                             getattr(desk.inbox, "_users", {}).get(user, {}).get("name") or
+                             ("" if cid.startswith("D") else user))
+        # Retain only the local hints needed to reconcile a task. No private file URLs.
+        answer = mine and re.search(r"[\w\u4e00-\u9fff]", re.sub(r":[\w+-]+:", "", text)) and not _PENDING.search(text)
+        cancelled = bool(_CANCEL.fullmatch(text))
+        if not (cid.startswith("D") or candidate or links or answer or cancelled):
+            continue
+        events.append(dict(root=root, ts=t, user=user, candidate=candidate, links=links,
+                           answer=bool(answer), cancel=cancelled, own=mine,
+                           text=text[:500] if links or (mine and cid.startswith("D")) else ""))
+    return events
 
 
-def _new(desk, allowed, since):
-    # Read only the revision index on idle polls. A changed root invalidates just that conversation.
-    auth = desk.inbox.auth()
-    versions = desk.inbox.db.recent_social_versions(allowed, since)
+def _new(desk, auth, versions, since):
+    # Unchanged roots only participate via their cached signals, including old roots with a new reply.
     cache = desk.followup_cache
     for key in set(cache) - versions.keys():
         del cache[key]
+    events = {}
     for (cid, root), rev in versions.items():
         key = cid, root
-        if digest([cid, root]) in desk.rows:
-            continue
-        stamp = auth["user_id"], since, rev
+        stamp = auth["user_id"], auth.get("user"), since, rev
         if key not in cache or cache[key][0] != stamp:
-            cache[key] = stamp, _detect(desk, cid, root, auth, since)
-        if cache[key][1]:
-            yield cache[key][1]
+            cache[key] = stamp, _inspect(desk, cid, root, auth, since)
+        events.setdefault(cid, []).extend(cache[key][1])
+    for batch in events.values():
+        batch.sort(key=lambda e: float(e["ts"]))
+    return events
+
+
+def _matches_subject(title, text):
+    names = set(re.findall(r"[a-z][a-z0-9-]{4,}", title.lower())) - {
+        "audio", "video", "article", "clips", "podcast", "slack", "channel", "subtitle", "chinese",
+    }
+    return bool(names.intersection(re.findall(r"[a-z][a-z0-9-]+", text.lower())))
+
+
+def _evidence(row, user, root, events):
+    """Threads match by root. A flat DM only answers the nearest request in the same exchange."""
+    c, t, kind = row["cid"], row["ts"], row["kind"]
+    flat = c.startswith("D") and t == root
+    field = _MATERIAL.get(kind)
+    material = {}
+    reason = ""
+    receipt = ""
+    interrupted = False
+    for event in events:
+        delta = float(event["ts"]) - float(t)
+        same = event["root"] == root
+        author = user == event["user"]
+        adjacent = flat and event["ts"] == event["root"] and -300 <= delta <= 48 * 3600
+        if delta > 0 and event["candidate"] and (same or adjacent):
+            # Don't attribute an answer to an earlier question.
+            if not field or event["candidate"]["kind"] == kind:
+                break
+        if field and event["links"].get(field):
+            related = delta >= 0 and _matches_subject(row["title"], event["text"])
+            if same or (author and (adjacent or related)):
+                material = dict(channel_id=c, thread_ts=event["root"], **{field: event["links"][field]})
+        if delta <= 0:
+            continue
+        if event["cancel"] and author and (same or adjacent):
+            reason, receipt = "withdrawn", event["ts"]
+            break
+        if kind not in ("channel", "dm"):
+            continue
+        if adjacent and not event["own"]:
+            interrupted = True
+        exact = flat and event["own"] and row.get("draft") and row["draft"].strip() == event["text"]
+        # A long gap, topic change or a mere acknowledgement is not evidence of an answer.
+        close_reply = adjacent and not interrupted and (delta <= 1800 or re.match(
+            r"^(?:yes|no|confirmed|correct|done|sure)\b|^(?:是的|不是|没问题|确认了)", event["text"], re.I))
+        if exact or (event["answer"] and (same or close_reply)):
+            reason, receipt = "reply", event["ts"]
+            break
+    return reason, receipt, material
+
+
+def _view(row, msg, root, events, changes, name):
+    c, t, kind = row["cid"], row["ts"], row["kind"]
+    target = dict(c=c) if c.startswith("D") and root == t else dict(tc=c, t=root)
+    key = digest([c, t, "followup"])
+    mark = changes.get(key, {})
+    reason, receipt, material = _evidence(row, msg.get("user"), root, events)
+    status = row.get("state", "open")
+    draft, note = row.get("draft", ""), row["note"]
+    if kind in _MATERIAL:
+        if material:
+            if status == "waiting":
+                note = "素材已到，" + ("可以开始做字幕。" if "字幕" in row["title"] else "请查看原始要求。")
+            status, draft = "open", ""
+        else:
+            status, draft = "waiting", draft or _ASK[kind]
+    if mark.get("stamp") == row["stamp"]:
+        if mark.get("done"):
+            reason = "manual"
+        elif mark.get("receipt") == receipt:
+            reason = ""
+    return {
+        "id": key, "kind": kind, "state": "done" if reason else status,
+        "version": digest([row, mark, receipt, material]), "resolvedBy": reason, "receipt": receipt,
+        "title": row["title"], "note": note, "draft": draft, "material": material or None,
+        "author": row.get("author") or name, "conversation": name, "postedAt": float(t),
+        "direct": row.get("direct", False), "url": "/slack?" + urlencode(target), "reviewId": row.get("reviewId", ""),
+    }
 
 
 def _read(path):
@@ -94,33 +225,70 @@ def _entries(desk, allowed):
             return {}
         changes = _read(folder / "states.json")
         result = {}
-        for row in [*_new(desk, allowed, config["since"]), *config["entries"]]:
+        auth = desk.inbox.auth()
+        versions = desk.inbox.db.recent_social_versions(allowed, config["since"])
+        # The curated anchors can predate the incremental index. Validate them independently.
+        anchors = {}
+        for row in config["entries"]:
+            c, t = row["cid"], row["ts"]
+            if c not in allowed:
+                continue
+            msg = desk.inbox.db.message(c, t)
+            if msg and (not msg.get("thread_ts") or desk.inbox.db.message(c, msg["thread_ts"])):
+                anchors[c, t] = signature(msg)
+        stamp = auth["user_id"], auth.get("user"), dict(allowed), versions, config, changes, anchors
+        if desk.followup_snapshot and desk.followup_snapshot[0] == stamp:
+            return desk.followup_snapshot[1]
+        events = _new(desk, auth, versions, config["since"])
+        detected = (e["candidate"] for batch in events.values() for e in batch if e["candidate"])
+        for row in [*detected, *config["entries"]]:
             c, t = row["cid"], row["ts"]
             if c not in allowed or row["kind"] not in _KINDS:
                 continue
             msg = desk.inbox.db.message(c, t)
             if not msg or signature(msg) != row["stamp"]:
                 continue
-            # Never trust a stored navigation URL or a client-supplied channel.
             root = msg.get("thread_ts") or t
             if root != t and not desk.inbox.db.message(c, root):
                 continue
-            target = dict(c=c) if c.startswith("D") and root == t else dict(tc=c, t=root)
-            key = digest([c, t, "followup"])
-            mark = changes.get(key, {})
-            status = "done" if mark.get("done") and mark.get("stamp") == row["stamp"] else row.get("state", "open")
-            result[key] = row, {
-                "id": key, "kind": row["kind"], "state": status, "version": digest([row, mark]),
-                "title": row["title"], "note": row["note"], "draft": row.get("draft", ""),
-                "author": row.get("author") or allowed[c], "conversation": allowed[c],
-                "postedAt": float(t), "direct": row.get("direct", False),
-                "url": "/slack?" + urlencode(target), "reviewId": row.get("reviewId", ""),
-            }
+            view = _view(row, msg, root, events.get(c, []), changes, allowed[c])
+            result[view["id"]] = row, view
+        desk.followup_snapshot = stamp, result
         return result
 
 
+def source(desk, allowed, key, version):
+    """Resolve the actual question and its image evidence only on a deliberate open."""
+    from src.services.review_materials import materials
+
+    row, item = _entries(desk, allowed)[key]
+    if item["kind"] not in ("dm", "channel") or item["state"] != "open":
+        raise KeyError(key)
+    c, t = row["cid"], row["ts"]
+    db = desk.inbox.db
+    msg = db.message(c, t)
+    if version != item["version"] or not msg or signature(msg) != row["stamp"]:
+        raise Conflict("原消息已更新，请重新打开")
+    root = msg.get("thread_ts") or t
+    inputs = [msg]
+    if root != t:
+        parent = db.message(c, root)
+        if parent:
+            inputs.insert(0, parent)
+    elif c.startswith("D"):
+        prior = db.previous_message(c, t, seconds=30)
+        if (prior and prior.get("user") == msg.get("user") and not prior.get("thread_ts")
+                and not (prior.get("text") or "").strip() and prior.get("files")):
+            inputs.insert(0, prior)
+    messages = [desk.inbox.normalize_message(c, m) for m in inputs]
+    selected = {"ts": root, "social": {"parts": [m["ts"] for m in inputs]}}
+    pack = materials(selected, messages)
+    return {"text": messages[-1].get("text", "")[:1200], "images": [f["id"] for f in pack["files"]][:6]}
+
+
 def items(desk, allowed):
-    return sorted((v for _, v in _entries(desk, allowed).values()), key=lambda item: -item["postedAt"])
+    return sorted((v for _, v in _entries(desk, allowed).values()),
+                  key=lambda item: (not item["direct"], -item["postedAt"]))
 
 
 def mark(desk, allowed, key, version, done):
@@ -132,7 +300,7 @@ def mark(desk, allowed, key, version, done):
             raise Conflict("跟进状态已变化，请刷新后再试")
         folder = desk.path / "followups"
         states = _read(folder / "states.json")
-        changes = dict(stamp=source["stamp"], done=done, count=states.get(key, {}).get("count", 0) + 1)
+        changes = dict(stamp=source["stamp"], done=done, receipt=item["receipt"], count=states.get(key, {}).get("count", 0) + 1)
         states[key] = changes
         write_json_atomic(folder / "states.json", states, indent=None)
-        return dict(item, state="done" if done else source.get("state", "open"), version=digest([source, changes]))
+        return _entries(desk, allowed)[key][1]

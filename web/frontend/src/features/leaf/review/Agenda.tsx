@@ -52,6 +52,7 @@ import {
 } from './taskGroups';
 import { displayTime, type Followup, type ReviewBoard, type ReviewSummary as Task } from './api';
 import { WorkTypes, FollowupRow } from './WorkTypes';
+import { QuickReview, type QuickActions } from './QuickReview';
 
 const typeIcons: Record<string, LucideIcon> = {
   图文帖: Image, 文字帖: FileText, 长文翻译: Newspaper, 转发配文: Repeat2, 回复文案: MessagesSquare,
@@ -85,10 +86,38 @@ type Props = {
   active: boolean;
   open: (item: Task, batch?: ReviewBatch) => void;
   scope: () => void;
+  actions: QuickActions;
 };
 type Filter = Group | 'all' | 'mine' | 'history';
-function Row({ task: t, open, asset }: { task: Task; open: (task: Task) => void; asset?: Followup }) {
-  const [expanded, toggle] = useState(false);
+
+function RecordLinks({ count, select }: { count: (key: Group) => number; select: (key: Group) => void }) {
+  return (['working', 'done', 'ignored'] as const).map(key => {
+    const Icon = icons[key];
+    const n = count(key);
+    if (!n) return null;
+    return (
+      <button className="wk-record" key={key} onClick={() => select(key)}>
+        <Icon aria-hidden /><span>{titles[key]}</span><b>{n}</b>
+      </button>
+    );
+  });
+}
+
+function Row({ task: t, open, asset, quick }: {
+  task: Task; open: (task: Task) => void; asset?: Followup;
+  quick?: { actions: QuickActions; active: boolean; toggle: () => void };
+}) {
+  const [details, toggle] = useState(false);
+  const expanded = quick ? quick.active : details;
+  const row = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    if (!quick?.active || !row.current) return;
+    const top = row.current.getBoundingClientRect().top;
+    const list = row.current.closest('.ag-list')?.getBoundingClientRect();
+    if (list && (top < list.top || top > list.top + list.height * 0.32)) {
+      row.current.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+    }
+  }, [quick?.active]);
   const group = groupOf(t);
   const work = workFor(t);
   const TypeIcon = typeIcons[taskType(t)] ?? FileText;
@@ -103,9 +132,10 @@ function Row({ task: t, open, asset }: { task: Task; open: (task: Task) => void;
   ).filter((note) => note && note !== prompt);
   const when = t.state === 'done' ? t.copied_at : t.postedAt;
   return (
-    <li data-task={t.id} className="ag-task" data-expanded={expanded} data-group={group}>
+    <li ref={row} data-task={t.id} className="ag-task" data-expanded={expanded} data-group={group} data-quick={!!quick}>
       <div className="ag-entry">
-        <button className="ag-open" onClick={() => open(t)}>
+        <button className="ag-open" onClick={() => quick ? quick.toggle() : open(t)}
+          aria-expanded={quick ? expanded : undefined} disabled={quick?.actions.busy}>
           <span className="ag-job" data-family={work.family}>
             <span className="ag-symbol"><TypeIcon aria-hidden /></span>
             <span>
@@ -152,11 +182,15 @@ function Row({ task: t, open, asset }: { task: Task; open: (task: Task) => void;
             </time>
           </span>
           <span className="ag-link">
-            {actionLabel(t)}
-            <ArrowRight />
+            {quick ? <>{expanded ? '收起' : '看全文'}<ChevronDown /></> : <>{actionLabel(t)}<ArrowRight /></>}
           </span>
         </button>
-        <button
+        {quick ? (
+          <button type="button" className="ag-more qv-open" onClick={() => open(t)} disabled={quick.actions.busy}
+            aria-label={'精修 · ' + t.title} title="进入审稿页，查看原文、改稿和润色记录">
+            精修
+          </button>
+        ) : <button
           className="ag-more"
           aria-expanded={expanded}
           title={expanded ? '收起详情' : '展开详情'}
@@ -164,7 +198,7 @@ function Row({ task: t, open, asset }: { task: Task; open: (task: Task) => void;
           onClick={() => toggle(!expanded)}
         >
           <ChevronDown />
-        </button>
+        </button>}
       </div>
       {asset?.url.startsWith('/slack?') && (
         <div className="ag-attachment wk-asset">
@@ -180,7 +214,8 @@ function Row({ task: t, open, asset }: { task: Task; open: (task: Task) => void;
           )}
         </div>
       )}
-      {expanded && (
+      {quick?.active && <QuickReview task={t} actions={quick.actions} open={() => open(t)} />}
+      {!quick && expanded && (
         <div className="ag-extra">
           <div>
             <b>任务来源</b>
@@ -216,7 +251,8 @@ function Row({ task: t, open, asset }: { task: Task; open: (task: Task) => void;
   );
 }
 
-export function Agenda({ tasks, board, active, open, scope }: Props) {
+export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
+  const [preview, setPreview] = useState('');
   const [category, setCategory] = useState<Filter>('mine');
   const [kind, setKind] = useState<WorkFilter>('any');
   const [query, setQuery] = useState('');
@@ -279,13 +315,20 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
   const amount = matched.length + noteMatches.length + Number(!!monthly && monthDue && forWork('report'));
   const mentions = mentioned.filter(t => forWork(kindOf(t))).length +
     current.filter(t => t.direct && forWork(t.kind) && t.state === 'open').length;
-  const renderRow = (t: Task) => <Row key={t.id} task={t} open={enter}
-    asset={board.followups?.find(r => r.kind === 'asset' && r.reviewId === t.id)} />;
+  function renderRow(t: Task) {
+    const token = t.id + ':' + t.version;
+    return <Row key={t.id} task={t} open={enter}
+      quick={workView && groupOf(t) === 'ready' ? {
+        actions, active: preview === token, toggle: () => setPreview(preview === token ? '' : token),
+      } : undefined}
+      asset={board.followups?.find(r => r.kind === 'asset' && r.reviewId === t.id)} />;
+  }
   const finals = matched.filter(t => groupOf(t) === 'ready');
   const start = finals[0] ?? matched.find(actionable);
   const resetScroll = () => {
     if (scroller.current) scroller.current.scrollTop = 0;
     lastTask.current = '';
+    setPreview('');
   };
   function applyFilters(text: string) {
     setKind('any');
@@ -352,12 +395,12 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
                 <optgroup label="进度与记录">{groups.slice(3).map(statusOption)}</optgroup>
               </select>
             </div>
-            {(filter === 'history' || (history.length > 0 && filter === 'mine')) && (
+            {((filter !== 'mine' && !query) || (history.length > 0 && filter === 'mine')) && (
               <button className="ag-history" onClick={() => {
                 setType('');
-                select(filter === 'history' ? 'mine' : 'history');
+                select(filter === 'mine' ? 'history' : 'mine');
               }}>
-                {filter === 'history' ? '返回待办' : <>历史稿件 {history.length}</>}
+                {filter === 'mine' ? <>历史稿件 {history.length}</> : '返回待办'}
               </button>
             )}
             {retry > 0 && filter === 'mine' && (
@@ -372,7 +415,8 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
               <input
                 value={query}
                 aria-label="搜索全部任务"
-                placeholder="搜索任务"
+                placeholder="搜索任务   /"
+                aria-keyshortcuts="/"
                 onChange={(e) => applyFilters(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape' && query) applyFilters('');
@@ -431,6 +475,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
           {workView ? (
             <WorkTypes tasks={results} followups={notes} value={kind}
               monthLink={monthLink} monthly={monthly}
+              records={<RecordLinks count={count} select={select} />}
               start={rows => enter(rows[0], true, rows)}
               change={k => {
                 setKind(k);

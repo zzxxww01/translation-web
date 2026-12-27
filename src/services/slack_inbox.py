@@ -666,6 +666,8 @@ class SlackInbox:
         self._users: Dict[str, Dict[str, Any]] = {}
         self._conv_info: Dict[str, Dict[str, Any]] = {}
         self._files: Dict[str, Dict[str, str]] = {}
+        # Bounded lock stripes keep previews, prefetch and archive reads from writing the same file.
+        self._file_locks = tuple(threading.Lock() for _ in range(64))
         self._load_user_cache()
         # 消息的本地副本；同步时只向 Slack 要本地没有的
         self.db = SlackStore(self.cache_dir / "slack.db", now=now)
@@ -1531,6 +1533,10 @@ class SlackInbox:
     def file(self, file_id: str) -> Tuple[Path, str, str]:
         if not FILE_ID_RE.match(file_id or ""):
             raise SlackInboxError("BAD_FILE", "文件 ID 格式不对", 400)
+        with self._file_locks[hash(file_id) % len(self._file_locks)]:
+            return self._cached_file(file_id)
+
+    def _cached_file(self, file_id: str) -> Tuple[Path, str, str]:
         meta = self._files.get(file_id)
         files_dir = self.cache_dir / "files"
         meta_path = files_dir / f"{file_id}.json"

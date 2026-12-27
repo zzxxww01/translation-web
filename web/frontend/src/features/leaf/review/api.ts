@@ -73,6 +73,10 @@ export const displayTime = (at: number) =>
     : '';
 
 export interface ReviewItem extends ReviewSummary {
+  materials?: {
+    quote: string;
+    files: { id: string; kind: 'image' | 'video' | 'audio'; name: string; size: number }[];
+  };
   beforeProof?: Draft | null;
   source: string;
   body: string;
@@ -105,6 +109,13 @@ export interface Followup {
   direct?: boolean;
   url: string;
   reviewId?: string;
+  resolvedBy?: 'manual' | 'reply' | 'withdrawn' | '';
+  material?: {
+    channel_id: string;
+    thread_ts: string;
+    articles?: import('@/features/slack/inbox/articleLinks').ArticleLink[];
+    media?: import('@/features/slack/inbox/mediaLinks').MediaLink[];
+  } | null;
 }
 
 export interface ReviewBoard {
@@ -145,6 +156,7 @@ export type ReviewOp =
 export type Draft = Pick<ReviewItem, 'title' | 'body'>;
 const path = (id: string) => '/review/' + encodeURIComponent(id);
 export const boardKey = ['review-board'];
+export const detailKey = (id: string, version: string) => ['review-detail', id, version];
 export function markFollowup(item: Followup) {
   return apiClient.post<Followup>(
     '/review/followups/' + encodeURIComponent(item.id),
@@ -199,6 +211,32 @@ export function canCopyDraft(item: ReviewItem) {
   );
 }
 
+export async function writeValidated(
+  text: string,
+  validate: Promise<unknown>,
+  clipboard: Pick<Clipboard, 'writeText'> & Partial<Pick<Clipboard, 'write'>> = navigator.clipboard,
+) {
+  // WebKit requires write() in the original click, but accepts a promise for the data.
+  if (clipboard?.write && typeof ClipboardItem !== 'undefined') {
+    const content = validate.then(() => new Blob([text], { type: 'text/plain' }));
+    void content.catch(() => {}); // Some browsers reject write before consuming the blob.
+    try {
+      await clipboard.write([new ClipboardItem({ 'text/plain': content })]);
+    } catch {
+      await validate;
+      throw new CopyFailure(text);
+    }
+    await validate;
+  } else {
+    await validate;
+    try {
+      await clipboard.writeText(text);
+    } catch {
+      throw new CopyFailure(text);
+    }
+  }
+}
+
 /** Re-read before touching the clipboard. The POST checks the same token again. */
 export async function confirmCopy(
   item: ReviewItem,
@@ -219,25 +257,7 @@ export async function confirmCopy(
     return latest;
   });
 
-  // WebKit requires write() in the original click, but accepts a promise for the data.
-  if (clipboard?.write && typeof ClipboardItem !== 'undefined') {
-    const content = validate.then(() => new Blob([text], { type: 'text/plain' }));
-    void content.catch(() => {}); // Some browsers reject write before consuming the blob.
-    try {
-      await clipboard.write([new ClipboardItem({ 'text/plain': content })]);
-    } catch {
-      await validate;
-      throw new CopyFailure(text);
-    }
-    await validate;
-  } else {
-    await validate;
-    try {
-      await clipboard.writeText(text);
-    } catch {
-      throw new CopyFailure(text);
-    }
-  }
+  await writeValidated(text, validate, clipboard);
   if (format === 'title' || item.state === 'done') return item;
   try {
     return await updateItem(item, 'copy');

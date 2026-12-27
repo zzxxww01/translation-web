@@ -416,6 +416,33 @@ def test_missing_credentials(tmp_path):
     assert exc.value.code == "CREDENTIALS_MISSING"
 
 
+def test_same_file_prefetch_preview_and_archive_share_one_download(inbox, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from time import sleep
+
+    fid = inbox._register_file({"id": "F000000099", "url_private": "https://files.slack.com/item",
+                                "name": "source.png", "mimetype": "image/png"})
+    calls = []
+    start = Barrier(4)
+
+    def download(url):
+        calls.append(url)
+        sleep(0.08)
+        return b"image", "image/png"
+
+    def load():
+        start.wait(timeout=5)
+        path, mime, _ = inbox.file(fid)
+        return path.read_bytes(), mime
+
+    monkeypatch.setattr(inbox.client(), "download", download)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = [pool.submit(load) for _ in range(4)]
+        assert all(r.result(timeout=5) == (b"image", "image/png") for r in results)
+    assert calls == ["https://files.slack.com/item"]
+
+
 def test_file_route_only_inlines_safe_images(inbox, monkeypatch):
     monkeypatch.setattr(slack_inbox_router, "get_slack_inbox", lambda: inbox)
     app = FastAPI()
