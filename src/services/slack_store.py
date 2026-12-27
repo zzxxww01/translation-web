@@ -160,6 +160,48 @@ class SlackStore:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.executescript(SCHEMA)
+        self._social_watch = (frozenset(), None)
+
+    def watch_social(self, channels, notify):
+        """Notify the running review worker after a material local commit, even with no clients."""
+        self._social_watch = (frozenset(channels), notify)
+
+    def watching(self, cid):
+        return cid in self._social_watch[0]
+
+    def _notify_social(self, cid):
+        channels, callback = self._social_watch
+        if callback is not None and cid in channels:
+            with self._lock:
+                dirty = self._db.execute(
+                    "SELECT 1 FROM social_topics INDEXED BY social_dirty WHERE cid=? AND checked!=rev LIMIT 1",
+                    (cid,),
+                ).fetchone()
+            if dirty:
+                callback()
+
+    def recent_social_gaps(self, cid, since, limit):
+        """Recent conversation roots with a new reply signature, independent of subscriptions."""
+        if limit <= 0 or not self.watching(cid):
+            return []
+        with self._lock:
+            candidates = self._db.execute(
+                """SELECT thread_ts,signature FROM slack_backfill
+                   WHERE channel_id=? AND thread_ts!='' AND complete=0 AND touched=0 AND due=0
+                   AND cursor='' AND started=0 AND CAST(thread_ts AS REAL)>=?
+                   ORDER BY thread_ts DESC LIMIT 50""", (cid, since))
+            return [(t,sig) for t,sig in candidates if not self._covered(cid,t,sig)][:limit]
+
+    def finish_social_gap(self, cid, root, signature, now):
+        """Only a complete fresh read may retire the same pending history job."""
+        with self._lock:
+            if not self._covered(cid, root, signature, now):
+                return
+            self._db.execute(
+                """UPDATE slack_backfill SET complete=1, touched=?, due=?, attempts=0, error=''
+                   WHERE channel_id=? AND thread_ts=? AND signature=? AND complete=0
+                   AND touched=0 AND due=0 AND started=0 AND cursor=''""",
+                (now, now + 30 * 86400, cid, root, signature))
 
     def social_changes(self, cid, limit=256, *, mode="social"):
         """Initialize from the entire local history once. Normal polling reads the dirty index only."""
@@ -291,6 +333,7 @@ class SlackStore:
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
+        self._notify_social(channel_id)
         return len(rows)
 
     def _upsert_rows(self, rows: list, roots: list) -> None:
@@ -323,6 +366,7 @@ class SlackStore:
                    WHERE channel_id=? AND ts=? AND in_history=1""",
                 [(channel_id, ts) for ts in stamps],
             )
+        self._notify_social(channel_id)
 
     def mark_deleted(self, channel_id: str, ts_list: Iterable[str]) -> int:
         ts_list = list(ts_list)
@@ -333,7 +377,8 @@ class SlackStore:
                 "UPDATE messages SET deleted = 1, updated_at = ? WHERE channel_id = ? AND ts = ?",
                 [(self._now(), channel_id, ts) for ts in ts_list],
             )
-            return cur.rowcount
+        self._notify_social(channel_id)
+        return cur.rowcount
 
     def history(self, channel_id: str, before: Optional[str] = None, limit: Optional[int] = 50) -> List[Dict[str, Any]]:
         """主消息流，新→旧；before 不含本身。limit=None 表示本地有多少给多少。"""
@@ -687,6 +732,7 @@ class SlackStore:
                      AND EXISTS (SELECT 1 FROM slack_backfill WHERE channel_id=? AND thread_ts=? AND signature=?)""",
                 (now, channel, thread, thread, job["started"], channel, thread, job["signature"]),
             )
+        self._notify_social(channel)
         self.set_thread_state(channel, thread, newest_ts=edge, fetched_at=now, full_at=now)
         return True
 

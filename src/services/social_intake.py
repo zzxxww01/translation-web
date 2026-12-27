@@ -72,6 +72,16 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:24]
 
 
+def transient(exc):
+    from src.llm.errors import LLMCapacityError, LLMTransportError
+
+    return isinstance(exc, (TimeoutError, ConnectionError, LLMCapacityError, LLMTransportError))
+
+
+def backoff(attempt, base=60):
+    return min(3600, base * 2 ** min(attempt - 1, 7))
+
+
 def files(m):
     data = list(m.get("files") or [])
     for a in m.get("attachments") or []:
@@ -133,11 +143,18 @@ def match_image(text, candidates):
     return None
 
 
+def incomplete(raw):
+    latest = raw[0].get("latest_reply")
+    return (raw[0].get("reply_count") or 0) > len(raw) - 1 or bool(
+        latest and not any(m["ts"] == latest for m in raw[1:])
+    )
+
+
 def evaluate(raw, me, policy):
     """An assignment can predate its assets. An image from the owner is a preview, never delivery."""
     if not raw or raw[0].get("thread_ts") not in (None, "", raw[0]["ts"]):
         return {"state": "missing"}
-    if (raw[0].get("reply_count") or 0) > len(raw) - 1:
+    if incomplete(raw):
         return {"state": "gap"}
     ops = set(policy.get("publishers", ()))
     signals, texts, parts, assets, refs = [], [], [], [], []

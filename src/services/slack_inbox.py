@@ -1069,7 +1069,10 @@ class SlackInbox:
                         self.db.upsert(channel_id, new, in_history=True)
                         newest = max([str(m["ts"]) for m in new if m.get("ts")] + [state["newest_ts"]], key=float)
                         self.db.set_conv_state(channel_id, newest_ts=newest)
-                if now - state["refreshed_at"] > REFRESH_EVERY_S:
+                # Replies do not necessarily advance client.counts or mark a followed thread unread.
+                # The watched channels get one recent history window per background interval.
+                refresh = SYNC_INTERVAL_S if self.db.watching(channel_id) else REFRESH_EVERY_S
+                if now - state["refreshed_at"] >= refresh:
                     self._refresh_window(channel_id, now)
             self._cache.put(("fresh", channel_id), True)
         self._prefetch_images(new)
@@ -1499,9 +1502,26 @@ class SlackInbox:
         convs = self.conversations()
         for conv in convs:
             new += self.sync_conversation(conv["id"], conv["latest_ts"])
+        # Bound the immediate path. Older, rate-limited or paginated threads stay with backfill.
+        budget = 3
+        since = self._now() - REFRESH_WINDOW_DAYS * 86400
+        for conv in convs:
+            cid = conv["id"]
+            for root, signature in self.db.recent_social_gaps(cid, since, budget):
+                started = self._now()
+                self.sync_thread(cid, root, force=True)
+                budget -= 1
+                if self.db.thread_state(cid, root)["full_at"] >= started:
+                    self.db.finish_social_gap(cid, root, signature, started)
         for t in self.threads()["threads"]:
+            cid, root = t["channel_id"], t["thread_ts"]
+            recent = t.get("latest_reply")
             if t["has_unreads"]:
-                self.sync_thread(t["channel_id"], t["thread_ts"])
+                self.sync_thread(cid, root)
+            elif (budget and self.db.watching(cid) and recent and float(recent) >= since
+                  and not self.db.message(cid, recent)):
+                self.sync_thread(cid, root)
+                budget -= 1
         self._last_sync = self._now()
         if self._now() - self._last_prune > 3600:
             self._last_prune = self._now()
