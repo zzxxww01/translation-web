@@ -17,6 +17,7 @@ from src.services import (
     review_actions,
     social_archive,
     social_editor,
+    social_evidence,
     social_intake as gate,
     social_reports,
 )
@@ -33,7 +34,7 @@ def read(path):
 
 
 def screen_text(inbox, folder, c, raw, fid):
-    """OCR only images attached to an actual repost request. No arbitrary URLs from messages."""
+    """Read authenticated Slack attachments for repost requests and the owner's distribution screenshots."""
     msg = next(m for m in raw if any(f["id"] == fid for f in gate.files(m)))
     key = gate.digest([c, fid, [(f.get("updated"), f.get("size")) for f in gate.files(msg)]])
     cache = folder / "ocr" / (key + ".json")
@@ -494,8 +495,11 @@ def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
         profile = profiles.get(c, {})
         sources = (set(profile.get("channels", ())) & allowed.keys()) - channels
         desk.referrals.update(sources)
+        policy = ages.get(c, {})
+        continuous = bool(policy.get("since"))
+        rules_for_scan = dict(config, continuous=True) if continuous else config
         for source in sources:
-            sync_referrals(desk.inbox, folder, source, c, me, config, profile["since"])
+            sync_referrals(desk.inbox, folder, source, c, me, rules_for_scan, profile["since"])
         if profile.get("reviewed"):
             db.seed_topics(c, {profile["batch"]: list(profile["reviewed"])})
         for t, rev in db.social_changes(c, limit=-1, mode="social:" + gate.digest([me, config])):
@@ -503,11 +507,18 @@ def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
                 db.social_checked(c, t, rev, {"state": "missing"})
                 continue
             try:
-                result = inspect(desk.inbox, folder, c, t, me, config, profile)
+                result = inspect(desk.inbox, folder, c, t, me, rules_for_scan, profile)
                 db.social_checked(c, t, rev, result)
             except Exception as exc:
                 log.warning("Social evidence unavailable (%s)", type(exc).__name__)
-        retention = (ages.get(c), reports, jobs, now)
+        monitor = None
+        if continuous:
+            public = {c} | sources
+            scope = public | (set(policy.get("reports", [])) & allowed.keys())
+            monitor = social_evidence.refresh(
+                desk.inbox, folder, c, public, scope, me, config, policy, now, screen_text, desk.signal_cache
+            )
+        retention = (policy, reports, jobs, now, monitor)
         reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive, retention)
         for source in sources:
             reconcile(desk, allowed, source, (), folder, skipped, busy, mentions, False, retention)
@@ -515,7 +526,7 @@ def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
 
 
 def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive, retention):
-    policy, reports, jobs, now = retention
+    policy, reports, jobs, now, monitor = retention
     db = desk.inbox.db
     selected = dict(approved(db, c, sources))
     with desk.lock:
@@ -553,12 +564,18 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
             old.get("state") == "done" and item.get("request", 0) <= (old.get("copied_at") or 0)
         ):
             continue
-        verdict = social_archive.consider(jobs, folder, c, t, item, old, policy, reports, now)
+        verdict = social_archive.consider(
+            jobs, folder, c, t, item, old, policy, reports, now, monitor=monitor
+        )
         if verdict:
             if verdict["action"] != "keep":
                 _park(desk, key, verdict["reason"])
                 continue
-            item = dict(item, backfill=True, historyRank=verdict["rank"], why=verdict["reason"])
+            if monitor:
+                item = dict(item, priority=verdict["rank"], validUntil=verdict["until"],
+                            why=verdict["reason"], backfill=bool(item.get("backfill")))
+            else:
+                item = dict(item, backfill=True, historyRank=verdict["rank"], why=verdict["reason"])
         elif item.get("backfill") and policy:
             item = dict(item, backfill=False)
         _admit(desk, allowed, c, t, item, folder, doc)

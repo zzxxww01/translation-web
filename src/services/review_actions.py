@@ -31,7 +31,7 @@ def priority(row, now):
         return 4, -row["updated"]
     if now - 3600 < row["due"] <= now + 86400:
         return 1, row["due"]
-    return 2 if row["direct"] else 3, -row["updated"]
+    return 2 if row["direct"] else 3, -row.get("priority", 0), -row["updated"]
 
 
 def deadline(doc):

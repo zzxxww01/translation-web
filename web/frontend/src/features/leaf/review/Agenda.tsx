@@ -101,6 +101,13 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
             <span className="ag-meta">
               {t.priorityLabel && actionable(t) ? <b>{t.priorityLabel}</b> : t.direct && !t.backfill && <b>@我</b>}
               {t.platform && <span>{t.platform}</span>}
+              {t.validUntil && actionable(t) && (
+                <span title="按北京时间，过期后自动收起，原稿仍可查阅">
+                  建议最晚 {new Date(t.validUntil * 1000 - 1000).toLocaleDateString('zh-CN', {
+                    timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric',
+                  })}
+                </span>
+              )}
               {t.topic && <span>{t.topic}</span>}
               {showType && <span>{taskType(t)}</span>}
               {(t.who || t.channel) && (

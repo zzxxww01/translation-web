@@ -67,7 +67,12 @@ def _summary(r):
         "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
     }
     if s := r.get("social"):
-        if s.get("historyRank") and not r.get("blocked"):
+        if s.get("priority") and not r.get("blocked"):
+            remaining = s["validUntil"] - time.time()
+            score = min(100, s["priority"] + (5 if remaining <= 86400 else 0))
+            label = "即将到期" if remaining <= 86400 else "点名优先" if s.get("direct") else "优先审核" if score >= 90 else "推荐"
+            summary.update(priority=score, validUntil=s["validUntil"], priorityLabel=label)
+        elif s.get("historyRank") and not r.get("blocked"):
             rank = s["historyRank"]
             summary.update(historyPriority=rank, priorityLabel="优先补发" if rank >= 90 else "推荐补发" if rank >= 80 else "备选")
         origin = [s.get("viaCid",r["cid"]),s["via"]] if s.get("via") else s.get("origin")
@@ -105,6 +110,7 @@ class Desk:
         self._task_types = {}
         self.social_channels = set()
         self.history_jobs = {}
+        self.signal_cache = {}
         self.referrals = set()
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
         for file in path.glob("*.json"):

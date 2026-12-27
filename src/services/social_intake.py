@@ -176,6 +176,9 @@ def evaluate(raw, me, policy):
         txt = plain(body)
         fs = files(m)
         if user == me:
+            # The continuous reviewer correlates screenshots by their content and platform.
+            if policy.get("continuous"):
+                continue
             if any(
                 (f.get("mimetype") or "").startswith("image/")
                 or f.get("filetype") in ("jpg", "png", "jpeg")
@@ -271,7 +274,7 @@ def evaluate(raw, me, policy):
                 or bool(re.search(r"\b(?:nda|embargo|hold until|not before)\b", txt, re.I))
             )
         if (
-            (
+            not policy.get("continuous") and (
                 publisher
                 and RECEIPT.search(body)
                 or any(
