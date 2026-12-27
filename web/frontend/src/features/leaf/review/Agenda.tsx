@@ -78,7 +78,7 @@ type Props = {
   open: (item: Task, batch?: ReviewBatch) => void;
   scope: () => void;
 };
-type Filter = Group | 'all' | 'mine';
+type Filter = Group | 'all' | 'mine' | 'history';
 function Row({ task: t, showType, open }: { task: Task; showType: boolean; open: (task: Task) => void }) {
   const [expanded, toggle] = useState(false);
   const group = groupOf(t);
@@ -101,6 +101,7 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
             <span className="ag-meta">
               {t.priorityLabel && actionable(t) ? <b>{t.priorityLabel}</b> : t.direct && !t.backfill && <b>@我</b>}
               {t.platform && <span>{t.platform}</span>}
+              {!!t.missingFiles && <span>Slack 有 {t.missingFiles} 个附件不可用</span>}
               {t.validUntil && actionable(t) && (
                 <span title="按北京时间，过期后自动收起，原稿仍可查阅">
                   建议最晚 {new Date(t.validUntil * 1000 - 1000).toLocaleDateString('zh-CN', {
@@ -214,10 +215,13 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
   // Stage counts follow the chosen type. Type counts follow the current stage and search.
   const inType = (t: Task) => !selectedType || taskType(t) === selectedType || t.topic === selectedType;
   const inScope = tasks.filter(inType);
-  const mine = inScope.filter(actionable);
+  const isHistory = (t: Task) => !!t.historyOnly && actionable(t);
+  const mine = inScope.filter(t => actionable(t) && !t.historyOnly);
+  const history = tasks.filter(isHistory);
   const count = (key: Group) => inScope.filter((t) => groupOf(t) === key).length;
   const candidates = tasks.filter(t =>
-    (filter === 'all' || (filter === 'mine' ? actionable(t) : groupOf(t) === filter)) && matches(t, query),
+    (filter === 'all' || (filter === 'mine' ? actionable(t) && !t.historyOnly
+      : filter === 'history' ? isHistory(t) : groupOf(t) === filter)) && matches(t, query),
   );
   const available = direct ? candidates.filter(t => t.direct) : candidates;
   const typeGroups = byType(available);
@@ -262,7 +266,8 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
     open(t, narrowed ? { ids: new Set(batch.map(row => row.id)), type: selectedType, finalsOnly } : undefined);
   }
 
-  const heading = filter === 'all' ? '全部任务' : filter === 'mine' ? '我的待办' : titles[filter];
+  const heading = filter === 'all' ? '全部任务' : filter === 'mine' ? '我的待办'
+    : filter === 'history' ? '历史稿件' : titles[filter];
   const emptyInbox = filter === 'mine' && !direct && !mine.length;
   const retry = count('retry');
   const statusOption = (key: Group) => (
@@ -279,11 +284,20 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
               <ChevronDown aria-hidden />
               <select aria-label="切换任务分类" value={filter} onChange={e => select(e.target.value as Filter)}>
                 <option value="mine">我的待办 · {mine.length}</option>
+                {history.length > 0 && <option value="history">历史稿件 · {history.filter(inType).length}</option>}
                 <option value="all">全部任务 · {inScope.length}</option>
                 <optgroup label="需要我处理">{groups.slice(0, 3).map(statusOption)}</optgroup>
                 <optgroup label="进度与记录">{groups.slice(3).map(statusOption)}</optgroup>
               </select>
             </div>
+            {(filter === 'history' || (history.length > 0 && filter === 'mine')) && (
+              <button className="ag-history" onClick={() => {
+                setType('');
+                select(filter === 'history' ? 'mine' : 'history');
+              }}>
+                {filter === 'history' ? '返回待办' : <>历史稿件 {history.length}</>}
+              </button>
+            )}
             {retry > 0 && filter === 'mine' && (
               <button className="ag-retry" onClick={() => select('retry')}>
                 <CircleAlert />处理异常 {retry}
@@ -409,7 +423,8 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
                 </div>
                 {!folded && (grouped ? (
                   Array.from(reviewLanes(list), ([type, rows]) => {
-                    const TypeIcon = editorial ? (type === '点名优先' ? AtSign : type === '历史补稿' ? Archive : Sparkles) : typeIcons[type] ?? FileText;
+                    const TypeIcon = editorial ? (type === '点名优先' || type === '提到我' ? AtSign
+                      : type === '历史补稿' ? Archive : type === 'Slack 帖子' ? FileText : Sparkles) : typeIcons[type] ?? FileText;
                     return (
                       <div key={type} className="ag-subgroup">
                         <h3>

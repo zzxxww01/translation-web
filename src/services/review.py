@@ -67,7 +67,10 @@ def _summary(r):
         "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
     }
     if s := r.get("social"):
-        if s.get("priority") and not r.get("blocked"):
+        if s.get("completeOnly"):
+            summary.update(completeOnly=True, historyOnly=bool(s.get("historyOnly")), shelved=bool(r.get("shelved")),
+                           missingFiles=s.get("missingFiles", 0), excerpt=" ".join(r["body"].split())[:112])
+        elif s.get("priority") and not r.get("blocked"):
             remaining = s["validUntil"] - time.time()
             score = min(100, s["priority"] + (5 if remaining <= 86400 else 0))
             label = "即将到期" if remaining <= 86400 else "点名优先" if s.get("direct") else "优先审核" if score >= 90 else "推荐"
@@ -101,8 +104,9 @@ def _brief(doc, messages):
 
 
 class Desk:
-    def __init__(self, path, inbox, drafts, ws, guard=None, *, automatic_proof=False):
+    def __init__(self, path, inbox, drafts, ws, guard=None, *, automatic_proof=False, complete_only=False):
         self.automatic_proof = automatic_proof
+        self.complete_only = complete_only
         self.path, self.inbox, self.drafts, self.ws = path, inbox, drafts, ws
         self.guard = guard
         self.lock = RLock()
@@ -352,6 +356,8 @@ class Desk:
             return self._save(r, **changes)
         _require(not r.get("revising") and not r.get("revision"))
         if op == "ignore":
+            if state == "ready" and r.get("social", {}).get("completeOnly") and not r["blocked"]:
+                return self._save(r, state="ignored", reason="暂不发", shelved=True)
             return self._save(r, **proof_state.RESET, state="ignored", reason="已收起")
         if op == "edit":
             body = cmd.get("body", r["body"]).strip()
@@ -375,6 +381,9 @@ class Desk:
                               suggestion="", progress="已核对")
         if op == "retry":
             _require(state == "ignored" or state == "check" and (r["failed"] or not r["body"]))
+            if state == "ignored" and r.get("shelved"):
+                _require(social_feed.latest(self.inbox.db, r))
+                return self._save(r, state="ready", reason="已恢复原稿", shelved=False)
             return self._save(r, **actions.EDIT_DEFAULTS, **proof_state.RESET, state="working", attempts=0, failed=False, retry_at=0,
                               reason="重新制作译稿", progress="排队中", warnings=[])
         if op in ("adopt", "restore"):

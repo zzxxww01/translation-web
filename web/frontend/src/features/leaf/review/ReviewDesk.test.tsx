@@ -700,6 +700,29 @@ it('keeps a reversible proof history and omits obsolete editor warnings from the
   expect(writeText).not.toHaveBeenCalled();
 });
 
+it('keeps complete archived copy accessible without mixing it into the current review', async () => {
+  items = items.map((row, i) => ({
+    ...row,
+    completeOnly: true,
+    historyOnly: i === 1,
+    selection: 'Slack 讨论已同步，原稿齐全',
+    excerpt: '终稿正文节选',
+  }));
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(visibleIds()).toEqual(['a']);
+  expect(container.textContent).toContain('终稿正文节选');
+  await renderUpdates(() => btn('历史稿件').click());
+  expect(visibleIds()).toEqual(['b']);
+  await renderUpdates(() => btn('返回待办').click());
+  await openTask('标题 a', '暂不发');
+  await renderUpdates(() => btn('暂不发').click());
+  expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
+    '/review/a', { op: 'ignore', version: '1' }, expect.anything(),
+  );
+  expect(writeText).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain('标题 b');
+});
+
 it.each([
   ['从待办收起', 'ignore'],
   ['保留稿件，进入审核', 'resolve'],

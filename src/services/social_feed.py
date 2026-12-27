@@ -16,6 +16,7 @@ from src.services import (
     proof_state,
     review_actions,
     social_archive,
+    social_complete,
     social_editor,
     social_evidence,
     social_intake as gate,
@@ -179,6 +180,8 @@ def approved(db, c, sources=()):
                 or not source.get("parts")
             ):
                 continue
+            if source.get("completeOnly") and not request.get("completeOnly"):
+                continue
             if max(source.get("preview", 0), source.get("receipt", 0)) >= request["request"]:
                 continue
             picks[root] = dict(
@@ -194,6 +197,8 @@ def approved(db, c, sources=()):
                 if not source.get("preview")
                 else "已有编辑预览，新请求已合并，按平台复核",
             )
+            if source.get("completeOnly"):
+                picks[root].update(historyOnly=False, why="Slack 请求已关联完整原稿")
     # The same official post appearing in two threads is one job, with explicit requests first.
     seen = set()
     for root, item in sorted(picks.items(), key=lambda p: (not p[1]["direct"], -p[1]["request"], p[0])):
@@ -262,7 +267,7 @@ def _admit(desk, allowed, c, t, info, folder, doc):
         return
     if old.get("social") == info and not old.get("parked"):
         return
-    prepared = read(folder / "prepared" / (t + ".json"))
+    prepared = {} if info.get("completeOnly") else read(folder / "prepared" / (t + ".json"))
     if prepared.get("signature") != info["signature"]:
         prepared = {}
     source = prepared.get("source", "")
@@ -282,12 +287,18 @@ def _admit(desk, allowed, c, t, info, folder, doc):
         and not old.get("blocked")
         and (not source or source == old["source"])
     )
+    if info.get("savedSource") and old.get("body") and old.get("source"):
+        reuse = True
     renewed = info["request"] > (old.get("copied_at") or 0)
     if old.get("state") == "done" and not renewed and (same or not prior):
         return
     raw = desk.inbox.db.thread(c, t)
     if not raw or raw[0]["ts"] != t:
         return
+    if info.get("completeOnly") and not reuse:
+        source = social_complete.source(desk.inbox, c, raw, info)
+        if not source:
+            return
     msg = desk.inbox.normalize_message(c, raw[0])
     permalink = ""
     if fid := info.get("asset"):
@@ -322,6 +333,8 @@ def _admit(desk, allowed, c, t, info, folder, doc):
         if desk.rows.get(key, {}) != old:
             return
         if reuse:
+            if info.get("savedSource") and not old.get("proof") and old.get("body"):
+                fields.update(proofSkip=True)
             if old["state"] == "done" and renewed:
                 fields.update(state="ready", copied_at=None, reason=why)
             if old.get("parked"):
@@ -479,12 +492,12 @@ def sync_referrals(inbox, folder, source, c, me, rules, since):
 
 
 def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
-    """Only source changes enter the classifier. Human pauses and skips never need a model."""
+    """The workbench assembles Slack sources locally. Legacy desks may opt into editorial selection."""
     db = desk.inbox.db
     folder = desk.path / "social"
     rules = read(folder / "policy.json")
     profiles = read(folder / "editor.json")
-    ages = read(folder / "retention.json")
+    ages = {} if desk.complete_only else read(folder / "retention.json")
     reports = social_reports.ledger(folder, allowed) if ages else []
     jobs = {}
     now = time.time()
@@ -495,6 +508,12 @@ def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
         profile = profiles.get(c, {})
         sources = (set(profile.get("channels", ())) & allowed.keys()) - channels
         desk.referrals.update(sources)
+        if desk.complete_only:
+            social_complete.scan(desk, allowed, c, sources, folder, me, config, profile.get("since", 0))
+            for cid in (c, *sorted(sources)):
+                reconcile(desk, allowed, cid, sources if cid == c else (), folder, skipped, busy,
+                          mentions, proactive if cid == c else False, None)
+            continue
         policy = ages.get(c, {})
         continuous = bool(policy.get("since"))
         rules_for_scan = dict(config, continuous=True) if continuous else config
@@ -526,9 +545,8 @@ def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
 
 
 def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive, retention):
-    policy, reports, jobs, now, monitor = retention
     db = desk.inbox.db
-    selected = dict(approved(db, c, sources))
+    selected = {t: item for t, item in approved(db, c, sources) if not desk.complete_only or item.get("completeOnly")}
     with desk.lock:
         prior = {r["ts"]: r for r in desk.rows.values() if r["cid"] == c}
     for t, old in prior.items():
@@ -541,14 +559,20 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
                 "context": "仅作选题参考",
                 "noise": "仅作讨论参考",
             }
-            _park(desk, old["id"], reasons.get(status, "等正式发布或补齐素材"))
+            note = reasons.get(status, "等正式发布或补齐素材")
+            if desk.complete_only:
+                note = "等待 Slack 同步完整讨论串" if status == "gap" else "等待补齐 Slack 原稿"
+            _park(desk, old["id"], note)
     for t, item in selected.items():
         if busy and busy(c, t):
             continue
         key = gate.digest([c, t])
         doc = desk.drafts.get(slack_draft_id(c, t)) or {}
         with desk.ws.lock:
-            paused = any([c, t] in p["threads"] and p["hold"] for p in desk.ws.data["projects"].values())
+            # A legacy Slack keyword alert belongs to its project. Respect manual pauses and skips.
+            paused = any([c, t] in p["threads"] and p["hold"] and not (
+                desk.complete_only and isinstance(p["hold"], dict) and "flag" in p["hold"]
+            ) for p in desk.ws.data["projects"].values())
         if (
             paused
             or f"{c}:{t}" in skipped
@@ -564,6 +588,10 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
             old.get("state") == "done" and item.get("request", 0) <= (old.get("copied_at") or 0)
         ):
             continue
+        if desk.complete_only:
+            _admit(desk, allowed, c, t, item, folder, doc)
+            continue
+        policy, reports, jobs, now, monitor = retention
         verdict = social_archive.consider(
             jobs, folder, c, t, item, old, policy, reports, now, monitor=monitor
         )

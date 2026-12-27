@@ -431,6 +431,11 @@ export function Reader({
                   先看下一篇
                 </button>
               )}
+              {item.completeOnly && !done && (
+                <button className="sub" disabled={busy} onClick={() => act('ignore')} title="移到已收起，随时可以恢复">
+                  暂不发
+                </button>
+              )}
               <button
                 className="primary"
                 aria-label={title}
@@ -465,7 +470,7 @@ export function Reader({
               )}
               {canRetry && (
                 <button className="sub" disabled={busy} onClick={() => act('retry')}>
-                  手动补做
+                  {item.shelved ? '恢复原稿' : '手动补做'}
                 </button>
               )}
               {check && !disposition && item.body && !item.blocked && !item.failed && (

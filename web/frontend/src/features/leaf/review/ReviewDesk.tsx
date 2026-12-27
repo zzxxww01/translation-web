@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { PageActions } from '@/components/layout/HeaderSlot';
 import { ApiErrorWrapper } from '@/shared/api/client';
 import { Agenda, type ReviewBatch } from './Agenda';
-import { orderedTasks, nextAction, groupOf, titles, taskType } from './taskGroups';
+import { orderedTasks, nextAction, groupOf, titles, taskType, actionable } from './taskGroups';
 import { Sidebar } from './Sidebar';
 import { Panels, type Modal } from './Panels';
 import { Reader } from './Reader';
@@ -117,7 +117,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           // A background update can turn a queued final into a decision while the current draft is open.
           (!batch.finalsOnly || t.id === selection || groupOf(t) === 'ready'),
       )
-    : tasks;
+    : tasks.filter(t => !t.historyOnly || !actionable(t));
   const rows = batchTasks.filter((t) => groupOf(t) === category);
   const detail = useQuery({
     queryKey: detailKey(selected?.id ?? '', selected?.version ?? ''),
@@ -227,7 +227,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           reopen: '已重新放回待审核，剪贴板内容不变',
           ignore: '已收起',
           resolve: '已核对',
-          retry: '已请求补做',
+          retry: target.shelved ? '已恢复原稿' : '已请求补做',
           retry_proof: '已重新提交自动校对',
           undo_proof: '已还原校对前稿件',
           adopt: '已采用新建议稿',
