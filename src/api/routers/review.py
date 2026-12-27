@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from src.services import repost_queue, review_editor, review_proof, review_source, review_translation, slack_backfill
 from src.services.review import Desk, Conflict
-from src.services import social_editor, social_feed
+from src.services import social_archive, social_editor, social_feed, social_reports
 from src.settings import settings
 from . import leaf, leaf_intake, post_drafts
 from .slack_inbox import get_slack_ai, get_slack_inbox, read_slack_settings
@@ -125,7 +125,11 @@ async def _select_social(desk, allowed):
                 rules[referral] = rules.get(c, {})
     auth = await asyncio.to_thread(desk.inbox.auth)
     channels = (desk.social_channels | desk.referrals).intersection(allowed)
-    return await social_editor.poll(desk.inbox.db, channels, path, auth["user_id"], rules)
+    updated = await asyncio.to_thread(social_reports.refresh, desk.inbox, path, allowed, auth["user_id"])
+    completed = await social_editor.poll(desk.inbox.db, channels, path, auth["user_id"], rules)
+    if updated:
+        return True
+    return completed + await social_archive.poll(desk)
 
 
 async def worker():

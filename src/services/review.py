@@ -67,6 +67,9 @@ def _summary(r):
         "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
     }
     if s := r.get("social"):
+        if s.get("historyRank") and not r.get("blocked"):
+            rank = s["historyRank"]
+            summary.update(historyPriority=rank, priorityLabel="优先补发" if rank >= 90 else "推荐补发" if rank >= 80 else "备选")
         origin = [s.get("viaCid",r["cid"]),s["via"]] if s.get("via") else s.get("origin")
         summary.update(platform=s["platform"], selection=s["why"], backfill=s.get("backfill",False),
                        topic=s.get("topic") or review_types.social_topic(r["title"], r["source"]),
@@ -101,6 +104,7 @@ class Desk:
         self.rows = {}
         self._task_types = {}
         self.social_channels = set()
+        self.history_jobs = {}
         self.referrals = set()
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
         for file in path.glob("*.json"):

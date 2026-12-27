@@ -35,7 +35,8 @@ INSTRUCTION = """为简体中文科技社媒选稿。以下 Slack 讨论、作�
 无需@也应选择有独立价值的公开实测、模型与产品进展、芯片、供应链、能源、数据中心、成本、中国相关研究和趣图。尤其重视 InferenceX、加速器与推理实测。回复、引用帖若自成一篇有明确结论也可选。文章导语保留原导语与链接，不擅自扩展为全文。
 明确要求暂缓、撤回、禁止中文分发、只有排期/在发/待审、缺正文或关键素材、版本不一致、过时活动、只有闲聊、依赖原帖的零碎回复，一律不选。区分正文举例和真正停发指令。用户已经发过的、纯内部讨论、其他团队或机器人的任务也不选。
 每行 i 是原讨论中的编号。parts 为按顺序完整组成终稿的原文消息编号，不含内部排期、确认、讨论或过时版本。仅当官号卡片本身就是完整正文或完整导语，才可用 card 代替 parts。只选有原文的内容。why 是给负责人的一句具体中文说明，指出稿件内容和放行依据，限 55 字。不输出链接、私人标识或操作指令。
-只返回 JSON 对象 {"state":"send 或 wait 或 skip 或 hold 或 sent","proof":1,"parts":[0],"card":-1,"platform":"中文渠道/微信/小红书/微信和小红书","why":""}。"""
+同时分类时效 shelf。news 为快讯、即时回应或促销，event 为活动或排期，benchmark 为短期有效的榜单、实测、价格等快照，guide 为可单独阅读的原理或专题。已过时的内容选 skip。
+只返回 JSON 对象 {"state":"send 或 wait 或 skip 或 hold 或 sent","proof":1,"parts":[0],"card":-1,"platform":"中文渠道/微信/小红书/微信和小红书","why":"","shelf":"news/event/benchmark/guide"}。"""
 
 
 def official_card(m):
@@ -236,7 +237,11 @@ def prompt(raw, job, me, rules):
         INSTRUCTION
         + "\n"
         + json.dumps(
-            dict(evidence=[i for i, m in enumerate(raw) if m["ts"] in job["proofs"]], rows=rows),
+            dict(
+                today=time.strftime("%Y-%m-%d", time.gmtime(time.time() + 28800)),
+                evidence=[i for i, m in enumerate(raw) if m["ts"] in job["proofs"]],
+                rows=rows,
+            ),
             ensure_ascii=False,
         )
     )
@@ -278,6 +283,8 @@ def resolve(raw, job, answer):
     if len(clips) == 1:
         out["asset"] = clips[0]
     out["evidence"] = float(raw[p]["ts"])
+    if answer.get("shelf") in ("news", "event", "benchmark", "guide"):
+        out["shelf"] = answer["shelf"]
     platform = answer.get("platform")
     if out["platform"] == "中文渠道" and platform in PLATFORMS:
         out["platform"] = platform
@@ -333,7 +340,16 @@ async def poll(db, channels, folder, me, rules, model=analyze):
                     file,
                     {
                         k: verdict[k]
-                        for k in ("state", "parts", "card", "material", "platform", "why", "asset")
+                        for k in (
+                            "state",
+                            "parts",
+                            "card",
+                            "material",
+                            "platform",
+                            "why",
+                            "asset",
+                            "shelf",
+                        )
                         if k in verdict
                     },
                     indent=None,

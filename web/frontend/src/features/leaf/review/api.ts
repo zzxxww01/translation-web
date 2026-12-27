@@ -34,6 +34,8 @@ export interface ReviewSummary {
   platform?: string;
   requestUrl?: string;
   backfill?: boolean;
+  historyPriority?: number;
+  priorityLabel?: string;
   asset?: string;
   assetUrl?: string;
   topic?: string;

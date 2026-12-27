@@ -232,6 +232,7 @@ export function Reader({
           </div>
           {!afterStory && note}
           {item.selection && !item.blocked && <div className="row meta wrap">
+            {item.priorityLabel && <b>{item.priorityLabel}</b>}
             <b>{item.platform}</b>{item.topic && <span>{item.topic}</span>}<span>{item.selection}</span>
             {item.requestUrl && <a className="linkbtn" href={item.requestUrl} target="_blank" rel="noreferrer">转发要求 ↗</a>}
             {item.asset && <a className="linkbtn" href={item.assetUrl || '/api/slack-inbox/files/' + encodeURIComponent(item.asset)} target="_blank" rel="noreferrer">

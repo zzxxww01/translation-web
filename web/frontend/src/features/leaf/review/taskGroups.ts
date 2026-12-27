@@ -48,6 +48,10 @@ export function reviewLanes(items: Task[]) {
     lanes.get(lane)!.push(row);
   }
   if (!social) return lanes;
+  lanes.get('历史补稿')?.sort((a, b) =>
+    (b.historyPriority ?? 0) - (a.historyPriority ?? 0) ||
+    (b.postedAt ?? b.updated) - (a.postedAt ?? a.updated)
+  );
   const order = ['点名优先', '主动选稿', '其他译稿', '历史补稿'];
   return new Map([...lanes].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)));
 }
