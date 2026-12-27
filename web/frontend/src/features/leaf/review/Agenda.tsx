@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Archive,
+  CalendarDays,
   Files,
   FileText,
   Image,
@@ -344,6 +345,16 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
           )}
         </header>
         <div className="ag-list" ref={scroller}>
+          {board.monthly && (filter === 'mine' || filter === 'all') && !query && !direct && !selectedType && (
+            <Link className="month-link" to="/workbench?report=monthly" data-state={board.monthly.status}>
+              <CalendarDays aria-hidden />
+              <b>{Number(board.monthly.period.slice(5))} 月社媒月报</b>
+              <span>Michelle · {Number(board.monthly.due.slice(5,7))} 月 1 日交付</span>
+              <strong>{board.monthly.status === 'ready' ? '审核月报' : board.monthly.status === 'due'
+                ? '补齐数据' : '查看进展'}</strong>
+              <ArrowRight aria-hidden />
+            </Link>
+          )}
           {groups.map((key) => {
             const list = matched.filter((t) => groupOf(t) === key);
             const filterIssues = key === 'check' && (tags.length > 1 || !!issue);

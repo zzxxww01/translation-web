@@ -10,14 +10,17 @@ const tools: NavItem[] = [
   ...NAV_ITEMS.filter(item => item.path !== '/workbench'),
   { path: '/glossary', label: '术语库', icon: BookOpen, hint: '术语与规则' },
 ];
-const defaults = ['/post', '/articles', '/slack', '/skills'];
-const storageKey = 'leaf.shortcuts.v1';
+const defaults = ['/post', '/articles', '/slack', '/skills', '/tools'];
+const storageKey = 'leaf.shortcuts.v2';
 
 function readShortcuts(): string[] {
   try {
-    const paths: unknown = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    const saved = localStorage.getItem(storageKey);
+    const paths: unknown = JSON.parse(saved ?? localStorage.getItem('leaf.shortcuts.v1') ?? 'null');
     if (Array.isArray(paths) && paths.length > 0 && paths.length <= defaults.length
         && new Set(paths).size === paths.length && paths.every(path => tools.some(item => item.path === path))) {
+      // Upgrade the old four-slot bar without displacing a personal shortcut.
+      if (saved === null && !paths.includes('/tools') && paths.length < defaults.length) return [...paths, '/tools'];
       return paths;
     }
   } catch { /* 浏览器限制存储时使用默认入口。 */ }
@@ -87,8 +90,8 @@ export function FeatureNav({ glossaryPath, atHome }: { glossaryPath: string; atH
             <>
               <h2>管理常用</h2>
               <p aria-live="polite">{paths.length === defaults.length
-                ? '已选 4 项，先取消一项即可更换'
-                : '按选择顺序显示，最多 4 项'}</p>
+                ? `已选 ${defaults.length} 项，先取消一项即可更换`
+                : `按选择顺序显示，最多 ${defaults.length} 项`}</p>
               <div className="leaf-choices">
                 {tools.map(({ path, label, icon: Icon }) => {
                   const position = paths.indexOf(path);

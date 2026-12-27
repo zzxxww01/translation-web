@@ -41,17 +41,34 @@ const open = async () => {
   return document.querySelector<HTMLElement>('nav[aria-label="更多工具"]')!;
 };
 
-it('keeps four shortcuts visible, remembers the Slack thread and offers other tools only once', async () => {
+it('migrates a custom bar once without losing its order or hiding tools', async () => {
+  localStorage.setItem('leaf.shortcuts.v1', JSON.stringify(['/media', '/wechat', '/skills', '/post']));
+  await act(async () => router.navigate('/document/doc1?mode=immersive'));
   await act(async () => router.navigate('/workbench'));
-  expect(shortcuts()).toEqual(['/post', '/articles', '/slack?thread=abc', '/skills']);
+  expect(shortcuts()).toEqual(['/media', '/wechat', '/skills', '/post', '/tools']);
+  await click('header a[aria-label="工具箱"]');
+  expect(router.state.location.pathname).toBe('/tools');
+  expect(host.querySelector('header [aria-current="page"]')?.textContent).toBe('工具箱');
+  await open();
+  await click('button[aria-label="管理常用"]');
+  await click('button[aria-label="工具箱"][aria-pressed="true"]');
+  await click('button[aria-label="完成"]');
+  await act(async () => router.navigate('/document/doc1?mode=immersive'));
+  await act(async () => router.navigate('/workbench'));
+  expect(shortcuts()).toEqual(['/media', '/wechat', '/skills', '/post']);
+});
+
+it('keeps five shortcuts visible, remembers the Slack thread and offers other tools only once', async () => {
+  await act(async () => router.navigate('/workbench'));
+  expect(shortcuts()).toEqual(['/post', '/articles', '/slack?thread=abc', '/skills', '/tools']);
   const bar = host.querySelector('.leaf-bar')!;
   expect(Array.from(bar.children, n => n.className)).toEqual(['leaf-location', 'leaf-shortcuts', 'leaf-actions']);
   expect(bar.querySelector('nav a:first-child')?.textContent).toBe('工作台');
   expect(bar.querySelector('nav [aria-current]')?.getAttribute('href')).toBe('/workbench');
-  expect(bar.querySelectorAll('nav a')).toHaveLength(5);
+  expect(bar.querySelectorAll('nav a')).toHaveLength(6);
   const menu = await open();
   expect(Array.from(menu.querySelectorAll('a'), a => a.getAttribute('aria-label'))).toEqual(
-    ['音视频', '微信排版', '工具箱', '术语库'],
+    ['音视频', '微信排版', '术语库'],
   );
   await click('a[href="/wechat"]');
   expect(router.state.location.pathname).toBe('/wechat');
@@ -114,6 +131,6 @@ it.each(['null', 'not json', '["/skills","/skills"]', '["/workbench?classic=1"]'
     await act(async () => router.navigate('/document/doc1?mode=immersive'));
     localStorage.setItem('leaf.shortcuts.v1', value);
     await act(async () => router.navigate('/workbench'));
-    expect(shortcuts()).toEqual(['/post', '/articles', '/slack?thread=abc', '/skills']);
+    expect(shortcuts()).toEqual(['/post', '/articles', '/slack?thread=abc', '/skills', '/tools']);
   },
 );

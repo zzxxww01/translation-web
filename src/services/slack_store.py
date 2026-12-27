@@ -227,6 +227,17 @@ class SlackStore:
                    AND (instr(lower(json_extract(raw,'$.text')),'top content:')>0
                         OR instr(lower(json_extract(raw,'$.files')),'.xlsx')>0)""", (c, since, changed_after, owner))]
 
+    def monthly_messages(self, cid, owner, since, *, deliveries):
+        """Only the connected user's reporting receipts or explicit distribution signals."""
+        match = ("instr(lower(text), 'followers:')>0 AND instr(lower(text), 'wechat')>0"
+                 if deliveries else "instr(lower(text), 'wechat')>0 OR instr(text, '小红书')>0")
+        with self._lock:
+            return [dict(row) for row in self._db.execute(
+                f"""SELECT ts, thread_ts, json_extract(raw,'$.user') AS user, json_extract(raw,'$.text') AS text
+                    FROM messages WHERE channel_id=? AND deleted=0 AND ts_num>=?
+                    AND json_extract(raw,'$.user')=? AND json_extract(raw,'$.bot_id') IS NULL
+                    AND ({match}) ORDER BY ts_num""", (cid, since, owner))]
+
     def social_active(self, cid):
         with self._lock:
             return {r[0]: json.loads(r[1]) for r in self._db.execute(
