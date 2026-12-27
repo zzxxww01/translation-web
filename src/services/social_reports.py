@@ -27,6 +27,10 @@ def read(path):
 
 
 def notes(path):
+    return [["小红书", r["date"], r["title"]] for r in note_metrics(path)]
+
+
+def note_metrics(path):
     """Use the exact XHS export schema. Ignore formulas, links and analytics. No external references."""
     if path.stat().st_size > 2_000_000:
         return []
@@ -46,12 +50,13 @@ def notes(path):
             names = ["".join(s.itertext()) for s in xml("xl/sharedStrings.xml").findall("{*}si")]
         sheet = xml("xl/worksheets/sheet1.xml")
         out = []
-        header = False
+        header = {}
+        columns = {"观看量": "views", "点赞": "likes", "评论": "comments", "收藏": "saves", "涨粉": "follows", "分享": "shares"}
         for row in sheet.iterfind(".//{*}row"):
             fields = {}
             for cell in row.findall("{*}c"):
-                col = (cell.get("r") or "")[:1]
-                if col not in ("A", "B") or cell.find("{*}f") is not None:
+                col = (cell.get("r") or "").rstrip("0123456789")
+                if len(col) != 1 or cell.find("{*}f") is not None:
                     continue
                 txt = "".join(cell.itertext()).strip()
                 if cell.get("t") == "s":
@@ -60,7 +65,8 @@ def notes(path):
             title = fields.get("A", "")
             published = fields.get("B", "")
             if not header:
-                header = title == "笔记标题" and published == "首次发布时间"
+                if title == "笔记标题" and published == "首次发布时间":
+                    header = fields
                 continue
             if not title or len(title) > 100 or re.search(r"https?://|<@|mailto:|xox[bap]-", title, re.I):
                 continue
@@ -69,7 +75,11 @@ def notes(path):
             except ValueError:
                 continue
             if date.timestamp() <= time.time():
-                out.append(["小红书", day(date.timestamp()), title])
+                metrics = {
+                    columns[label]: int(fields[col]) for col, label in header.items()
+                    if label in columns and re.fullmatch(r"[0-9]{1,10}", fields.get(col, ""))
+                }
+                out.append(dict(title=title, date=day(date.timestamp()), **metrics))
         return out
 
 

@@ -10,6 +10,7 @@ import { orderedTasks, nextAction, groupOf, titles, taskType } from './taskGroup
 import { Sidebar } from './Sidebar';
 import { Panels, type Modal } from './Panels';
 import { Reader } from './Reader';
+import { Monthly } from './Monthly';
 import {
   boardKey,
   canCopyDraft,
@@ -54,6 +55,11 @@ function usePreference(key: string, fallback: boolean) {
 }
 
 export function ReviewDesk() {
+  const params = new URLSearchParams(useLocation().search);
+  return params.get('report') === 'monthly' ? <Monthly /> : <TranslationDesk />;
+}
+
+function TranslationDesk() {
   const location = useLocation();
   const board = useQuery({
     queryKey: boardKey,

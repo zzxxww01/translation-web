@@ -76,7 +76,15 @@ export interface ReviewItem extends ReviewSummary {
   revision?: Draft & { note: string; warnings: string[] };
 }
 
+export type MonthlySummary = {
+  period: string;
+  due: string;
+  status: 'preparing' | 'due' | 'ready' | 'sent';
+  missing: string[];
+};
+
 export interface ReviewBoard {
+  monthly?: MonthlySummary | null;
   items: ReviewSummary[];
   enabled: boolean;
   sync: {

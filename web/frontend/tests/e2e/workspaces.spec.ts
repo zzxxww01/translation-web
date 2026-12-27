@@ -7,7 +7,8 @@ test('keeps shortcuts centered between unequal page controls and fully reachable
   const nav = page.getByRole('navigation', { name: '常用功能' });
   for (const width of [1440, 1024, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 812 });
-    await expect(nav.getByRole('link')).toHaveCount(5);
+    await expect(nav.getByRole('link')).toHaveCount(6);
+    await expect(nav.getByRole('link', { name: '工具箱', exact: true })).toHaveAttribute('href', '/tools');
     await expect.poll(() => nav.evaluate(el => {
       const links = Array.from(el.querySelectorAll('a, button'));
       const first = links[0].getBoundingClientRect();

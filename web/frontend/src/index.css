@@ -604,11 +604,12 @@
 @media (max-width: 459px) {
   .leaf-bar { padding-inline: 6px; }
   .leaf-shortcuts { gap: 0; justify-content: center; width: 100%; max-width: 400px; }
-  .leaf-shortcuts > * { padding-inline: 3px; flex: 1 0 auto; }
+  .leaf-shortcuts > * { padding-inline: 2px; flex: 1 0 auto; min-width: 36px; }
+  .leaf-shortcuts button { gap: 2px; }
   .leaf-actions > button span { display: none; }
   .leaf-crumb { display: none; }
 }
 @media (max-width: 369px) {
-  .leaf-shortcuts > * { font-size: 12px; padding-inline: 1px; min-width: 40px; }
-  .leaf-shortcuts button { gap: 2px; }
+  .leaf-shortcuts > * { font-size: 12px; padding-inline: 1px; min-width: 33px; }
+  .leaf-shortcuts button svg { display: none; }
 }

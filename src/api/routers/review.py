@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from src.services import repost_queue, review_editor, review_proof, review_source, review_translation, slack_backfill
 from src.services.review import Desk, Conflict
-from src.services import social_archive, social_editor, social_feed, social_reports
+from src.services import monthly_agent, monthly_import, social_archive, social_editor, social_feed, social_reports
 from src.settings import settings
 from . import leaf, leaf_intake, post_drafts
 from .slack_inbox import get_slack_ai, get_slack_inbox, read_slack_settings
@@ -20,6 +20,7 @@ from .substack import get_substack_client
 router = APIRouter(prefix="/review")
 log = logging.getLogger(__name__)
 _wake = asyncio.Event()
+_monthly_wake = asyncio.Event()
 
 
 class Change(BaseModel):
@@ -60,9 +61,84 @@ def board(response: Response):
                     threads_complete=0, gaps=0, last_sync=0, retry_after=0, error=""))
     try:
         desk, allowed = _current()
-        return dict(items=desk.items(allowed), enabled=True, sync=slack_backfill.summary(desk.inbox))
+        return dict(items=desk.items(allowed), enabled=True, sync=slack_backfill.summary(desk.inbox),
+                    monthly=monthly_agent.summary(desk, allowed))
     except Exception as exc:
         raise HTTPException(503, "无法读取 Slack，请检查连接和账号") from exc
+
+
+class MonthlySave(BaseModel):
+    model_config = {"strict": True}
+    period: str = Field(pattern=r"^\d{4}-(?:0[1-9]|1[0-2])$")
+    version: str = Field(min_length=1, max_length=40)
+    changes: dict[str, str | int | None] = Field(max_length=32, strict=True)
+
+
+class MonthlyInput(BaseModel):
+    period: str = Field(pattern=r"^\d{4}-(?:0[1-9]|1[0-2])$")
+    version: str = Field(min_length=1, max_length=40)
+    text: str = Field(default="", max_length=12000)
+    images: list[str] = Field(default_factory=list, max_length=4)
+
+
+def _report(period=None, change=None):
+    if not _connected():
+        raise HTTPException(404, "请先连接 Slack")
+    try:
+        desk, allowed = _current()
+        if change is None:
+            return monthly_agent.view(desk, allowed, period)
+        return monthly_agent.save(desk, allowed, change.period, change.version, change.changes)
+    except KeyError as exc:
+        raise HTTPException(404, "当前账号没有可见的月报") from exc
+    except monthly_agent.Stale as exc:
+        raise HTTPException(409, "数据已更新，请刷新月报再保存") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "请检查标题和数量，只填写实际数值") from exc
+
+
+@router.get("/monthly/report")
+def report(response: Response, period: str | None = None):
+    response.headers["Cache-Control"] = "no-store"
+    return _report(period)
+
+
+@router.post("/monthly/report")
+async def save_report(change: MonthlySave, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    item = await asyncio.to_thread(_report, None, change)
+    if item["status"] == "ready":
+        _monthly_wake.set()
+    return item
+
+
+@router.post("/monthly/preview")
+async def preview_report(data: MonthlyInput, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    item = await asyncio.to_thread(_report, data.period)
+    if data.version != item["version"] or item["status"] == "sent":
+        raise HTTPException(409, "月报已更新，请刷新后重试")
+    try:
+        return await monthly_import.extract(data.period, data.text, data.images)
+    except ValueError as exc:
+        raise HTTPException(422, "未识别到本月的准确数据，请检查平台、月份和指标") from exc
+    except Exception as exc:
+        raise HTTPException(503, "暂时无法识别，可重试或直接填写数据") from exc
+
+
+async def monthly():
+    while True:
+        _monthly_wake.clear()
+        try:
+            if _connected():
+                desk, allowed = await asyncio.to_thread(_current)
+                await monthly_agent.run(desk, allowed)
+        except Exception as exc:
+            log.warning("Monthly report unavailable (%s)", type(exc).__name__)
+        try:
+            await asyncio.wait_for(_monthly_wake.wait(), timeout=180)
+        except asyncio.TimeoutError:
+            pass
 
 
 def _item(key, change=None):

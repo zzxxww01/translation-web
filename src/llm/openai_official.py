@@ -51,7 +51,14 @@ class OpenAIOfficialProvider(VectorEngineProvider):
             # json_object mode is rejected (HTTP 400) unless the messages mention
             # "json"; shared templates (e.g. source_batch_translate) may not.
             prompt = f"{prompt}\n\nRespond with a JSON object."
-        params = {"model": model_name, "messages": [{"role": "user", "content": prompt}],
+        message = prompt
+        if kwargs.get("report_images"):
+            message = [{"type": "text", "text": prompt}]
+            for image in kwargs["report_images"]:
+                if not isinstance(image, str) or not image.startswith("data:image/jpeg;base64,"):
+                    raise LLMConfigurationError("Expected an inline screenshot")
+                message.append({"type": "image_url", "image_url": {"url": image}})
+        params = {"model": model_name, "messages": [{"role": "user", "content": message}],
                   "max_completion_tokens": positive_token_limit(kwargs.get("max_tokens", self.max_tokens)),
                   "store": False}
         if response_format == "json":
