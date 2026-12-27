@@ -22,6 +22,21 @@ const make = (id: string, props: Partial<ReviewSummary> = {}): ReviewSummary => 
 });
 
 describe('task agenda', () => {
+  it('reviews the strongest historical items first even if an older mention or date would invert them', () => {
+    const ready = { state: 'ready', selection: '可独立阅读' } as const;
+    const dated = { ...ready, backfill: true };
+    const tasks = orderedTasks([
+      make('oldMention', { ...dated, historyPriority: 74, direct: true, updated: 500 }),
+      make('today', { ...ready, updated: 30 }),
+      make('guide', { ...dated, historyPriority: 85, updated: 200 }),
+      make('urgent', { ...ready, direct: true }),
+      make('best', { ...dated, historyPriority: 96, updated: 100 }),
+      make('sent', { ...dated, blocked: true, historyPriority: 100, reason: '小红书已发布' }),
+    ]);
+    expect(tasks.filter(actionable).map(t => t.id)).toEqual(['urgent', 'today', 'best', 'guide', 'oldMention']);
+    expect(nextAction(tasks, 'best')?.id).toBe('guide');
+    expect(promptFor(tasks[5])).toBe('小红书已发布');
+  });
   it('finds an editorial topic without changing the post format or queue order', () => {
     const item = make('chip', { state: 'ready', selection: '已公开', topic: '芯片与供应链', taskType: '图文帖' });
     expect(matches(item, '芯片与供应链')).toBe(true);

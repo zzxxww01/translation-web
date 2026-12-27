@@ -98,7 +98,7 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
           <span className="ag-what">
             <strong>{t.title || '待提取标题'}</strong>
             <span className="ag-meta">
-              {t.direct && <b>@我</b>}
+              {t.priorityLabel && actionable(t) ? <b>{t.priorityLabel}</b> : t.direct && !t.backfill && <b>@我</b>}
               {t.platform && <span>{t.platform}</span>}
               {t.topic && <span>{t.topic}</span>}
               {showType && <span>{taskType(t)}</span>}

@@ -218,6 +218,15 @@ class SlackStore:
                    WHERE cid=? AND root=? AND rev=? AND checked!=rev""",
                 (result["state"], json.dumps(result, ensure_ascii=False), cid, root, rev)).rowcount)
 
+    def publication_reports(self, channels, owner, since, changed_after=0):
+        """Only the connected account's note exports and publication reports."""
+        with self._lock:
+            return [(c, json.loads(r[0])) for c in channels for r in self._db.execute(
+                """SELECT raw FROM messages WHERE channel_id=? AND deleted=0 AND ts_num>=? AND updated_at>=?
+                   AND json_extract(raw,'$.user')=?
+                   AND (instr(lower(json_extract(raw,'$.text')),'top content:')>0
+                        OR instr(lower(json_extract(raw,'$.files')),'.xlsx')>0)""", (c, since, changed_after, owner))]
+
     def social_active(self, cid):
         with self._lock:
             return {r[0]: json.loads(r[1]) for r in self._db.execute(

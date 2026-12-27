@@ -8,10 +8,18 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from urllib.parse import urlencode
 
 from src.core.file_utils import write_json_atomic
-from src.services import proof_state, review_actions, social_editor, social_intake as gate
+from src.services import (
+    proof_state,
+    review_actions,
+    social_archive,
+    social_editor,
+    social_intake as gate,
+    social_reports,
+)
 from src.services.post_drafts import sent_view, slack_draft_id
 from src.services.slack_inbox import TS_RE
 
@@ -473,6 +481,10 @@ def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
     folder = desk.path / "social"
     rules = read(folder / "policy.json")
     profiles = read(folder / "editor.json")
+    ages = read(folder / "retention.json")
+    reports = social_reports.ledger(folder, allowed) if ages else []
+    jobs = {}
+    now = time.time()
     desk.referrals = set()
     me = desk.inbox.auth()["user_id"]
     for c in channels:
@@ -493,12 +505,15 @@ def scan(desk, allowed, channels, skipped, busy, *, mentions, proactive):
                 db.social_checked(c, t, rev, result)
             except Exception as exc:
                 log.warning("Social evidence unavailable (%s)", type(exc).__name__)
-        reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive)
+        retention = (ages.get(c), reports, jobs, now)
+        reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive, retention)
         for source in sources:
-            reconcile(desk, allowed, source, (), folder, skipped, busy, mentions, False)
+            reconcile(desk, allowed, source, (), folder, skipped, busy, mentions, False, retention)
+    desk.history_jobs = jobs
 
 
-def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive):
+def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proactive, retention):
+    policy, reports, jobs, now = retention
     db = desk.inbox.db
     selected = dict(approved(db, c, sources))
     with desk.lock:
@@ -531,4 +546,17 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
             continue
         if not (mentions if item["direct"] else proactive):
             continue
+        old = prior.get(t, {})
+        if old.get("state") == "ignored" or (
+            old.get("state") == "done" and item.get("request", 0) <= (old.get("copied_at") or 0)
+        ):
+            continue
+        verdict = social_archive.consider(jobs, folder, c, t, item, old, policy, reports, now)
+        if verdict:
+            if verdict["action"] != "keep":
+                _park(desk, key, verdict["reason"])
+                continue
+            item = dict(item, backfill=True, historyRank=verdict["rank"], why=verdict["reason"])
+        elif item.get("backfill") and policy:
+            item = dict(item, backfill=False)
         _admit(desk, allowed, c, t, item, folder, doc)

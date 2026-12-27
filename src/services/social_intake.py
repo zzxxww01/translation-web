@@ -145,6 +145,7 @@ def evaluate(raw, me, policy):
     tagged_by = {}
     requested_images = []
     released = asked = named = preview = receipt = hold = 0
+    first_release = 0
     embargo = restricted = False
     platform = "中文渠道"
     matched = ""
@@ -297,6 +298,7 @@ def evaluate(raw, me, policy):
             and (verified or (announced and not (cards and not verified)))
         ):
             released = at
+            first_release = first_release or at
             if verified:
                 matched = direct_links[0]
         if fs:
@@ -363,6 +365,10 @@ def evaluate(raw, me, policy):
         files=[a[0] for a in assets],
         screens=requested_images,
     )
+    if first_release:
+        details["firstRelease"] = first_release
+    if asked:
+        details["order"] = asked
     if max(receipt, preview) and max(receipt, preview) >= mark:
         state = "sent" if receipt else "preview"
     elif restricted or embargo or hold and hold >= evidence:
