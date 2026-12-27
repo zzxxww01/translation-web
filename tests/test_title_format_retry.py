@@ -156,18 +156,28 @@ class TitleFormatRetryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(generate.call_count, 3)
 
     async def test_length_and_format_repairs_share_remaining_deadline(self):
+        # Advance the event loop clock explicitly so runner scheduling cannot consume the retry budget.
+        loop = asyncio.get_running_loop()
+        now = loop.time()
         timeouts = []
+
         async def fake_run(func, prompt, **kwargs):
+            nonlocal now
             timeouts.append(kwargs["timeout"])
-            await asyncio.sleep(0.02)
+            now += 0.02
+            await asyncio.sleep(0)
             if len(timeouts) == 1:
                 return json.dumps({"minimal": "长" * 21})
             if len(timeouts) == 2:
                 return "invalid"
+            # Let the real wait_for timeout fire before the third response.
+            now += 0.07
             await asyncio.Event().wait()
 
-        with patch.object(translate_posts, "_resolve_timeouts", return_value=(0.12, 0.12)), patch.object(
-            translate_posts, "run_llm_blocking", side_effect=fake_run
+        with (
+            patch.object(loop, "time", lambda: now),
+            patch.object(translate_posts, "_resolve_timeouts", return_value=(0.12, 0.12)),
+            patch.object(translate_posts, "run_llm_blocking", side_effect=fake_run),
         ):
             with self.assertRaises(ServiceUnavailableException) as error:
                 await self.call()
@@ -175,6 +185,8 @@ class TitleFormatRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(timeouts), 3)
         self.assertGreater(timeouts[0], timeouts[1])
         self.assertGreater(timeouts[1], timeouts[2])
+        for actual, expected in zip(timeouts, (0.12, 0.10, 0.08)):
+            self.assertAlmostEqual(actual, expected, places=5)
 
     async def test_transport_errors_are_not_format_retried(self):
         for exc in [RuntimeError("transport down"), TimeoutError("upstream timeout")]:
