@@ -49,12 +49,15 @@ def due(row, now):
     return candidate(row) and status(row) == "pending" and row.get("proofRetryAt", 0) <= now
 
 
-def failure(row, now):
+def failure(row, now, *, retryable=False):
+    from src.services.social_intake import backoff
+
     attempts = row.get("proofAttempts", 0) + 1
-    done = attempts >= 3
+    recover = retryable and row.get("social") and not row.get("manual")
+    done = attempts >= 3 and not recover
     note = "自动校对未通过，已保留原稿。" if done else "已保留原稿，系统将自动重试校对。"
     return dict(proof=dict(status="error" if done else "pending", note=note),
-                proofAttempts=attempts, proofRetryAt=now + 30 * attempts)
+                proofAttempts=attempts, proofRetryAt=now + (backoff(attempts, 30) if recover else 30 * attempts))
 
 
 def reset_by_user():

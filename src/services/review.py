@@ -11,7 +11,7 @@ from threading import RLock
 from urllib.parse import urlencode
 
 from src.core.file_utils import write_json_atomic
-from src.services import leaf_inbox as triage, proof_state, review_types, social_feed
+from src.services import leaf_inbox as triage, proof_state, review_types, social_feed, social_intake
 from src.services import review_actions as actions
 from src.services.review_actions import Conflict, require as _require
 from src.services.post_drafts import current_translation, sent_view, slack_draft_id
@@ -418,7 +418,7 @@ class Desk:
             changes = await model(r, messages)
         except Exception as exc:
             log.warning("Proofreading incomplete (%s)", type(exc).__name__)
-            changes = proof_state.failure(r, time.time())
+            changes = proof_state.failure(r, time.time(), retryable=social_intake.transient(exc))
         try:
             current, _ = await asyncio.to_thread(self._sync, row["cid"], row["ts"], allowed)
             if current["fingerprint"] != r["fingerprint"] or current["version"] != r["version"]:
@@ -525,8 +525,11 @@ class Desk:
             attempts = r["attempts"] + 1
             reason = "自动处理未完成，已保留进度"
             try:
-                await save(state="check", progress="稍后重试" if attempts < 3 else "可重试",
-                           reason=reason, failed=True, attempts=attempts, retry_at=time.time() + 60 * attempts,
+                recover = bool(r.get("social") and not r["manual"] and social_intake.transient(exc))
+                delay = social_intake.backoff(attempts) if recover else 60 * attempts
+                await save(state="check", progress="稍后重试" if attempts < 3 or recover else "可重试",
+                           reason=reason, failed=True, attempts=attempts, retry_at=time.time() + delay,
+                           recoverSocial=recover,
                            warnings=[reason])
             except Conflict:
                 pass
@@ -535,5 +538,6 @@ class Desk:
         with self.lock:
             for r in list(self.rows.values()):
                 if (r["cid"] in allowed and r["state"] == "check" and r["failed"] and not r["manual"]
-                        and r["attempts"] < 3 and time.time() >= r["retry_at"]):
+                        and not r["blocked"] and (r["attempts"] < 3 or r.get("recoverSocial"))
+                        and time.time() >= r["retry_at"]):
                     self._save(r, state="working", failed=False, progress="继续处理", warnings=[])

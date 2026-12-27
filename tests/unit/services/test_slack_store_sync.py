@@ -220,6 +220,49 @@ def test_sync_all_only_asks_for_new_messages(env):
     assert inbox.sync_all()["new"] == 1
 
 
+def test_watch_finds_release_in_unfollowed_thread_even_when_already_read(env):
+    inbox, slack, clock = env
+    root = slack.add(1)
+    inbox.db.social_changes(CID)
+    inbox.db.watch_social({CID}, lambda: None)
+    inbox.sync_all()
+    root.update(thread_ts=ts(1), latest_reply=ts(2), reply_count=1)
+    slack.threads[ts(1)] = [root, dict(user=ME, ts=ts(2), thread_ts=ts(1), text="posted")]
+    advance(inbox, clock, 62)
+    inbox.sync_all()
+    assert inbox.db.message(CID, ts(1))["latest_reply"] == ts(2)
+    assert inbox.db.message(CID, ts(2))["text"] == "posted"
+    before = len([c for c in slack.calls if c[0]=="conversations.replies"])
+    advance(inbox, clock, 62)
+    inbox.sync_all()
+    assert len([c for c in slack.calls if c[0]=="conversations.replies"]) == before == 1
+
+
+def test_read_threads_prefer_recent_missing_replies_and_limit_extra_requests(env, monkeypatch):
+    inbox, slack, clock = env
+    inbox.db.watch_social({CID}, lambda: None)
+    threads = [
+        dict(channel_id=CID, thread_ts=ts(i - 1000000), latest_reply=ts(i + 1), has_unreads=False)
+        for i in (30, 20, 10, 0, -900000)
+    ]
+    monkeypatch.setattr(inbox, "threads", lambda: {"threads": threads})
+    for t in threads:
+        root = t["thread_ts"]
+        slack.threads[root] = [
+            dict(user=ME, ts=root, thread_ts=root, text="intro", latest_reply=t["latest_reply"], reply_count=1),
+            dict(user=ME, ts=t["latest_reply"], thread_ts=root, text="posted"),
+        ]
+
+    def requests():
+        return [slack.threads[p["ts"]][1]["ts"] for m, p in slack.calls if m == "conversations.replies"]
+
+    inbox.sync_all()
+    assert requests() == [ts(31), ts(21), ts(11)]
+    advance(inbox, clock, 62)
+    inbox.sync_all()
+    assert requests() == [ts(31), ts(21), ts(11), ts(1)]
+
+
 def test_store_survives_restart(tmp_path):
     db = SlackStore(tmp_path / "s.db")
     db.upsert(CID, [{"ts": ts(1), "text": "a"}, {"ts": ts(2), "text": "b", "thread_ts": ts(2)}], in_history=True)

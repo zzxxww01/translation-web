@@ -136,7 +136,7 @@ def inspect(inbox, folder, c, t, owner, config, profile=None):
     elif profile.get("since"):
         job = social_editor.proposal(raw, decision, owner, config, since=profile["since"])
         if job:
-            return job
+            return social_editor.restore_approval(folder, c, owner, job, raw)
     if decision["state"] in ("noise", "wait", "context") and not decision.get("parts"):
         return {"state": decision["state"]}
     return decision
@@ -422,7 +422,7 @@ def sync_referrals(inbox, folder, source, c, me, rules, since):
             raw
             and raw[0]["ts"] == t
             and float(raw[-1]["ts"]) >= since
-            and (raw[0].get("reply_count") or 0) <= len(raw) - 1
+            and not gate.incomplete(raw)
         ):
             result = social_editor.referral(raw, me, rules, c)
             if (
@@ -472,6 +472,8 @@ def sync_referrals(inbox, folder, source, c, me, rules, since):
                 d = gate.evaluate(raw, me, rules)
                 if d.get("direct") and d.get("parts") and not d.get("refs"):
                     result = social_editor.proposal(raw, d, me, rules, since=since)
+                    if result:
+                        result = social_editor.restore_approval(folder, source, me, result, raw)
         db.social_checked(source, t, rev, result or {"state": "noise"})
 
 

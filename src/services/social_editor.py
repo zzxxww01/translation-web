@@ -308,21 +308,49 @@ async def analyze(context):
     )
 
 
-async def poll(db, channels, folder, me, rules, model=analyze):
+def decision_file(folder, c, me, job):
+    return folder / "decisions" / (gate.digest([c, me, job["event"]]) + ".json")
+
+
+def restore_approval(folder, c, me, job, raw):
+    """A new 'thanks' must not park a final, invalidate an open editor or abandon a running translation."""
+    file = decision_file(folder, c, me, job)
+    if not file.exists():
+        return job
+    try:
+        cached = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return job
+    if (cached.get("state") != "go" or cached.get("signature") != job["signature"]
+            or cached.get("evidence") not in {float(t) for t in job["proofs"]}
+            or not set(cached.get("parts", ())) <= {m["ts"] for m in raw}):
+        return job
+    return {k:v for k,v in job.items() if k not in ("proofs","cards","attempts","retry")} | cached
+
+
+async def poll(db, channels, folder, me, rules, model=None, *, on_ready=None):
     async def one(c, t, rev, job):
         raw = db.thread(c, t)
         if not raw or raw[0]["ts"] != t:
             return 0
-        file = folder / "decisions" / (gate.digest([c, me, job["event"]]) + ".json")
+        file = decision_file(folder, c, me, job)
         try:
-            if file.exists():
-                cached = json.loads(file.read_text(encoding="utf-8"))
-                verdict = dict(job, **cached)
+            # A substantive new clearance can resolve a previous wait. A duplicate
+            # reply or reaction must not buy another classification or translation.
+            proofs = gate.digest(sorted({
+                (m.get("user") or "", gate.plain(m.get("text") or "").casefold())
+                for m in raw if m["ts"] in job["proofs"]
+            }))
+            cached = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+            reuse = cached and (cached["state"] != "wait" or cached.get("clearance") == proofs)
+            if reuse:
+                verdict = {k:v for k,v in job.items() if k not in ("proofs","cards","attempts","retry")}
+                verdict.update({k:v for k,v in cached.items() if k not in ("clearance","signature","evidence")})
             else:
                 context = prompt(raw, job, me, rules.get(c, {}))
                 if len(context) > 110000:
                     raise ValueError("Thread too long")
-                reply = await model(context)
+                reply = await (model or analyze)(context)
                 if not isinstance(reply, dict) or reply.get("state") not in (
                     "send",
                     "hold",
@@ -334,14 +362,21 @@ async def poll(db, channels, folder, me, rules, model=analyze):
                 verdict = resolve(raw, job, reply)
             if not db.social_resolve(c, t, rev, verdict):
                 return 0
+            if on_ready and verdict["state"] == "go":
+                on_ready()
             file.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
-            if not file.exists():
+            if not reuse:
+                if verdict["state"] == "wait":
+                    verdict["clearance"] = proofs
                 write_json_atomic(
                     file,
                     {
                         k: verdict[k]
                         for k in (
                             "state",
+                            "clearance",
+                            "signature",
+                            "evidence",
                             "parts",
                             "card",
                             "material",
@@ -364,12 +399,13 @@ async def poll(db, channels, folder, me, rules, model=analyze):
                 rev,
                 dict(
                     job,
-                    state="wait" if count >= 3 else "judge",
+                    state="judge" if count < 3 or gate.transient(exc) else "wait",
                     attempts=count,
-                    retry=time.time() + 60 * count,
+                    retry=time.time() + gate.backoff(count),
                 ),
             )
             return 0
 
     jobs = [j for c in channels for j in db.social_jobs(c, time.time())]
+    jobs.sort(key=lambda j: (not j[3].get("direct"), -float(j[1])))
     return sum(await asyncio.gather(*(one(*j) for j in jobs[:3]))) if jobs else 0

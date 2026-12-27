@@ -183,6 +183,7 @@ async def _work(desk, key, allowed, lane="translation"):
     try:
         if lane == "translation":
             await desk.process(key, allowed, _extract, review_translation.produce)
+            return True
         elif lane == "proof":
             await desk.proof_pass(key, allowed, review_proof.proofread)
         else:
@@ -191,7 +192,7 @@ async def _work(desk, key, allowed, lane="translation"):
         log.warning("Review task unavailable (%s)", type(exc).__name__)
 
 
-async def _select_social(desk, allowed):
+async def _select_social(desk, allowed, on_ready=None):
     path = desk.path / "social"
     rules = await asyncio.to_thread(social_feed.read, path / "policy.json")
     profiles = await asyncio.to_thread(social_feed.read, path / "editor.json")
@@ -201,8 +202,8 @@ async def _select_social(desk, allowed):
                 rules[referral] = rules.get(c, {})
     auth = await asyncio.to_thread(desk.inbox.auth)
     channels = (desk.social_channels | desk.referrals).intersection(allowed)
+    completed = await social_editor.poll(desk.inbox.db, channels, path, auth["user_id"], rules, on_ready=on_ready)
     updated = await asyncio.to_thread(social_reports.refresh, desk.inbox, path, allowed, auth["user_id"])
-    completed = await social_editor.poll(desk.inbox.db, channels, path, auth["user_id"], rules)
     if updated:
         return True
     return completed + await social_archive.poll(desk)
@@ -212,6 +213,24 @@ async def worker():
     running = {}
     next_scan = 0
     selection = None
+    pending_selection = False
+    subscribed = None
+    loop = asyncio.get_running_loop()
+
+    def rescan():
+        nonlocal next_scan
+        next_scan = 0
+        _wake.set()
+
+    def notify():
+        # Slack writes are committed from several worker threads.
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(rescan)
+
+    def completed(task):
+        if not task.cancelled() and task.exception() is None and task.result():
+            _wake.set()
+
     try:
         while True:
             _wake.clear()
@@ -223,10 +242,18 @@ async def worker():
                         if done.result():
                             next_scan = 0
                     if time.monotonic() >= next_scan:
-                        await asyncio.to_thread(_scan, desk, allowed)
+                        # Do not lose an invalidation arriving during a scan.
                         next_scan = time.monotonic() + 30
-                        if selection is None and desk.social_channels:
-                            selection = asyncio.create_task(_select_social(desk, allowed))
+                        await asyncio.to_thread(_scan, desk, allowed)
+                        if subscribed is not None and subscribed is not desk.inbox.db:
+                            subscribed.watch_social((), None)
+                        subscribed = desk.inbox.db
+                        subscribed.watch_social(desk.social_channels | desk.referrals, notify)
+                        pending_selection = bool(desk.social_channels)
+                    if pending_selection and selection is None:
+                        pending_selection = False
+                        selection = asyncio.create_task(_select_social(desk, allowed, rescan))
+                        selection.add_done_callback(lambda _: _wake.set())
                     queues = {"rewrite": desk.editor_queue(allowed, rewrite=True),
                               "translation": desk.pending(allowed),
                               "proof": await asyncio.to_thread(desk.proof_queue, allowed)}
@@ -242,6 +269,8 @@ async def worker():
                                 break
                             if not any(k == key for _, k in running):
                                 running[lane, key] = asyncio.create_task(_work(desk, key, allowed, lane))
+                                if lane == "translation":
+                                    running[lane, key].add_done_callback(completed)
                                 slots -= 1
             except Exception as exc:
                 log.warning("Review queue unavailable (%s)", type(exc).__name__)
@@ -250,6 +279,8 @@ async def worker():
             except asyncio.TimeoutError:
                 pass
     finally:
+        if subscribed is not None:
+            subscribed.watch_social((), None)
         if selection is not None:
             selection.cancel()
             await asyncio.gather(selection, return_exceptions=True)
