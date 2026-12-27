@@ -28,6 +28,31 @@ const actionableGroup = (group: Group) => ['ready', 'check', 'compare'].includes
 export const actionable = (t: Task) => actionableGroup(groupOf(t));
 export const taskType = (row: Task) => row.taskType?.trim() || row.kind.trim() || '其他';
 
+// The source (channel, DM, mention) is independent of the text to be reviewed.
+type Work = { family: string; action: string; use: string };
+const work: Record<string, Work> = {
+  图文帖: { family: '帖子翻译', action: '审核图文帖', use: '复制中文帖文，搭配原帖图片使用。' },
+  文字帖: { family: '帖子翻译', action: '审核文字帖', use: '复制中文帖文，是否发布由你决定。' },
+  帖子: { family: '帖子翻译', action: '审核帖子译文', use: '复制中文帖文，是否发布由你决定。' },
+  转发配文: { family: '帖子翻译', action: '审核转发配文', use: '引用原帖时，复制这段中文配文。' },
+  视频配文: { family: '音视频配文', action: '审核视频配文', use: '只需审核随视频发布的中文配文。' },
+  音频配文: { family: '音视频配文', action: '审核音频配文', use: '只需审核随音频发布的中文配文。' },
+  长文翻译: { family: '长文翻译', action: '审核长文译稿', use: '通读文章译文，确认后复制全文。' },
+  私信回复: { family: '私信回复', action: '审核私信回复', use: '复制回复草稿后，由你在私信中发送。' },
+  回复文案: { family: '回复文案', action: '审核回复文案', use: '对照原讨论审核回复内容，确认后复制。' },
+  短讯: { family: '短讯翻译', action: '审核短讯译文', use: '审核这条消息的译文，确认后复制。' },
+};
+
+export function workFor(t: Task): Work {
+  const type = taskType(t);
+  return work[type === '文章' ? '长文翻译' : type] ?? {
+    family: '其他译稿', action: type === '其他' ? '审核译稿' : '审核' + type + '译文', use: '审核译文，确认后复制。',
+  };
+}
+
+export const sourceName = (t: Task) =>
+  t.privateMessage ? 'Slack 私信' : t.channel ? '#' + t.channel : 'Slack';
+
 export function byType(items: Task[]) {
   const buckets = new Map<string, Task[]>();
   for (const row of items) {
@@ -40,23 +65,23 @@ export function byType(items: Task[]) {
 
 export function reviewLanes(items: Task[]) {
   const lanes = new Map<string, Task[]>();
-  const social = items.some(t => t.selection);
-  const key = (t: Task) => {
-    if (t.completeOnly) return t.direct ? '提到我' : 'Slack 帖子';
-    return !social ? taskType(t) : t.backfill ? '历史补稿' : t.direct ? '点名优先' : t.selection ? '主动选稿' : '其他译稿';
-  };
   for (const row of items) {
-    const lane = key(row);
+    const lane = !row.completeOnly && row.selection
+      ? row.backfill ? '历史补稿' : row.direct ? '点名优先' : '主动选稿'
+      : workFor(row).family;
     if (!lanes.has(lane)) lanes.set(lane, []);
     lanes.get(lane)!.push(row);
   }
-  if (!social) return lanes;
+  for (const [key, tasks] of lanes) {
+    if (key === '帖子翻译' || key === '音视频配文')
+      lanes.set(key, [...byType(tasks).values()].flat());
+  }
   lanes.get('历史补稿')?.sort((a, b) =>
     (b.priority ?? b.historyPriority ?? 0) - (a.priority ?? a.historyPriority ?? 0) ||
     (b.postedAt ?? b.updated) - (a.postedAt ?? a.updated)
   );
-  const order = ['提到我', '点名优先', 'Slack 帖子', '主动选稿', '其他译稿', '历史补稿'];
-  return new Map([...lanes].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)));
+  // The first item determines family order. Keep legacy backfills last.
+  return new Map([...lanes].sort(([a], [b]) => Number(a === '历史补稿') - Number(b === '历史补稿')));
 }
 
 export function orderedTasks(items: Task[]) {
@@ -64,7 +89,8 @@ export function orderedTasks(items: Task[]) {
     (a, b) =>
       groups.indexOf(groupOf(a)) - groups.indexOf(groupOf(b)) ||
       (actionable(a)
-        ? (a.due || Infinity) - (b.due || Infinity) || Number(!!b.direct) - Number(!!a.direct) ||
+        ? Number(!!a.historyOnly) - Number(!!b.historyOnly) ||
+          (a.due || Infinity) - (b.due || Infinity) || Number(!!b.direct) - Number(!!a.direct) ||
           (b.priority ?? 0) - (a.priority ?? 0) || (a.validUntil ?? Infinity) - (b.validUntil ?? Infinity)
         : 0) ||
       (b.copied_at && b.state === 'done' ? b.copied_at : b.updated) -
@@ -106,7 +132,7 @@ export function issues(t: Task): string[] {
 export function actionLabel(t: Task) {
   switch (groupOf(t)) {
     case 'ready':
-      return '审阅译文';
+      return '打开终稿';
     case 'compare':
       return '对比版本';
     case 'check':
@@ -192,6 +218,9 @@ export function matches(t: Task, text: string) {
       t.selection,
       t.kind,
       taskType(t),
+      workFor(t).family,
+      groupOf(t) === 'ready' ? workFor(t).action : '',
+      t.privateMessage ? 'Slack 私信' : '',
       ...(t.proof
         ? [t.proof.note, t.proof.question, ...(t.proof.options ?? []), ...(t.proof.changes ?? [])]
         : [t.reason, t.progress, t.editor?.focus, ...(t.warnings ?? []), ...(t.editor?.findings ?? [])]),

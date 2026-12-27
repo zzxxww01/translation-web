@@ -12,6 +12,11 @@ _QUOTE = re.compile(
     r"\b(?:qt|qrt)\s+(?:of|this|URL|rt)\b|"
     r"(?:引用转发|转发配文|转推文案|请转发|转发文案)", re.I,
 )
+_DM_REPLY = re.compile(
+    r"^(?:(?:please|can (?:we|you)|could (?:we|you))\s+)?reply (?:to|via|in|by) "
+    r"(?:(?:a|the|this|that|my|their|his|her) )?(?:dms?|direct messages?|private messages?)\b|"
+    r"^(?:请|麻烦)?(?:帮我|帮忙)?(?:回(?:复)?(?:这条|这封|一下)?私信|私信回复)", re.I,
+)
 _REPLY = re.compile(
     r"^(?:(?:please|can (?:we|you)|could (?:we|you))\s+)?reply(?:\s+(?:to|with)\b|[ :：]*$)|"
     r"^(?:[\w.-]+ ){1,3}reply[ :：]*$|(?:评论回复|回复文案|请回复|回复这条|^回复[：: ])", re.I,
@@ -46,6 +51,8 @@ def classify(kind, messages):
             text = " ".join(_MARKUP.sub(lambda m: " URL " if "http" in m[0].lower() else " ", line).split())
             if not text or _NEGATIVE.search(text):
                 continue
+            if _DM_REPLY.search(text):
+                return "私信回复"
             if _REPLY.search(text):
                 return "回复文案"
             if _QUOTE.search(text):

@@ -30,6 +30,7 @@ export interface ReviewSummary {
   blocked?: boolean;
   failed?: boolean;
   direct?: boolean;
+  privateMessage?: boolean;
   selection?: string;
   completeOnly?: boolean;
   historyOnly?: boolean;

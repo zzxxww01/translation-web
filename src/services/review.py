@@ -65,6 +65,7 @@ def _summary(r):
     summary = {k: r[k] for k in SUMMARY} | actions.fields(r) | {
         "proof": proof_state.public(r), "chars": len(r["body"]), "postedAt": float(r["ts"]), "warnings": r["warnings"],
         "hasSuggestion": bool(r["suggestion"]), "hasSource": bool(r["source"]), "extract": r["extract"],
+        "privateMessage": r["cid"].startswith("D"),
     }
     if s := r.get("social"):
         if s.get("completeOnly"):
