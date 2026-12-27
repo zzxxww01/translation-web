@@ -375,7 +375,7 @@
   color: #50525c;
 }
 .review-desk [data-group='ready'] .ag-prompt { color: var(--muted); }
-.review-desk [data-group='ready'] [data-expanded='false'] .ag-description {
+.review-desk .ag-task[data-group='ready'][data-expanded='false'] .ag-description {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;

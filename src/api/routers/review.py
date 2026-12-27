@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from src.services import repost_queue, review_editor, review_proof, review_source, review_translation, slack_backfill
 from src.services.review import Desk, Conflict
+from src.services import review_followups
 from src.services import monthly_agent, monthly_import, social_archive, social_editor, social_feed, social_reports
 from src.settings import settings
 from . import leaf, leaf_intake, post_drafts
@@ -63,9 +64,26 @@ def board(response: Response):
     try:
         desk, allowed = _current()
         return dict(items=desk.items(allowed), enabled=True, sync=slack_backfill.summary(desk.inbox),
-                    monthly=monthly_agent.summary(desk, allowed))
+                    monthly=monthly_agent.summary(desk, allowed), followups=review_followups.items(desk, allowed))
     except Exception as exc:
         raise HTTPException(503, "无法读取 Slack，请检查连接和账号") from exc
+
+
+class FollowupChange(BaseModel):
+    model_config = {"strict": True, "extra": "forbid"}
+    done: bool
+    version: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/followups/{key}")
+def mark_followup(key: str, change: FollowupChange):
+    try:
+        desk, allowed = _current()
+        return review_followups.mark(desk, allowed, key, change.version, change.done)
+    except KeyError as exc:
+        raise HTTPException(404, "跟进事项已变更或不可见") from exc
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 class MonthlySave(BaseModel):

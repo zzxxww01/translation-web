@@ -35,6 +35,69 @@ def office(tmp_path):
     db.close()
 
 
+def test_followups_use_verified_sources_own_state_and_never_mutate_the_review(office):
+    import json
+    from src.services import review_followups as follow
+    o = office
+    c, t, desk = o.c, o.t, o.desk
+    folder = desk.path / "followups"
+    folder.mkdir()
+    entry = dict(cid=c, ts=t, stamp=follow.signature(o.root), kind="channel", author="Kim",
+                 title="核对账号来源", note="需要反馈", draft="Is there a link?")
+    (folder / "sources.json").write_text(json.dumps({"since": time.time(), "entries": [entry]}))
+    assert follow.items(desk, {}) == []
+    item, = follow.items(desk, o.allowed)
+    assert item["draft"] == entry["draft"] and item["state"] == "open"
+    with pytest.raises(KeyError):
+        follow.mark(desk, {}, item["id"], item["version"], True)
+    done = follow.mark(desk, o.allowed, item["id"], item["version"], True)
+    assert done["state"] == "done" and not desk.rows
+    assert follow.items(o.new(), o.allowed) == [done]
+    with pytest.raises(Conflict):
+        follow.mark(desk, o.allowed, item["id"], item["version"], False)
+    assert follow.mark(desk, o.allowed, done["id"], done["version"], False)["state"] == "open"
+    o.db.upsert(c, [dict(o.root, text="cancelled")], True)
+    assert follow.items(desk, o.allowed) == []
+
+
+def test_new_asks_use_local_threads_and_do_not_promote_a_mention_into_a_reply(office, monkeypatch):
+    import json
+    from src.services import review_followups as follow
+    o = office
+    now = time.time() - 250
+    folder = o.desk.path / "followups"
+    folder.mkdir()
+    (folder / "sources.json").write_text(json.dumps({"since": now, "entries": []}))
+    d = "D12345678"
+    allowed = {**o.allowed, d: "Lee"}
+    def put(i, text, c=o.c, **params):
+        ts = f"{now + i:.6f}"
+        o.db.upsert(c, [{"ts": ts, "user": "U2", "text": text, **params}], "thread_ts" not in params)
+        return ts
+    put(1, "<@U1>")
+    put(2, "Thanks <@U1>!")
+    put(3, "Could you translate this article into Chinese?", d)
+    root = put(4, "Here is the podcast")
+    put(5, "<@U1> please subtitle this clip", thread_ts=root)
+    ask = put(6, "<@U1> can you verify the account?")
+    put(7, "Did you manage to find it?", d)
+    put(8, "Could you check it?", bot_id="BOT")
+    put(9, "<@U1> please don't translate the article")
+    put(10, "<@U3> please translate this article", d)
+    put(11, "FYI, released yesterday")
+    items = follow.items(o.desk, allowed)
+    assert sorted(i["kind"] for i in items) == ["article", "channel", "dm", "media"]
+    assert root in next(i for i in items if i["kind"] == "media")["url"]
+    assert next(i for i in items if i["kind"] == "dm")["url"] == "/slack?c=" + d
+    assert not o.desk.rows
+    with monkeypatch.context() as m:
+        m.setattr(o.db, "thread", lambda *_: pytest.fail("unchanged thread parsed again"))
+        assert follow.items(o.desk, allowed) == items
+    put(12, "Confirmed", thread_ts=ask, user="U1")
+    assert sorted(i["kind"] for i in follow.items(o.desk, allowed)) == ["article", "dm", "media"]
+    assert all(i["kind"] == "media" for i in follow.items(o.desk, o.allowed))
+
+
 async def produce(source, *, stages, title, checkpoint):
     for step in ["初译", "易读", "地道", "定稿"][len(stages):]:
         stages = stages + [step]
