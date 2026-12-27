@@ -24,6 +24,30 @@
   margin: 0 5px 16px calc(var(--person) + var(--gutter) + 5px);
   min-width: 0;
 }
+.review-desk .wk-material {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.review-desk .wk-material > span {
+  display: flex;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.review-desk .wk-material button {
+  min-width: 0;
+  min-height: 34px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.review-desk .wk-material button > span { min-width: 0; }
 .review-desk .qv-final {
   font-size: 16px;
   line-height: 1.86;
