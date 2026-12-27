@@ -41,7 +41,10 @@ export function byType(items: Task[]) {
 export function reviewLanes(items: Task[]) {
   const lanes = new Map<string, Task[]>();
   const social = items.some(t => t.selection);
-  const key = (t: Task) => !social ? taskType(t) : t.backfill ? '历史补稿' : t.direct ? '点名优先' : t.selection ? '主动选稿' : '其他译稿';
+  const key = (t: Task) => {
+    if (t.completeOnly) return t.direct ? '提到我' : 'Slack 帖子';
+    return !social ? taskType(t) : t.backfill ? '历史补稿' : t.direct ? '点名优先' : t.selection ? '主动选稿' : '其他译稿';
+  };
   for (const row of items) {
     const lane = key(row);
     if (!lanes.has(lane)) lanes.set(lane, []);
@@ -52,7 +55,7 @@ export function reviewLanes(items: Task[]) {
     (b.priority ?? b.historyPriority ?? 0) - (a.priority ?? a.historyPriority ?? 0) ||
     (b.postedAt ?? b.updated) - (a.postedAt ?? a.updated)
   );
-  const order = ['点名优先', '主动选稿', '其他译稿', '历史补稿'];
+  const order = ['提到我', '点名优先', 'Slack 帖子', '主动选稿', '其他译稿', '历史补稿'];
   return new Map([...lanes].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)));
 }
 
@@ -136,6 +139,7 @@ export function promptFor(t: Task) {
   const focus = t.editor?.focus?.trim();
   switch (groupOf(t)) {
     case 'ready':
+      if (t.completeOnly && t.excerpt) return t.excerpt;
       if (t.selection) return t.selection;
       if (t.proof?.status === 'verified')
         return proofBrief(t)?.summary || t.proof.note || t.editor?.summary || '校对完成，请通读终稿并复制。';

@@ -31,6 +31,11 @@ export interface ReviewSummary {
   failed?: boolean;
   direct?: boolean;
   selection?: string;
+  completeOnly?: boolean;
+  historyOnly?: boolean;
+  shelved?: boolean;
+  excerpt?: string;
+  missingFiles?: number;
   platform?: string;
   requestUrl?: string;
   backfill?: boolean;

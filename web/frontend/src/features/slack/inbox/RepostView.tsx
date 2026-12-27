@@ -217,8 +217,8 @@ export function RepostView({ tabs, onOpen, onTranslate }: {
         <label className="mt-4 flex cursor-pointer items-center gap-3 rounded-xl border border-border-subtle bg-white/70 px-4 py-2.5">
           <Sparkles className="h-4 w-4 shrink-0 text-primary-500" />
           <span className="min-w-0 flex-1 text-sm text-text-primary">
-            自动选稿并翻译
-            <span className="block text-xs text-text-muted">确认发稿后再翻译、润色和校对。排期、暂缓和等待素材的帖子留在后台。</span>
+            自动翻译完整原稿
+            <span className="block text-xs text-text-muted">Slack 原稿和讨论串齐全后自动翻译、润色和校对。是否发布由你决定。</span>
           </span>
           <button type="button" role="switch" aria-checked={auto}
             onClick={() => saveSettings.mutate({ auto_translate_repost: !auto })}

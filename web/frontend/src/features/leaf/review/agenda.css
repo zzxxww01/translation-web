@@ -108,6 +108,18 @@
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
+.review-desk .ag-history {
+  border-radius: 7px;
+  background: var(--soft, #faf3f6);
+  color: var(--brand);
+  padding: 6px 9px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.review-desk .ag-history:hover { color: var(--strong); }
+@media (max-width: 500px) {
+  .review-desk .ag-history { padding: 5px 6px; font-size: 12px; }
+}
 .review-desk .ag-retry {
   color: #993a2a;
   padding: 4px 7px;

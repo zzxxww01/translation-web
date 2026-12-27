@@ -41,7 +41,8 @@ def _guard(c, t):
 @lru_cache(maxsize=1)
 def _desk(owner):
     ws = leaf.workspace()
-    return Desk(ws.root / "review" / owner, get_slack_inbox(), post_drafts.get_draft_store(), ws, _guard, automatic_proof=True)
+    return Desk(ws.root / "review" / owner, get_slack_inbox(), post_drafts.get_draft_store(), ws, _guard,
+                automatic_proof=True, complete_only=True)
 
 
 def _current():
@@ -193,6 +194,8 @@ async def _work(desk, key, allowed, lane="translation"):
 
 
 async def _select_social(desk, allowed, on_ready=None):
+    if desk.complete_only:
+        return 0
     path = desk.path / "social"
     rules = await asyncio.to_thread(social_feed.read, path / "policy.json")
     profiles = await asyncio.to_thread(social_feed.read, path / "editor.json")
@@ -249,7 +252,7 @@ async def worker():
                             subscribed.watch_social((), None)
                         subscribed = desk.inbox.db
                         subscribed.watch_social(desk.social_channels | desk.referrals, notify)
-                        pending_selection = bool(desk.social_channels)
+                        pending_selection = bool(desk.social_channels) and not desk.complete_only
                     if pending_selection and selection is None:
                         pending_selection = False
                         selection = asyncio.create_task(_select_social(desk, allowed, rescan))

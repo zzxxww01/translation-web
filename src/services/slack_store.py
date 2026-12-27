@@ -203,18 +203,27 @@ class SlackStore:
                    AND touched=0 AND due=0 AND started=0 AND cursor=''""",
                 (now, now + 30 * 86400, cid, root, signature))
 
-    def social_changes(self, cid, limit=256, *, mode="social"):
-        """Initialize from the entire local history once. Normal polling reads the dirty index only."""
+    def social_changes(self, cid, limit=256, *, mode="social", since=None, include=()):
+        """Seed the selected range once. Normal polling reads the dirty index only."""
         with self._lock:
             if not self._db.execute("SELECT 1 FROM social_channels WHERE cid=? AND mode=?", (cid, mode)).fetchone():
                 self._db.execute("BEGIN IMMEDIATE")
                 try:
                     self._db.execute("INSERT INTO social_channels VALUES(?,?) ON CONFLICT(cid) "
                                      "DO UPDATE SET mode=excluded.mode", (cid, mode))
-                    self._db.execute("UPDATE social_topics SET rev=rev+1 WHERE cid=?", (cid,))
-                    self._db.execute("""INSERT OR IGNORE INTO social_topics(cid,root)
-                        SELECT DISTINCT channel_id,coalesce(nullif(thread_ts,''),ts)
-                        FROM messages WHERE channel_id=? AND deleted=0""", (cid,))
+                    if since is None:
+                        self._db.execute("UPDATE social_topics SET rev=rev+1 WHERE cid=?", (cid,))
+                        self._db.execute("""INSERT OR IGNORE INTO social_topics(cid,root)
+                            SELECT DISTINCT channel_id,coalesce(nullif(thread_ts,''),ts)
+                            FROM messages WHERE channel_id=? AND deleted=0""", (cid,))
+                    else:
+                        # Only recheck existing drafts and messages in the configured Slack intake window.
+                        self._db.execute("""INSERT INTO social_topics(cid,root)
+                            SELECT DISTINCT channel_id,coalesce(nullif(thread_ts,''),ts)
+                            FROM messages WHERE channel_id=? AND deleted=0 AND ts_num>=?
+                            ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1""", (cid, since))
+                        self._db.executemany("""INSERT INTO social_topics(cid,root) VALUES(?,?)
+                            ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1""", ((cid,t) for t in include))
                     self._db.execute("COMMIT")
                 except Exception:
                     self._db.execute("ROLLBACK")
@@ -232,8 +241,8 @@ class SlackStore:
                 self._db.execute("BEGIN IMMEDIATE")
                 try:
                     if self._db.execute("INSERT OR IGNORE INTO social_imports VALUES (?,?)", (cid, batch)).rowcount:
-                        self._db.executemany("UPDATE social_topics SET rev=rev+1 WHERE cid=? AND root=?",
-                                             [(cid, t) for t in roots])
+                        self._db.executemany("""INSERT INTO social_topics(cid,root) VALUES(?,?)
+                            ON CONFLICT(cid,root) DO UPDATE SET rev=rev+1""", [(cid, t) for t in roots])
                     self._db.execute("COMMIT")
                 except Exception:
                     self._db.execute("ROLLBACK")

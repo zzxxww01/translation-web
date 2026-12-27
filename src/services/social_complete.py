@@ -1,0 +1,334 @@
+"""Local Slack source assembly. No publishing judgement, model call or date-based removal."""
+
+from __future__ import annotations
+
+import logging
+import re
+
+from src.services import social_editor, social_intake as gate
+from src.services.slack_inbox import TS_RE
+
+log = logging.getLogger(__name__)
+LABEL = re.compile(
+    r"^\s*\*{0,2}(?:(?:final|updated|revised|new)\s+)?(?:tweet|post|caption|copy|thread|poast|正文|文案|定稿|修订稿|最新文案)\s*[:：]\**\s*",
+    re.I,
+)
+NUMBER = re.compile(r"^\s*[*（(]*\s*(\d{1,2})\s*/\s*(\d{1,2})(?=$|[\s.:：）)*-])")
+CHAT = re.compile(
+    r"^(?:thanks?\b|thank you\b|looks good\b|sounds good\b|please (?:post|share|repost|translate)\b|(?:will|can|could|should) (?:you|we|u)\b|(?:i(?:'ll| will)? )?(?:will post|posted (?:on|to)|scheduled for)\b|收到|谢谢|麻烦|请转发|请翻译)",
+    re.I,
+)
+PENDING = re.compile(
+    r"\b(?:copy|text|caption|body|post|thread|chart|image|graphics?|video|assets?)\s*(?:(?:is|are)\s+)?(?:coming soon|to come|to follow|pending|tbd|not ready)\b|待补(?:充|齐)|文案稍后|(?:图表|正文|附件)待定",
+    re.I,
+)
+TRUNCATED = re.compile(r"(?:…|\.\.\.|[（(]待续[)）])\s*$")
+PLACEHOLDER = re.compile(r"\[(?:insert |add )?(?:image|link|chart|text|copy|tbd|待补|链接)\]", re.I)
+
+
+END_NUMBER = re.compile(r"(?:^|\s)[（(]?(\d{1,2})/(\d{1,2})[）)]?\s*$")
+OPEN_NUMBER = re.compile(r"^\s*(\d{1,2})/\s+")
+REPLACEMENT = re.compile(
+    r"^\s*\**(?:(?:revised|updated|final|new)\s+(?:tweet|post|caption|copy|thread)|定稿|修订稿|最新文案)\s*[:：]",
+    re.I,
+)
+META = re.compile(
+    r"^(?:hey\b|hi (?:guys|team)|idk\b|not sure\b|i (?:think|wonder|enjoy|meant|would|changed|agree|disagree)\b|"
+    r"yes\b|no\b|if not\b|bro\b|don['’]?t (?:want|post)\b|(?:please|pls|plz) (?:post|share)|"
+    r"(?:q?rt|qt)\s*$|(?:we|i) (?:should|can|will) (?:post|share)\b)|"
+    r"\b(?:poa?st\s*(?:\d+|for)|posts for|post this|post it|how does this sound|"
+    r"voice acting|voice clone|our brand|do you want|what ratio|sound like me)\b",
+    re.I,
+)
+HINT = re.compile(r"(?:\b(?:thread|poa?st|caption|qrt|tweet)\b|:thread:|<!subteam|正文|文案)", re.I)
+
+
+def body(raw, owner, focus):
+    """Collect the author's copy or an explicit numbered series, never requiring release signals."""
+    snippets = []
+    numbered = []
+    author = raw[0].get("user")
+    header = raw[0].get("text") or ""
+    cue = focus or HINT.search(header)
+    chatting = False
+    pending = False
+    for m in raw:
+        user = m.get("user")
+        if not user or user == owner or m.get("bot_id"):
+            continue
+        text = (m.get("text") or "").strip()
+        label = LABEL.match(text)
+        line = gate.plain(LABEL.sub("", text))
+        if not line:
+            continue
+        if label and REPLACEMENT.match(text):
+            snippets.clear()
+            numbered.clear()
+            pending = chatting = False
+            author = user
+        if not label and (CHAT.match(line) or gate.RELEASE.match(line) or gate.FUTURE.match(line)):
+            continue
+        full = NUMBER.match(line) or END_NUMBER.search(line)
+        short = OPEN_NUMBER.match(line)
+        if full or short:
+            n = int((full or short).group(1))
+            total = int(full.group(2)) if full else 0
+            if n and (not total or n <= total):
+                fragment = (NUMBER if NUMBER.match(line) else END_NUMBER if full else OPEN_NUMBER).sub(
+                    "", line
+                )
+                if not fragment.strip("().* :：-") and not gate.LINK.search(text):
+                    return [], None
+                numbered.append((n, total, m))
+                continue
+        if PENDING.search(line) or PLACEHOLDER.search(text):
+            if user == author or label:
+                pending = True
+            continue
+        if not label:
+            if user != author:
+                if not snippets and not chatting and cue and (gate.files(m) or len(line) >= 100):
+                    author = user
+                else:
+                    chatting = True
+                    continue
+            if (
+                META.search(line)
+                or (("<@" in text or "<!subteam" in text) and len(line) < 100)
+                or (snippets and len(line) < 45 and not gate.files(m))
+            ):
+                continue
+            if chatting and not gate.files(m):
+                continue
+            if (
+                m is raw[0]
+                and HINT.search(header)
+                and not gate.files(m)
+                and len(line) < 100
+                and not re.search(r"[。！？.!?]", text)
+            ):
+                continue
+            if len(line) < 24 and not (
+                len(line) >= 8 and (cue or gate.files(m) or re.search(r"[。！？!?]$", text))
+            ):
+                continue
+            if m is not raw[0] and len(line) < 36 and not gate.files(m) and not cue:
+                continue
+            if len(line) < 100 and not (
+                cue or gate.files(m) or gate.LINK.search(text) or re.search(r"[。！？.!?][”’\"']?$", text)
+            ):
+                continue
+        pending = False
+        snippets.append(m)
+    if numbered:
+        totals = {total for _, total, _ in numbered if total}
+        if len(totals) > 1:
+            return [], None
+        expected = next(iter(totals), len(numbered))
+        if sorted(n for n, _, _ in numbered) != list(range(1, expected + 1)):
+            return [], None
+        snippets = [m for _, _, m in sorted(numbered, key=lambda v: v[0])]
+        pending = False
+    if pending:
+        return [], None
+    if snippets:
+        if TRUNCATED.search(gate.plain(snippets[-1]["text"])):
+            return [], None
+        return snippets, None
+    for m in raw:
+        if m.get("user") and m["user"] != owner and social_editor.official_card(m):
+            return [m], m["ts"]
+    return [], None
+
+
+def assemble(raw, owner, prior, *, since, referral=False):
+    """Check the root, replies, selected fragments and attachment metadata before making any work."""
+    if not raw or raw[0].get("thread_ts") not in (None, "", raw[0]["ts"]):
+        return dict(state="missing")
+    if gate.incomplete(raw):
+        return dict(state="gap")
+    t = raw[0]["ts"]
+    old = prior.get("social", {})
+    messages = {m["ts"]: m for m in raw}
+    tags = [
+        m
+        for m in raw
+        if m.get("user") != owner
+        and re.search(r"<@" + re.escape(owner) + r"(?:\|[^>]+)?>", m.get("text") or "")
+    ]
+    direct = bool(tags)
+    if referral and not (direct and any(gate.PUBLISH.search(m.get("text") or "") for m in tags)):
+        return dict(state="noise")
+    requested = float(tags[-1]["ts"]) if tags else 0
+    saved = bool(
+        prior.get("body") and prior.get("source") and (not old.get("completeOnly") or old.get("savedSource"))
+    )
+    if saved:
+        parts = old.get("parts") or [t]
+        if not set(parts) <= messages.keys():
+            return dict(state="gap")
+        snippets = [messages[u] for u in parts]
+        card = old.get("card")
+        if old.get("savedSource") and any(
+            old["fragments"].get(m["ts"]) != fragment(m, card) for m in snippets
+        ):
+            saved = False
+    if saved and any(
+        float(m["ts"]) >= since
+        and m.get("user") != owner
+        and REPLACEMENT.match(m.get("text") or "")
+        and m["ts"] not in parts
+        for m in raw
+    ):
+        saved = False
+    if not saved:
+        snippets, card = body(raw, owner, direct)
+        if not snippets:
+            return dict(state="missing_source")
+        parts = [m["ts"] for m in snippets]
+    fragments = {m["ts"]: fragment(m, card) for m in snippets}
+    files = [
+        f for m in raw if m.get("user") == raw[0].get("user") or m["ts"] in fragments for f in gate.files(m)
+    ]
+    missing = sum(
+        f.get("file_access") in ("check_file_info", "file_not_found") or f.get("mode") == "tombstone"
+        for f in files
+    )
+    # Deleted Slack media must not erase an existing, complete text translation.
+    if (
+        missing
+        and missing == len(files)
+        and not (saved or (prior.get("body") and fragments == old.get("fragments")))
+    ):
+        return dict(state="gap")
+    videos = [f["id"] for f in files if (f.get("mimetype") or "").startswith("video/")]
+    tags_text = " ".join(gate.plain(m.get("text") or "") for m in tags)
+    wx = bool(re.search(r"wechat|微信|公众号", tags_text, re.I))
+    xhs = bool(re.search(r"xhs|rednote|xiaohongshu|小红书", tags_text, re.I))
+    platform = (
+        "微信和小红书"
+        if wx and xhs
+        else "微信"
+        if wx
+        else "小红书"
+        if xhs
+        else old.get("platform", "中文渠道")
+    )
+    assigned = direct or bool(saved and old.get("direct"))
+    history = old.get("historyOnly", bool(prior.get("blocked") and saved)) and not (
+        requested and requested >= since
+    )
+    material = gate.digest([parts, fragments, card])
+    stamp = max(
+        float(t), *(max(float(m["ts"]), float((m.get("edited") or {}).get("ts") or 0)) for m in snippets)
+    )
+    ready = bool(prior or max(requested, stamp) >= since)
+    signature = gate.digest([material, assigned, requested, platform, videos, missing])
+    result = dict(
+        state="go" if ready else "wait",
+        completeOnly=True,
+        historyOnly=history,
+        savedSource=saved,
+        signature=signature,
+        material=material,
+        fragments=fragments,
+        parts=parts,
+        platform=platform,
+        direct=assigned,
+        request=requested,
+        evidence=stamp,
+        missingFiles=missing,
+        why=f"正文齐全，Slack 有 {missing} 个附件不可用" if missing else "Slack 讨论已同步，原稿齐全",
+    )
+    if card:
+        result["card"] = card
+    if len(videos) == 1:
+        result["asset"] = videos[0]
+    elif saved and old.get("asset"):
+        result["asset"] = old["asset"]
+    if saved and old.get("origin"):
+        result["origin"] = old["origin"]
+    if saved and old.get("via"):
+        result["origin"] = [old.get("viaCid", prior["cid"]), old["via"]]
+    return result
+
+
+def fragment(m, card):
+    return gate.digest(social_editor.official_card(m) if m["ts"] == card else m.get("text") or "")
+
+
+def source(inbox, c, raw, item):
+    """Use the normalized Slack copy directly. Preserve hyperlinks, line breaks and numbers."""
+    lines = []
+    by_ts = {m["ts"]: m for m in raw}
+    for ts in item["parts"]:
+        if ts not in by_ts:
+            return ""
+        m = by_ts[ts]
+        if fragment(m, item.get("card")) != item["fragments"][m["ts"]]:
+            return ""
+        line = (
+            social_editor.official_card(m)
+            if m["ts"] == item.get("card")
+            else inbox.normalize_message(c, m)["text"]
+        )
+        lines.append(LABEL.sub("", line).strip())
+    if len(lines) != len(item["parts"]) or not all(lines):
+        return ""
+    return "\n\n".join(lines)
+
+
+def scan(desk, allowed, channel, linked, folder, owner, rules, since):
+    from src.services import social_feed
+
+    db = desk.inbox.db
+    with desk.lock:
+        existing = {(r["cid"], r["ts"]): r for r in desk.rows.values()}
+    mode = "complete-v1:" + gate.digest([channel, owner, since, sorted(linked)])
+    refs = set()
+
+    def inspect(c):
+        roots = [t for cid, t in existing if cid == c]
+        for t, rev in db.social_changes(c, limit=-1, mode=mode, since=since, include=roots):
+            try:
+                raw = db.thread(c, t) if TS_RE.fullmatch(t) else []
+                if not raw or raw[0]["ts"] != t:
+                    result = dict(state="missing")
+                elif gate.incomplete(raw):
+                    result = dict(state="gap")
+                else:
+                    result = None
+                    if any(gate.PERMALINK.search(m.get("text") or "") or gate.files(m) for m in raw):
+                        result = social_editor.referral(raw, owner, dict(rules, continuous=True), channel)
+                    if result and result["request"] >= since and result.get("screens"):
+                        # A request can attach both its own text and an image. Only look up a screenshot
+                        # when the message doesn't already supply a usable body or a link.
+                        if not result.get("refs") and not body(raw, owner, True)[0]:
+                            social_feed.bind_screens(desk.inbox, folder, channel, raw, result, origin=c)
+                    if result and result["request"] >= since and result.get("refs"):
+                        result["completeOnly"] = True
+                        refs.update(
+                            root
+                            for cid, root in result["refs"]
+                            if cid == channel and TS_RE.fullmatch(root) and root != t
+                        )
+                    else:
+                        result = assemble(
+                            raw, owner, existing.get((c, t), {}), since=since, referral=c != channel
+                        )
+                db.social_checked(c, t, rev, result)
+            except Exception as exc:
+                log.warning("Slack completeness check deferred (%s)", type(exc).__name__)
+
+    for c in sorted(linked):
+        inspect(c)
+    inspect(channel)
+    # A direct request can reference a pre-cutover message outside the initial set.
+    need = [
+        root
+        for root in refs
+        if not (db.social_current(channel, root) or {}).get("completeOnly") and db.message(channel, root)
+    ]
+    if need:
+        db.seed_topics(channel, {"source:" + gate.digest([mode, root]): [root] for root in need})
+        inspect(channel)
