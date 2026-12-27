@@ -7,6 +7,8 @@ import {
   FileText,
   Image,
   MessagesSquare,
+  Mail,
+  Paperclip,
   Repeat2,
   Video,
   AudioLines,
@@ -32,6 +34,8 @@ import {
   actionable,
   byType,
   reviewLanes,
+  sourceName,
+  workFor,
   taskType,
   actionLabel,
   groupOf,
@@ -47,7 +51,7 @@ import { displayTime, type ReviewBoard, type ReviewSummary as Task } from './api
 
 const typeIcons: Record<string, LucideIcon> = {
   图文帖: Image, 文字帖: FileText, 长文翻译: Newspaper, 转发配文: Repeat2, 回复文案: MessagesSquare,
-  视频配文: Video, 音频配文: AudioLines,
+  视频配文: Video, 音频配文: AudioLines, 私信回复: Mail, 文章: Newspaper, 短讯: MessagesSquare,
 };
 export type ReviewBatch = { ids: Set<string>; type: string; finalsOnly?: boolean };
 
@@ -79,9 +83,11 @@ type Props = {
   scope: () => void;
 };
 type Filter = Group | 'all' | 'mine' | 'history';
-function Row({ task: t, showType, open }: { task: Task; showType: boolean; open: (task: Task) => void }) {
+function Row({ task: t, open }: { task: Task; open: (task: Task) => void }) {
   const [expanded, toggle] = useState(false);
   const group = groupOf(t);
+  const work = workFor(t);
+  const TypeIcon = typeIcons[taskType(t)] ?? FileText;
   const prompt = promptFor(t);
   const brief = group === 'ready' && !t.selection && proofBrief(t);
   const context = Array.from(
@@ -96,48 +102,50 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
     <li data-task={t.id} className="ag-task" data-expanded={expanded}>
       <div className="ag-entry">
         <button className="ag-open" onClick={() => open(t)}>
+          <span className="ag-job" data-family={work.family}>
+            <span className="ag-symbol"><TypeIcon aria-hidden /></span>
+            <span>
+              <b>{group === 'ready' ? work.action : taskType(t)}</b>
+              <span className="ag-meta">
+                {t.platform && <span>{t.platform}</span>}
+                {t.chars > 0 && <span>{t.chars} 字</span>}
+                {t.manual && <span>保留手改</span>}
+              </span>
+            </span>
+          </span>
           <span className="ag-what">
-            <strong>{t.title || '待提取标题'}</strong>
-            <span className="ag-meta">
-              {t.priorityLabel && actionable(t) ? <b>{t.priorityLabel}</b> : t.direct && !t.backfill && <b>@我</b>}
-              {t.platform && <span>{t.platform}</span>}
-              {!!t.missingFiles && <span>Slack 有 {t.missingFiles} 个附件不可用</span>}
+            <span className="ag-subject">
+              <strong>{t.title || '待提取标题'}</strong>
+              {t.direct && <b>@我</b>}
+              {t.priorityLabel && actionable(t) && <b>{t.priorityLabel}</b>}
+              {t.due && actionable(t) ? <b className="ag-due">排期 {displayTime(t.due)}</b> : null}
               {t.validUntil && actionable(t) && (
-                <span title="按北京时间，过期后自动收起，原稿仍可查阅">
+                <b className="ag-due" title="按北京时间，过期后自动收起，原稿仍可查阅">
                   建议最晚 {new Date(t.validUntil * 1000 - 1000).toLocaleDateString('zh-CN', {
                     timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric',
                   })}
+                </b>
+              )}
+            </span>
+            <span className="ag-prompt">
+              {group === 'check' && (
+                <span className="ag-issues">
+                  {issues(t).map((tag) => <b key={tag}>{tag}</b>)}
                 </span>
               )}
-              {t.topic && <span>{t.topic}</span>}
-              {showType && <span>{taskType(t)}</span>}
-              {(t.who || t.channel) && (
-                <span className="ag-author" title={[t.who, t.channel && '#' + t.channel].filter(Boolean).join(' · ')}>
-                  {t.who || '#' + t.channel}
-                </span>
-              )}
-              <time title={t.state === 'done' ? '复制时间' : t.postedAt ? '原帖时间' : '更新时间'}>
-                {displayTime(when || t.updated)}
-              </time>
-              {t.chars > 0 && <span>{t.chars} 字</span>}
-              {t.manual && <span>保留手改</span>}
-              {t.due && actionable(t) ? <b className="ag-due">排期 {displayTime(t.due)}</b> : null}
+              <span className="ag-description">
+                {brief && <strong className="ag-review-call">{brief.label}</strong>}
+                {prompt}
+              </span>
             </span>
           </span>
-          <span className="ag-prompt">
-            {group === 'check' && (
-              <span className="ag-issues">
-                {issues(t).map((tag) => (
-                  <b key={tag}>{tag}</b>
-                ))}
-              </span>
-            )}
-            <span className="ag-description">
-              {brief && (
-                <strong className="ag-review-call">{brief.label}</strong>
-              )}
-              {prompt}
+          <span className="ag-origin">
+            <span className="ag-author" title={[t.who, sourceName(t)].filter(Boolean).join(' · ')}>
+              {t.privateMessage ? sourceName(t) : t.who || sourceName(t)}
             </span>
+            <time title={t.state === 'done' ? '复制时间' : t.postedAt ? '原帖时间' : '更新时间'}>
+              {displayTime(when || t.updated)}
+            </time>
           </span>
           <span className="ag-link">
             {actionLabel(t)}
@@ -154,12 +162,20 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
           <ChevronDown />
         </button>
       </div>
+      {!!t.missingFiles && (
+        <div className="ag-attachment">
+          <Paperclip aria-hidden /> Slack 有 {t.missingFiles} 个附件不可用
+          {t.slack_url?.startsWith('/slack?') && (
+            <Link to={t.slack_url}>查看原讨论 <ChevronRight /></Link>
+          )}
+        </div>
+      )}
       {expanded && (
         <div className="ag-extra">
           <div>
             <b>任务来源</b>
             <span>
-              {[t.who, t.channel && '#' + t.channel].filter(Boolean).join(' · ') || 'Slack'} ·{' '}
+              {[t.who, sourceName(t), t.topic].filter(Boolean).join(' · ')} ·{' '}
               {displayTime(t.postedAt || t.updated)}
             </span>
           </div>
@@ -176,7 +192,7 @@ function Row({ task: t, showType, open }: { task: Task; showType: boolean; open:
           <div>
             <b>下一步</b>
             <span>
-              {cues[group]}
+              {group === 'ready' ? work.use : cues[group]}
               {t.slack_url?.startsWith('/slack?') && (
                 <Link to={t.slack_url}>
                   查看 Slack 讨论 <ChevronRight />
@@ -258,10 +274,10 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
     setCategory(key);
     applyFilters('');
   }
-  function enter(t: Task, finalsOnly = false) {
+  function enter(t: Task, finalsOnly = false, subset?: Task[]) {
     position.current = scroller.current?.scrollTop ?? 0;
     lastTask.current = t.id;
-    const batch = finalsOnly ? finals : matched;
+    const batch = subset ?? (finalsOnly ? finals : matched);
     const narrowed = finalsOnly || selectedType || issue || filter !== 'all' || direct || query.trim();
     open(t, narrowed ? { ids: new Set(batch.map(row => row.id)), type: selectedType, finalsOnly } : undefined);
   }
@@ -370,9 +386,13 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
             <Link className="month-link" to="/workbench?report=monthly" data-state={board.monthly.status}>
               <CalendarDays aria-hidden />
               <b>{Number(board.monthly.period.slice(5))} 月社媒月报</b>
-              <span>Michelle · {Number(board.monthly.due.slice(5,7))} 月 1 日交付</span>
-              <strong>{board.monthly.status === 'ready' ? '审核月报' : board.monthly.status === 'due'
-                ? '补齐数据' : '查看进展'}</strong>
+              <span>
+                {board.monthly.status === 'sent' ? '已提交' : board.monthly.status === 'preparing'
+                  ? '汇总中' : board.monthly.missing.length ? '待补 ' + board.monthly.missing.length + ' 项数据' : '数据已齐'}
+                {' · '}{Number(board.monthly.due.slice(5,7))} 月 {Number(board.monthly.due.slice(8))} 日交给 Michelle
+              </span>
+              <strong>{board.monthly.status === 'ready' ? '审核月报' : board.monthly.status === 'sent'
+                ? '查看月报' : board.monthly.status === 'due' ? '补齐数据' : '查看进展'}</strong>
               <ArrowRight aria-hidden />
             </Link>
           )}
@@ -382,8 +402,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
             if (!list.length && !(key === 'check' && issue)) return null;
             const folded = collapsed.includes(key);
             const Icon = icons[key];
-            const editorial = key === 'ready' && list.some(t => t.selection);
-            const grouped = key === 'ready' && (!selectedType || editorial);
+            const grouped = key === 'ready' && (!selectedType || topics.has(selectedType));
             return (
               <section key={key} className="ag-block" data-group={key} aria-label={titles[key]}>
                 <div className="ag-section-head">
@@ -395,7 +414,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
                       }
                     >
                       <Icon />
-                      {titles[key]}
+                      {key === 'ready' && list.every(t => t.completeOnly) ? '已译好，待审核和复制' : titles[key]}
                       <span>{list.length}</span>
                       <ChevronDown />
                     </button>
@@ -423,26 +442,22 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
                 </div>
                 {!folded && (grouped ? (
                   Array.from(reviewLanes(list), ([type, rows]) => {
-                    const TypeIcon = editorial ? (type === '点名优先' || type === '提到我' ? AtSign
-                      : type === '历史补稿' ? Archive : type === 'Slack 帖子' ? FileText : Sparkles) : typeIcons[type] ?? FileText;
                     return (
                       <div key={type} className="ag-subgroup">
                         <h3>
-                          {editorial ? <button onClick={() => open(rows[0], { ids: new Set(rows.map(r => r.id)), type: '', finalsOnly: true })} title={'连续审核' + type}>
-                            <TypeIcon /> {type} <span>{rows.length} 篇</span><ArrowRight />
-                          </button> : <button onClick={() => chooseType(type)} title={'只看' + type}>
-                            <TypeIcon /> {type} <span>{rows.length} 篇</span>
-                          </button>}
+                          <button onClick={() => enter(rows[0], true, rows)} aria-label={'审核' + type + '，共 ' + rows.length + ' 项'}>
+                            {type} <span>{rows.length}</span><ArrowRight aria-hidden />
+                          </button>
                         </h3>
                         <ul>
-                          {rows.map(t => <Row key={t.id} task={t} showType={editorial && !selectedType} open={enter} />)}
+                          {rows.map(t => <Row key={t.id} task={t} open={enter} />)}
                         </ul>
                       </div>
                     );
                   })
                 ) : (
                   <ul>
-                    {list.map(t => <Row key={t.id} task={t} showType={!selectedType} open={enter} />)}
+                    {list.map(t => <Row key={t.id} task={t} open={enter} />)}
                   </ul>
                 ))}
               </section>

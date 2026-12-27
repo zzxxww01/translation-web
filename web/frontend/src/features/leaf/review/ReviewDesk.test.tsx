@@ -700,6 +700,78 @@ it('keeps a reversible proof history and omits obsolete editor warnings from the
   expect(writeText).not.toHaveBeenCalled();
 });
 
+it('groups work by deliverable, shows the next action and treats a mention only as context', async () => {
+  const draft = (id: string, taskType: string) => ({
+    ...createItem(id),
+    completeOnly: true,
+    selection: 'Slack 讨论已同步，原稿齐全',
+    excerpt: '已翻译的正文',
+    taskType,
+  });
+  items = [
+    { ...draft('video', '视频配文'), platform: '小红书', direct: true, updated: 5 },
+    { ...draft('graphic', '图文帖'), direct: true, updated: 4 },
+    { ...draft('quote', '转发配文'), missingFiles: 2, slack_url: '/slack?tc=C1&t=1', updated: 2 },
+    { ...draft('graphic2', '图文帖'), updated: 1 },
+    { ...draft('dm', '私信回复'), privateMessage: true },
+    { ...draft('article', '长文翻译'), privateMessage: true },
+    draft('comment', '回复文案'),
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  const headings = Array.from(container.querySelectorAll('.ag-subgroup h3'), h => h.textContent);
+  expect(container.querySelector('.ag-section-head')?.textContent).toContain('已译好，待审核和复制');
+  expect(headings.join(' ')).toContain('音视频配文');
+  expect(headings.join(' ')).toContain('帖子翻译');
+  expect(headings.join(' ')).not.toMatch(/提到我|Slack 帖子/);
+  const row = (id: string) => container.querySelector('[data-task="' + id + '"]')!;
+  expect(row('video').textContent).toMatch(/审核视频配文.*小红书.*@我/);
+  expect(row('video').textContent).not.toContain('私信');
+  expect(row('graphic').textContent).toContain('审核图文帖');
+  expect(row('quote').textContent).toContain('审核转发配文');
+  expect(row('quote').querySelector('a')?.getAttribute('href')).toBe('/slack?tc=C1&t=1');
+  expect(row('quote').textContent).toContain('2 个附件不可用');
+  expect(row('article').textContent).toContain('审核长文译稿');
+  expect(row('article').textContent).not.toContain('私信回复');
+  expect(row('dm').textContent).toContain('审核私信回复');
+  expect(row('comment').textContent).not.toContain('私信');
+  await renderUpdates(() => btn('提到我').click());
+  expect(visibleIds()).toEqual(['video', 'graphic']);
+  await openTask('标题 video');
+  expect(container.querySelector('.read')?.textContent).toContain('审核视频配文');
+  expect(writeText).not.toHaveBeenCalled();
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('starts only the selected work family and advances in visible order', async () => {
+  const job = { selection: '已同步', completeOnly: true };
+  items = [
+    { ...createItem('clip'), ...job, taskType: '视频配文', direct: true },
+    { ...createItem('photo'), ...job, taskType: '图文帖', direct: true },
+    { ...createItem('share'), ...job, taskType: '转发配文', updated: 3 },
+    { ...createItem('photo2'), ...job, taskType: '图文帖', updated: 2 },
+    { ...createItem('old'), ...job, taskType: '转发配文', historyOnly: true, direct: true },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  expect(visibleIds()).toEqual(['clip', 'photo', 'photo2', 'share']);
+  await renderUpdates(() => btn('帖子翻译').click());
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.sidebar')?.textContent).not.toMatch(/标题 clip|标题 old/);
+  await renderUpdates(() => btn('确认并复制').click());
+  await vi.waitFor(() => expect(container.querySelector('.headline')?.textContent).toContain('标题 photo2'));
+  expect(writeText.mock.calls).toEqual([['译文 photo']]);
+});
+
+it('shows the specific unresolved question with its deliverable even before opening', async () => {
+  items = [{ ...checkTask(), taskType: '长文翻译', proof: {
+    status: 'decision', question: '英文缩写保留吗？', note: '正文已校对。',
+  } }];
+  await renderUpdates(() => client.setQueryData(boardKey, board()));
+  const row = container.querySelector('.ag-task')!;
+  expect(row.textContent).toContain('长文翻译');
+  expect(row.textContent).toContain('英文缩写保留吗？');
+  expect(row.textContent).not.toContain('审核长文译稿');
+});
+
 it('keeps complete archived copy accessible without mixing it into the current review', async () => {
   items = items.map((row, i) => ({
     ...row,

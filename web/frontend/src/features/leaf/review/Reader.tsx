@@ -14,7 +14,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { groupOf, titles, taskType } from './taskGroups';
+import { groupOf, titles, taskType, sourceName, workFor } from './taskGroups';
 import { SlackMark } from './Artwork';
 import { EditSummary } from './EditSummary';
 import { Difference, Rewrite, RewriteActions, RewritePreview } from './Rewrite';
@@ -219,9 +219,9 @@ export function Reader({
                 <Icon />
                 {status}
               </span>
-              <span>{taskType(item)}</span>
+              <b>{group === 'ready' ? workFor(item).action : taskType(item)}</b>
               <SlackMark />
-              <span className="source">{item.channel ? '# ' + item.channel : 'Slack'}</span>
+              <span className="source">{sourceName(item)}</span>
               {item.who && <span>{item.who}</span>}
               <span>{displayTime(item.updated)}</span>
             </div>
@@ -230,10 +230,17 @@ export function Reader({
               <ArrowUpRight />
             </button>
           </div>
+          {group === 'ready' && <p className="ag-use">{workFor(item).use}</p>}
+          {!!item.missingFiles && (
+            <button className="linkbtn ag-missing" onClick={() => source()}>
+              <CircleAlert /> Slack 有 {item.missingFiles} 个附件不可用，查看原讨论 <ArrowUpRight />
+            </button>
+          )}
           {!afterStory && note}
           {item.selection && !item.blocked && <div className="row meta wrap">
             {item.priorityLabel && <b>{item.priorityLabel}</b>}
-            <b>{item.platform}</b>{item.topic && <span>{item.topic}</span>}<span>{item.selection}</span>
+            <b>{item.platform}</b>{item.topic && <span>{item.topic}</span>}
+            {!item.missingFiles && <span>{item.selection}</span>}
             {item.requestUrl && <a className="linkbtn" href={item.requestUrl} target="_blank" rel="noreferrer">转发要求 ↗</a>}
             {item.asset && <a className="linkbtn" href={item.assetUrl || '/api/slack-inbox/files/' + encodeURIComponent(item.asset)} target="_blank" rel="noreferrer">
               {item.assetUrl ? '在 Slack 打开指定素材' : '打开指定素材'} ↗
