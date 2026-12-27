@@ -114,6 +114,7 @@ class Desk:
         self.rows = {}
         self._task_types = {}
         self.followup_cache = {}
+        self.followup_snapshot = None
         self.social_channels = set()
         self.history_jobs = {}
         self.signal_cache = {}
@@ -246,6 +247,11 @@ class Desk:
         doc = self.drafts.get(slack_draft_id(c, t)) or {}
         ext = doc.get("extraction") or {}
         raw = self.inbox.db.thread(c, t)
+        if self.complete_only and not previous and not doc and (self.path / "followups" / "sources.json").is_file():
+            from src.services.review_followups import separate_request
+
+            if separate_request(raw, c, self.inbox.auth()):
+                return None, []
         msgs = [self.inbox.normalize_message(c, m) for m in raw]
         for m, original in zip(msgs, raw):
             m["is_source"] = m["ts"] in (ext.get("message_ts") or [])
@@ -403,7 +409,10 @@ class Desk:
             if command:
                 r = self._apply(r, command)
             old = r.get("beforeProof")
+        from src.services.review_materials import materials
+
         return self._typed_summary(r) | {k: r[k] for k in DETAIL} | {
+            "materials": materials(r, msgs),
             "beforeProof": {k: old[k] for k in ("body", "title")} if old else None,
             "thread": _context(msgs), "reason": r["brief"], "revision": r.get("revision"),
         }

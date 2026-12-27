@@ -734,7 +734,10 @@ it('shows work types first, separates waiting work and never sends or mixes foll
   await renderUpdates(() => btn('私信回复').click());
   expect(container.textContent).not.toContain('核实链接');
   expect(container.querySelector('.ag-start')).toBeNull();
+  vi.mocked(apiClient.get).mockResolvedValueOnce({ text: 'Is this yours?', images: ['F1234567'] }).mockResolvedValueOnce(snapshot);
   await renderUpdates(() => btn('查看草稿').click());
+  await vi.waitFor(() => expect(container.querySelector('.wk-evidence img')?.getAttribute('src')).toBe('/api/slack-inbox/files/F1234567'));
+  expect(container.querySelector('.wk-evidence')?.textContent).toContain('Is this yours?');
   await renderUpdates(() => btn('复制回复').click());
   expect(writeText.mock.calls).toEqual([[message.draft]]);
   expect(apiClient.post).not.toHaveBeenCalled();
@@ -911,5 +914,102 @@ it('opens only the paused project tied to the selected Slack thread', async () =
   expect(container.querySelector('a[href="/workbench?p=other"]')).toBeNull();
   expect(container.textContent).not.toContain('旧工作台');
   expect(btn('确认并复制')).toBeFalsy();
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('offers processing, copied and shelved records separately without inflating my task count', async () => {
+  items = [
+    createItem('post'), { ...createItem('working'), state: 'working' },
+    { ...createItem('copied'), state: 'done' }, { ...createItem('later'), state: 'ignored', shelved: true },
+  ];
+  await renderUpdates(() => client.setQueryData(boardKey, { ...board(), followups: [] }));
+  expect(container.querySelector('.ag-heading > span')?.textContent).toBe('1');
+  for (const [label, id] of [['处理中', 'working'], ['已复制', 'copied'], ['已收起', 'later']]) {
+    await renderUpdates(() => container.querySelectorAll<HTMLButtonElement>('.wk-menu button')
+      .forEach(b => { if (b.textContent?.includes(label)) b.click(); }));
+    expect(visibleIds()).toEqual([id]);
+    await renderUpdates(() => btn('返回待办').click());
+  }
+});
+
+it('reviews a final inline, uses only its source assets and rechecks before recording the copy', async () => {
+  items = [{ ...createItem('inline'), completeOnly: true, materials: {
+    quote: 'https://x.com/user/status/123',
+    files: [{ id: 'F1234567', name: 'chart.png', kind: 'image', size: 231 }],
+  } }];
+  await renderUpdates(() => client.setQueryData(boardKey, { ...board(), followups: [] }));
+  await renderUpdates(() => btn('标题 inline').click());
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.qv-final')?.textContent).toContain('译文 inline');
+  expect(container.querySelector('.dashboard')).toBeNull();
+  expect(container.querySelector('[href="https://x.com/user/status/123"]')).toBeTruthy();
+  expect(container.querySelector('a[download]')?.getAttribute('href')).toContain('/files/F1234567?download=true');
+  await renderUpdates(() => btn('复制标题').click());
+  expect(writeText).toHaveBeenLastCalledWith('标题 inline');
+  expect(apiClient.post).not.toHaveBeenCalled();
+  await renderUpdates(() => btn('确认并复制').click());
+  expect(writeText).toHaveBeenLastCalledWith('译文 inline');
+  expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
+    '/review/inline', { op: 'copy', version: '1' }, expect.anything(),
+  );
+  expect(container.querySelector('.qv-final')).toBeNull();
+});
+
+it('never copies a replaced inline draft or auto-enters a new version', async () => {
+  await renderUpdates(() => client.setQueryData(boardKey, { ...board(), followups: [] }));
+  await renderUpdates(() => btn('标题 a').click());
+  await waitForButton('确认并复制');
+  items = items.map(row => ({ ...row, version: 'edited', body: '新版本' }));
+  await renderUpdates(() => btn('确认并复制').click());
+  expect(writeText).not.toHaveBeenCalled();
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('edits a reply in place, keeps it through a filter change and only drafts English on request', async () => {
+  const message = {
+    id: 'dm42', version: '1', author: 'Ava', conversation: 'Ava', state: 'open', kind: 'dm',
+    title: '日期', postedAt: 100, url: '/slack?c=D1', note: 'Which day?', draft: 'Friday',
+  };
+  const snapshot = { ...board(), followups: [message] };
+  vi.mocked(apiClient.get).mockResolvedValue(snapshot);
+  await renderUpdates(() => client.setQueryData(boardKey, snapshot));
+  await renderUpdates(() => btn('查看草稿').click());
+  const field = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="回复草稿"]')!;
+  await renderUpdates(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), '周六');
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await renderUpdates(() => btn('帖子翻译').click());
+  await renderUpdates(() => btn('私信回复').click());
+  await renderUpdates(() => btn('查看草稿').click());
+  expect(field().value).toBe('周六');
+  expect(apiClient.post).not.toHaveBeenCalled();
+  vi.mocked(apiClient.post).mockResolvedValueOnce({ versions: [{ english: 'Saturday', version: 'A' }] });
+  await renderUpdates(() => btn('转成英文').click());
+  expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
+    '/slack/compose', { content: '周六', conversation_history: [] }, expect.anything(),
+  );
+  await renderUpdates(() => btn('复制回复').click());
+  expect(writeText).toHaveBeenCalledWith('Saturday');
+  expect(btn('标为已处理')).toBeTruthy();
+  await renderUpdates(() => btn('撤销改写').click());
+  expect(field().value).toBe('周六');
+  vi.mocked(apiClient.get).mockResolvedValueOnce({ ...snapshot, followups: [] });
+  await renderUpdates(() => btn('复制回复').click());
+  expect(writeText).toHaveBeenCalledTimes(1);
+});
+
+it('navigates finals using the selected batch, without intercepting search or edits', async () => {
+  const key = (key: string) => renderUpdates(() => window.dispatchEvent(new KeyboardEvent('keydown', { key })));
+  await key('/');
+  expect(document.activeElement).toBe(searchField());
+  await renderUpdates(() => searchField().blur());
+  await openTask('标题 a');
+  await key('j');
+  await vi.waitFor(() => expect(container.querySelector('.headline')?.textContent).toContain('标题 b'));
+  await key('k');
+  await vi.waitFor(() => expect(container.querySelector('.headline')?.textContent).toContain('标题 a'));
+  await key('Escape');
+  expect(container.querySelector('.dashboard')).toBeNull();
   expect(apiClient.post).not.toHaveBeenCalled();
 });

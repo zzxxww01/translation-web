@@ -75,6 +75,18 @@ class FollowupChange(BaseModel):
     version: str = Field(min_length=1, max_length=40)
 
 
+@router.get("/followups/{key}/source")
+def followup_source(key: str, version: str, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        desk, allowed = _current()
+        return review_followups.source(desk, allowed, key, version)
+    except KeyError as exc:
+        raise HTTPException(404, "跟进事项已变更或不可见") from exc
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.post("/followups/{key}")
 def mark_followup(key: str, change: FollowupChange):
     try:
@@ -176,6 +188,26 @@ def _item(key, change=None):
 def item(key: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
     return _item(key)
+
+
+@router.get("/{key}/images")
+def download_images(key: str, version: str):
+    from src.services.review_materials import image_bundle
+
+    row = _item(key)
+    if row["version"] != version or row.get("blocked"):
+        raise HTTPException(409, "原稿已更新，请重新打开")
+    desk, _ = _current()
+    try:
+        data = image_bundle(desk.inbox, row["materials"])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    latest = _item(key)
+    if latest["version"] != version or latest.get("blocked") or latest["materials"] != row["materials"]:
+        raise HTTPException(409, "素材已更新，请重新打开")
+    return Response(data, media_type="application/zip", headers={
+        "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="images.zip"',
+    })
 
 
 @router.post("/{key}")

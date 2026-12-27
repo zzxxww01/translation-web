@@ -17,6 +17,7 @@ import {
 import { groupOf, titles, taskType, sourceName, workFor } from './taskGroups';
 import { SlackMark } from './Artwork';
 import { EditSummary } from './EditSummary';
+import { Materials } from './QuickReview';
 import { Difference, Rewrite, RewriteActions, RewritePreview } from './Rewrite';
 import {
   canCopyDraft,
@@ -341,6 +342,7 @@ export function Reader({
                       </button>
                     )}
                   </div>
+                  <Materials item={item} />
                   {!item.body && !check && <p className="muted">{item.progress || status}</p>}
                   <div className="prose">
                     {paragraphs(item.body || item.source).map((p, i) => (
@@ -426,6 +428,7 @@ export function Reader({
                 </select>
               </label>
               <span className="footnote">{copyText(item, format).replace(/\s/g, '').length} 字</span>
+              {hasNext && <span className="footnote qv-keys">J / K 切换 · Esc 返回</span>}
             </div>
             <div className="row">
               {done ? (

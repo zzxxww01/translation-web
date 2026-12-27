@@ -1,13 +1,17 @@
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowUpRight, Check, ChevronDown, CircleCheck, ClipboardCopy, FileText, Inbox, Mail, MessagesSquare,
+  ArrowUpRight, Check, ChevronDown, CircleCheck, FileText, Inbox, Mail, MessagesSquare,
   Newspaper, NotebookTabs, Radio, CalendarDays, type LucideIcon,
 } from 'lucide-react';
 import { boardKey, displayTime, markFollowup, type Followup, type ReviewBoard, type ReviewSummary } from './api';
 import { groupOf, kindOf, type WorkFilter } from './taskGroups';
+import { ReplyDraft } from './ReplyDraft';
 import './workTypes.css';
+
+const Articles = lazy(() => import('@/features/slack/inbox/ArticleImportButtons').then(m => ({ default: m.ArticleImportButtons })));
+const Media = lazy(() => import('@/features/slack/inbox/MediaButtons').then(m => ({ default: m.MediaButtons })));
 
 const kinds = [
   ['dm', '私信回复', Mail],
@@ -22,7 +26,8 @@ const kinds = [
 export function FollowupRow({ item }: { item: Followup }) {
   const client = useQueryClient();
   const [show, toggle] = useState(false);
-  const [copy, setCopy] = useState<'idle' | 'ok' | 'manual'>('idle');
+  const { material } = item;
+  const reply = item.state !== 'done' && (item.draft || item.kind === 'dm' || item.kind === 'channel');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function handle() {
@@ -31,24 +36,19 @@ export function FollowupRow({ item }: { item: Followup }) {
     setError('');
     try {
       const updated = await markFollowup(item);
+      await client.cancelQueries({ queryKey: boardKey });
       client.setQueryData<ReviewBoard>(boardKey, board => board && ({
         ...board, followups: board.followups?.map(row =>
           row.id === updated.id && row.version === item.version ? updated : row),
       }));
     } catch {
-      setError('未能更新，请刷新后重试。');
+      setError('未能更新，正在重新读取跟进状态。');
+      void client.invalidateQueries({ queryKey: boardKey });
     } finally {
       setBusy(false);
     }
   }
-  async function copyReply() {
-    try {
-      await navigator.clipboard.writeText(item.draft);
-      setCopy('ok');
-    } catch {
-      setCopy('manual');
-    }
-  }
+
   return (
     <li className="wk-follow" data-state={item.state}>
       <div className="wk-info">
@@ -61,12 +61,15 @@ export function FollowupRow({ item }: { item: Followup }) {
           <strong>{item.title}</strong>
           {item.state === 'waiting' && <em>等素材</em>}
           {item.direct && <em>@我</em>}
+          {item.state === 'done' && <em>{item.resolvedBy === 'reply' ? '已在 Slack 回复' :
+            item.resolvedBy === 'withdrawn' ? '对方已撤回' : '已手动处理'}</em>}
+          {material && item.state === 'open' && <em>素材已到</em>}
           <p>{item.note}</p>
         </div>
         <div className="wk-actions">
-          {item.draft && (
+          {reply && (
             <button className="wk-draft" aria-expanded={show} onClick={() => toggle(!show)}>
-              {show ? '收起草稿' : '查看草稿'} <ChevronDown />
+              {show ? '收起草稿' : item.draft ? '查看草稿' : '写回复'} <ChevronDown />
             </button>
           )}
           {item.url.startsWith('/slack?') && (
@@ -80,16 +83,16 @@ export function FollowupRow({ item }: { item: Followup }) {
         </div>
       </div>
       {error && <span role="alert">{error}</span>}
-      {show && item.draft && (
-        <div className="wk-reply">
-          <p>{item.draft}</p>
-          <div>
-            <span role="status">
-              {copy === 'manual' ? '浏览器未允许复制，请选中文字手动复制' : copy === 'ok'
-                ? '已复制，尚未发送' : '回复草稿 · 仅复制，由你发送'}
-            </span>
-            <button onClick={copyReply}><ClipboardCopy />复制回复</button>
-          </div>
+      {show && reply && <ReplyDraft key={item.version} item={item} />}
+      {material && item.state === 'open' && (
+        <div className="wk-material">
+          <Suspense fallback={<span>正在读取素材…</span>}>
+            {!!material.articles?.length && <Articles size="sm" links={material.articles} source={{
+              channel_id: material.channel_id, thread_ts: material.thread_ts, channel_name: item.conversation,
+            }} />}
+            {!!material.media?.length && <Media size="sm" links={material.media}
+              channelId={material.channel_id} threadTs={material.thread_ts} />}
+          </Suspense>
         </div>
       )}
     </li>
@@ -105,8 +108,9 @@ type Props = {
   change: (value: WorkFilter) => void;
   start: (tasks: ReviewSummary[]) => void;
   renderTask: (task: ReviewSummary) => ReactNode;
+  records: ReactNode;
 };
-export function WorkTypes({ tasks, followups, monthly, monthLink, value, change, start, renderTask }: Props) {
+export function WorkTypes({ tasks, followups, monthly, monthLink, value, change, start, renderTask, records }: Props) {
   const visible = followups.filter(r => r.state !== 'done');
   const done = followups.filter(r => r.state === 'done');
   const sections = kinds.map(([id, name, Icon]) => {
@@ -134,6 +138,7 @@ export function WorkTypes({ tasks, followups, monthly, monthLink, value, change,
       <nav className="wk-menu" aria-label="按工作类型筛选">
         {menu('any', '全部待办', Inbox, total)}
         {sections.map(s => menu(s.id, s.name, s.Icon, s.amount, s.hint))}
+        {records}
         {(done.length > 0 || value === 'handled') && menu('handled', '已处理的跟进', CircleCheck, done.length)}
       </nav>
       <div className="wk-content">

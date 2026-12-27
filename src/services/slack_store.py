@@ -446,6 +446,16 @@ class SlackStore:
                                    (channel_id, ts)).fetchone()
         return json.loads(row["raw"]) if row else None
 
+    def previous_message(self, channel_id: str, ts: str, *, seconds: int) -> Optional[Dict[str, Any]]:
+        """Immediate visible predecessor in the main conversation, within a short time window."""
+        with self._lock:
+            row = self._db.execute(
+                """SELECT raw FROM messages WHERE channel_id=? AND in_history=1 AND deleted=0
+                   AND ts_num>=? AND ts_num<? ORDER BY ts_num DESC LIMIT 1""",
+                (channel_id, float(ts) - seconds, float(ts)),
+            ).fetchone()
+        return json.loads(row["raw"]) if row else None
+
     def messages_in(self, channel_ids: Iterable[str], since: float, limit: int = 500) -> List[Dict[str, Any]]:
         """这些会话里 since 之后（不含）的消息（含 thread 回复），旧→新；每条带 channel_id。"""
         channel_ids = sorted(set(channel_ids))

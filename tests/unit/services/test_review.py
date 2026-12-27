@@ -1,10 +1,12 @@
 import asyncio
+import json
 import time
 from types import SimpleNamespace
 from threading import RLock
 
 import pytest
 
+from src.services import review_followups as follow
 from src.services.review import Desk, Conflict
 from src.services.slack_store import SlackStore
 from src.services.post_drafts import slack_draft_id
@@ -36,8 +38,6 @@ def office(tmp_path):
 
 
 def test_followups_use_verified_sources_own_state_and_never_mutate_the_review(office):
-    import json
-    from src.services import review_followups as follow
     o = office
     c, t, desk = o.c, o.t, o.desk
     folder = desk.path / "followups"
@@ -61,8 +61,6 @@ def test_followups_use_verified_sources_own_state_and_never_mutate_the_review(of
 
 
 def test_new_asks_use_local_threads_and_do_not_promote_a_mention_into_a_reply(office, monkeypatch):
-    import json
-    from src.services import review_followups as follow
     o = office
     now = time.time() - 250
     folder = o.desk.path / "followups"
@@ -94,8 +92,211 @@ def test_new_asks_use_local_threads_and_do_not_promote_a_mention_into_a_reply(of
         m.setattr(o.db, "thread", lambda *_: pytest.fail("unchanged thread parsed again"))
         assert follow.items(o.desk, allowed) == items
     put(12, "Confirmed", thread_ts=ask, user="U1")
-    assert sorted(i["kind"] for i in follow.items(o.desk, allowed)) == ["article", "dm", "media"]
-    assert all(i["kind"] == "media" for i in follow.items(o.desk, o.allowed))
+    assert sorted(i["kind"] for i in follow.items(o.desk, allowed) if i["state"] != "done") == ["article", "dm", "media"]
+    assert all(i["kind"] == "media" for i in follow.items(o.desk, o.allowed) if i["state"] != "done")
+
+
+@pytest.fixture
+def feed(office):
+    d = "D12345678"
+    since = time.time() - 220
+    folder = office.desk.path / "followups"
+    folder.mkdir()
+    office.allowed[d] = "Lee"
+
+    def seed(*rows):
+        (folder / "sources.json").write_text(json.dumps(dict(since=since, entries=rows)))
+
+    def put(n, text, cid=d, **more):
+        ts = f"{since + n:.6f}"
+        msg = dict(ts=ts, text=text, user="U2") | more
+        office.db.upsert(cid, [msg], "thread_ts" not in more)
+        return msg
+
+    seed()
+    return office, put, seed, lambda: follow.items(office.desk, office.allowed)
+
+
+def test_replies_are_conservative_reversible_and_reopen_on_a_new_ask(feed):
+    o, put, _, items = feed
+    put(1, "Can you confirm the date?")
+    ask, = items()
+    put(2, "I'll check", user="U1")
+    put(3, "Confirmed", o.c, user="U1")
+    assert items() == [ask]
+    put(4, "Yes, it is Friday.", user="U1")
+    done, = items()
+    assert done["state"] == "done" and done["resolvedBy"] == "reply"
+    with pytest.raises(Conflict):
+        follow.mark(o.desk, o.allowed, ask["id"], ask["version"], True)
+    reopened = follow.mark(o.desk, o.allowed, done["id"], done["version"], False)
+    assert items() == [reopened] and reopened["state"] == "open"
+    put(5, "What about the venue?")
+    assert len([i for i in items() if i["state"] == "open"]) == 2
+    put(6, "At the main office.", user="U1")
+    assert [i["id"] for i in items() if i["state"] == "open"] == [ask["id"]]
+
+
+def test_seeded_thread_closes_only_on_a_reply_in_that_thread(feed):
+    o, put, seed, items = feed
+    seed(dict(cid=o.c, ts=o.t, stamp=follow.signature(o.root), kind="channel", title="确认时间", note="哪一天？"))
+    put(1, "Yes", o.c, user="U1")
+    put(2, "Yes", o.c, thread_ts=o.t, user="U3")
+    put(3, "Which day?", o.c, user="U1", thread_ts=o.t)
+    assert items()[0]["state"] == "open"
+    put(4, "Yes, Thursday", o.c, user="U1", thread_ts=o.t)
+    assert items()[0]["resolvedBy"] == "reply"
+    put(5, "<@U1> can you check the cost?", o.c, thread_ts=o.t)
+    assert sum(i["state"] == "open" for i in items()) == 1
+
+
+def test_media_waits_then_surfaces_the_actual_source_without_reopening_history(feed, monkeypatch):
+    o, put, seed, items = feed
+    seed(dict(cid=o.c, ts=o.t, stamp=follow.signature(o.root), kind="media", state="waiting",
+              title="Trainium 短片字幕", note="等待素材", draft="Please share the video."))
+    put(1, "Here is the wrong video <https://youtu.be/abcd1234>", o.c)
+    assert items()[0]["state"] == "waiting"
+    put(2, "Here it is <https://youtu.be/abcdef12345>", o.c, thread_ts=o.t)
+    row, = items()
+    assert row["state"] == "open" and not row["draft"]
+    assert row["material"]["media"][0]["url"] == "https://youtu.be/abcdef12345"
+    assert row["material"]["thread_ts"] == o.t
+    monkeypatch.setattr(o.db, "thread", lambda *_: pytest.fail("re-parsed idle thread"))
+    assert items() == [row]
+
+
+def test_missing_material_does_not_count_and_later_delivery_is_not_a_reply(feed):
+    o, put, _, items = feed
+    put(1, "Can you translate the article?")
+    row, = items()
+    assert row["state"] == "waiting" and row["draft"]
+    put(2, "Sure, please send it", user="U1")
+    put(3, "Here is the article: <https://example.substack.com/p/news|News>")
+    item, = items()
+    assert item["state"] == "open" and item["material"]["articles"][0]["label"] == "News"
+    assert not item["draft"]
+    put(4, "麻烦给这个视频加字幕 <https://youtu.be/abcd1234>")
+    assert items()[0]["kind"] == "media" and items()[0]["state"] == "open"
+    assert not follow.items(o.desk, {o.c: "news"})
+
+
+def test_direct_questions_inside_post_threads_and_withdrawal(feed):
+    o, put, _, items = feed
+    from src.services.leaf_inbox import digest
+    o.desk.rows[digest([o.c, o.t])] = {}
+    put(1, "<@U1> please post this", o.c, thread_ts=o.t)
+    assert not items()
+    put(2, "<@U1> Could you verify the chart?", o.c, thread_ts=o.t)
+    put(3, "Never mind", o.c, thread_ts=o.t, user="U3")
+    assert items()[0]["state"] == "open"
+    put(4, "Never mind", o.c, thread_ts=o.t)
+    assert items()[0]["resolvedBy"] == "withdrawn"
+
+
+def test_flat_dm_question_without_punctuation_is_not_closed_by_a_new_topic(feed):
+    _, put, _, items = feed
+    put(1, "Do you have access to our WeChat account")
+    put(2, "We have a meeting tomorrow")
+    put(3, "See you tomorrow", user="U1")
+    row, = items()
+    assert row["kind"] == "dm" and row["state"] == "open"
+
+
+def test_explicit_requests_recognize_the_link_or_file_and_skip_the_post_worker(feed):
+    o, put, _, items = feed
+    d = "D12345678"
+    o.desk.complete_only = True
+    first = put(1, "Please translate this <https://example.substack.com/p/news>")
+    put(2, "Please translate this <https://youtu.be/abcdef12345>")
+    file = {"id": "F1234567", "url_private": "https://files.slack.com/file", "name": "source.mp4",
+            "mimetype": "video/mp4"}
+    put(3, "请翻译这个", files=[file])
+    assert [r["kind"] for r in items()] == ["media", "media", "article"]
+    assert items()[0]["material"]["media"][0]["file_id"] == file["id"]
+    assert "url_private" not in str(items())
+    o.desk._sync(d, first["ts"], o.allowed)
+    assert not o.desk.pending(o.allowed)
+    post = put(4, "Please translate this post about a YouTube video\n" + "Text of a social post. " * 18)
+    o.desk._sync(d, post["ts"], o.allowed)
+    assert len(o.desk.pending(o.allowed)) == 1
+    assert len(items()) == 3
+
+
+def test_unchanged_poll_skips_reconciliation_and_invalidates_only_changed_roots(feed, monkeypatch):
+    o, put, _, items = feed
+    ask = put(1, "Can you confirm the article date?")
+    other = put(2, "<@U1> please check the numbers", o.c)
+    before = items()
+    assert len(before) == 2
+    with monkeypatch.context() as m:
+        m.setattr(follow, "_evidence", lambda *_: pytest.fail("idle poll re-evaluated tasks"))
+        assert items() == before
+    seen = []
+    original = o.db.thread
+    monkeypatch.setattr(o.db, "thread", lambda c, t: seen.append(t) or original(c, t))
+    put(3, "Confirmed", o.c, user="U1", thread_ts=other["ts"])
+    after = items()
+    assert seen == [other["ts"]] and after[0]["state"] == "done"
+    o.db.mark_deleted("D12345678", [ask["ts"]])
+    assert len(items()) == 1
+
+
+def test_media_delivery_outside_thread_needs_same_person_and_subject(feed):
+    o, put, seed, items = feed
+    seed(dict(cid=o.c, ts=o.t, stamp=follow.signature(o.root), kind="media", state="waiting",
+              title="Trainium 短片字幕", note="等待素材"))
+    put(1, "Trainium <https://youtu.be/abcdef0>", o.c, user="U9")
+    assert items()[0]["state"] == "waiting"
+    delivery = put(2, "Trainium clips <https://youtu.be/abcdef1>", o.c)
+    item, = items()
+    assert item["state"] == "open" and item["material"]["thread_ts"] == delivery["ts"]
+    o.db.mark_deleted(o.c, [delivery["ts"]])
+    assert items()[0]["state"] == "waiting"
+
+
+def test_reply_source_loads_only_the_adjacent_screenshot_or_thread_root(feed):
+    o, put, _, items = feed
+    image = lambda n: dict(id=f"F123456{n}", name="file.png", mimetype="image/png",
+                           url_private="https://files.slack.com/secret")
+    o.desk.inbox.normalize_message = lambda c, msg: dict(msg, is_me=False)
+    put(1, "", files=[image(1)])
+    put(2, "", files=[image(2)])
+    put(4, "Can you confirm this?")
+    put(5, "", files=[image(3)], user="U1")
+    current, = items()
+    with pytest.raises(KeyError):
+        follow.source(o.desk, {}, current["id"], current["version"])
+    with pytest.raises(Conflict):
+        follow.source(o.desk, o.allowed, current["id"], "old")
+    result = follow.source(o.desk, o.allowed, current["id"], current["version"])
+    assert result == {"text": "Can you confirm this?", "images": ["F1234562"]}
+    root = put(10, "This is the original screenshot", o.c, files=[image(4)])
+    put(11, "off topic", o.c, files=[image(5)], thread_ts=root["ts"])
+    put(12, "<@U1> please check", o.c, thread_ts=root["ts"])
+    ask = items()[0]
+    result = follow.source(o.desk, o.allowed, ask["id"], ask["version"])
+    assert result["images"] == ["F1234564"] and "secret" not in str(result)
+
+
+def test_materials_are_only_from_selected_parts_and_explicit_quote():
+    from src.services.review_materials import materials
+    def msg(ts, text="", fid="", mime="image/png", mine=False):
+        return dict(ts=ts, text=text, is_me=mine, files=[
+            dict(id=fid, name="file", mimetype=mime, size=100, url="https://not-slack.example")
+        ] if fid else [])
+
+    rows = [msg("1", "QT of https://x.com/person/status/123456?utm=abc"),
+            msg("2", fid="F1234567"), msg("3", fid="F1234567"),
+            msg("4", "posted https://x.com/other/status/12345", "F0000000", mine=True),
+            msg("5", fid="F3333333", mime="video/mp4"), msg("6", fid="F4444444", mime="video/mp4"),
+            msg("7", fid="F8888888"), msg("8", fid="F9999999", mime="image/svg+xml")]
+    info = dict(parts=["2", "3", "4", "6", "8"], asset="F3333333")
+    pack = materials(dict(ts="1", social=info), rows)
+    assert pack["quote"] == "https://x.com/person/status/123456"
+    assert [f["id"] for f in pack["files"]] == ["F1234567", "F3333333"]
+    assert "not-slack" not in str(pack)
+    rows[0]["text"] = "QT of https://x.com.bad.example/s/status/123"
+    assert not materials(dict(ts="1", social=info), rows)["quote"]
 
 
 async def produce(source, *, stages, title, checkpoint):

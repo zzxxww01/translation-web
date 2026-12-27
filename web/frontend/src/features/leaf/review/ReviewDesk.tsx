@@ -13,6 +13,7 @@ import { Reader } from './Reader';
 import { Monthly } from './Monthly';
 import {
   boardKey,
+  detailKey,
   canCopyDraft,
   confirmCopy,
   displayTime,
@@ -31,7 +32,7 @@ import './review.css';
 import './editor.css';
 import './agenda.css';
 
-const detailKey = (id: string, version: string) => ['review-detail', id, version];
+
 const discard = () => window.confirm('还没保存的修改将被丢弃，确认离开？');
 function usePreference(key: string, fallback: boolean) {
   const [value, set] = useState(() => {
@@ -250,20 +251,33 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     }
     change(editing.original, 'edit', { title, body });
   }
-  function copy(f: Format) {
-    if (!item || editing || !canCopyDraft(item)) return;
+  function shelve(target: ReviewItem) {
+    if (!target.completeOnly || target.state !== 'ready' || !canCopyDraft(target)) return;
     void run(async () => {
-      const updated = await confirmCopy(item, f);
+      const updated = await updateItem(target, 'ignore');
+      await store(updated);
+      toast.success('已收起，原稿仍可恢复', {
+        duration: 7000,
+        action: { label: '撤销', onClick: () => {
+          void run(async () => { await store(await updateItem(updated, 'retry')); });
+        } },
+      });
+    });
+  }
+  function copy(f: Format, target = item) {
+    if (!target || editing || !canCopyDraft(target)) return;
+    void run(async () => {
+      const updated = await confirmCopy(target, f);
       if (f === 'title') {
         toast.success('已单独复制标题，审核状态未改变');
         return;
       }
-      if (item.state === 'done') {
+      if (target.state === 'done') {
         toast.success('已再次复制');
         return;
       }
       await store(updated);
-      select(autoNext ? next?.id : updated.id);
+      if (selection) select(autoNext ? next?.id : updated.id);
       toast.success('已确认并复制' + (f === 'both' ? '标题和正文' : '正文'), {
         duration: 6500,
         id: 'review-copy',
@@ -282,23 +296,29 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   }
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
-      if (
-        e.isComposing ||
-        e.repeat ||
-        modal ||
-        !selection ||
-        busy ||
-        document.querySelector('[role="dialog"],dialog[open]')
-      )
-        return;
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        e.key === 'Enter' &&
-        !(e.target instanceof HTMLInputElement && !editing)
-      ) {
+      if (e.defaultPrevented || e.isComposing || e.repeat || modal || busy || e.altKey ||
+          document.querySelector('[role="dialog"],dialog[open]')) return;
+      const typing = e.target instanceof HTMLElement &&
+        (e.target.isContentEditable || !!e.target.closest('input,textarea,select,[role="textbox"]'));
+      if (e.metaKey || e.ctrlKey) {
+        if (e.key !== 'Enter' || !selection || (typing && !editing)) return;
         e.preventDefault();
         if (editing) save();
         else copy(format);
+        return;
+      }
+      if (typing || editing || e.shiftKey) return;
+      if (!selection && e.key === '/') {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>('.ag-search input')?.focus();
+      } else if (selection && e.key === 'Escape') {
+        e.preventDefault();
+        choose();
+      } else if (selection && (e.key === 'j' || e.key === 'k') && rows.length > 1) {
+        const at = rows.findIndex(r => r.id === selection);
+        if (at < 0) return;
+        e.preventDefault();
+        choose(rows[(at + (e.key === 'j' ? 1 : -1) + rows.length) % rows.length]);
       }
     }
     window.addEventListener('keydown', keydown);
@@ -336,6 +356,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
         tasks={tasks}
         board={board}
         active={!selection}
+        actions={{ busy, include, setInclude, copy: (target, f) => copy(f, target), shelve }}
         open={choose}
         scope={() => show({ type: 'scope' })}
       />
