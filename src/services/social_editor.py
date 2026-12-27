@@ -138,7 +138,10 @@ def referral(raw, me, rules, target):
         line = gate.plain(txt)
         at = float(m["ts"])
         mine = m.get("user") == me
-        if gate.HOLD.search(line) or gate.BAN.search(line) or gate.RECEIPT.search(txt):
+        # Continuous review matches distribution evidence to a specific article and platform.
+        if gate.HOLD.search(line) or gate.BAN.search(line) or (
+            not rules.get("continuous") and gate.RECEIPT.search(txt)
+        ):
             asked = 0
             refs = []
             images = []
@@ -182,7 +185,7 @@ def referral(raw, me, rules, target):
                 images.extend(
                     f["id"] for f in gate.files(m) if (f.get("mimetype") or "").startswith("image/")
                 )
-        if mine and not accepted and (gate.RECEIPT.search(txt) or gate.files(m)):
+        if mine and not accepted and not rules.get("continuous") and (gate.RECEIPT.search(txt) or gate.files(m)):
             asked = 0
             refs = []
             images = []

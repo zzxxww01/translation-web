@@ -49,7 +49,7 @@ export function reviewLanes(items: Task[]) {
   }
   if (!social) return lanes;
   lanes.get('历史补稿')?.sort((a, b) =>
-    (b.historyPriority ?? 0) - (a.historyPriority ?? 0) ||
+    (b.priority ?? b.historyPriority ?? 0) - (a.priority ?? a.historyPriority ?? 0) ||
     (b.postedAt ?? b.updated) - (a.postedAt ?? a.updated)
   );
   const order = ['点名优先', '主动选稿', '其他译稿', '历史补稿'];
@@ -61,7 +61,8 @@ export function orderedTasks(items: Task[]) {
     (a, b) =>
       groups.indexOf(groupOf(a)) - groups.indexOf(groupOf(b)) ||
       (actionable(a)
-        ? (a.due || Infinity) - (b.due || Infinity) || Number(!!b.direct) - Number(!!a.direct)
+        ? (a.due || Infinity) - (b.due || Infinity) || Number(!!b.direct) - Number(!!a.direct) ||
+          (b.priority ?? 0) - (a.priority ?? 0) || (a.validUntil ?? Infinity) - (b.validUntil ?? Infinity)
         : 0) ||
       (b.copied_at && b.state === 'done' ? b.copied_at : b.updated) -
         (a.copied_at && a.state === 'done' ? a.copied_at : a.updated),

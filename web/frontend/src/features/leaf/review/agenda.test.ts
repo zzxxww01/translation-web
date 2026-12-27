@@ -22,6 +22,17 @@ const make = (id: string, props: Partial<ReviewSummary> = {}): ReviewSummary => 
 });
 
 describe('task agenda', () => {
+  it('uses current editorial priority in each lane, including automatic review progression', () => {
+    const r = { state: 'ready', selection: '已放行' } as const;
+    const ranked = orderedTasks([
+      make('new', { ...r, priority: 72, updated: 6200 }),
+      make('urgent', { ...r, priority: 98, updated: 20 }),
+      make('direct', { ...r, priority: 87, direct: true }),
+      make('best', { ...r, priority: 99, direct: true, updated: 2 }),
+    ]);
+    expect(ranked.map(t => t.id)).toEqual(['best', 'direct', 'urgent', 'new']);
+    expect(nextAction(ranked, 'direct')?.id).toBe('urgent');
+  });
   it('reviews the strongest historical items first even if an older mention or date would invert them', () => {
     const ready = { state: 'ready', selection: '可独立阅读' } as const;
     const dated = { ...ready, backfill: true };

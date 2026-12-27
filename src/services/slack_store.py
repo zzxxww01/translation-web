@@ -260,6 +260,21 @@ class SlackStore:
                    WHERE cid=? AND root=? AND rev=? AND checked!=rev""",
                 (result["state"], json.dumps(result, ensure_ascii=False), cid, root, rev)).rowcount)
 
+    def recent_social_versions(self, channels, since):
+        """Only load revision numbers, including old threads with recent replies.
+        Unregistered conversations use the local write time until their first scan.
+        """
+        with self._lock:
+            return {
+                (cid, t): rev for cid in channels for t, rev in self._db.execute(
+                    """SELECT m.root,coalesce(s.rev,m.last_change) FROM (
+                         SELECT coalesce(nullif(thread_ts,''),ts) AS root,max(updated_at) AS last_change
+                         FROM messages WHERE channel_id=? AND in_history IN (0,1)
+                           AND deleted=0 AND ts_num>=? GROUP BY coalesce(nullif(thread_ts,''),ts)
+                       ) AS m LEFT JOIN social_topics s ON s.cid=? AND s.root=m.root""",
+                    (cid, since, cid))
+            }
+
     def publication_reports(self, channels, owner, since, changed_after=0):
         """Only the connected account's note exports and publication reports."""
         with self._lock:
