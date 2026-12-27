@@ -109,12 +109,12 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   const lock = useRef(false);
   const selected = tasks.find((t) => t.id === selection);
   const category = selected && groupOf(selected);
+  const indexed = new Map(tasks.map(t => [t.id, t]));
   const batchTasks = batch
-    ? tasks.filter(
-        t =>
-          batch.ids.has(t.id) &&
-           (!batch.type || batch.type === taskType(t) || batch.type === t.topic) &&
-          // A background update can turn a queued final into a decision while the current draft is open.
+    ? Array.from(batch.ids, id => indexed.get(id)).filter(
+        (t): t is NonNullable<typeof t> =>
+          !!t && (!batch.type || batch.type === taskType(t) || batch.type === t.topic) &&
+          // Preserve the selected on-screen order, but skip a draft if it now needs a decision.
           (!batch.finalsOnly || t.id === selection || groupOf(t) === 'ready'),
       )
     : tasks.filter(t => !t.historyOnly || !actionable(t));

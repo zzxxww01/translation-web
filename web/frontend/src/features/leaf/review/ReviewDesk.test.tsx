@@ -700,6 +700,55 @@ it('keeps a reversible proof history and omits obsolete editor warnings from the
   expect(writeText).not.toHaveBeenCalled();
 });
 
+it('shows work types first, separates waiting work and never sends or mixes follow-ups into reviews', async () => {
+  const message = {
+    id: 'direct', version: '1', author: 'Ava', conversation: 'Ava', state: 'open', kind: 'dm', title: '确认服务号',
+    postedAt: 102, url: '/slack?tc=D1&t=1', note: '问你是否管理这个账号', draft: 'Do you mean this account?',
+  };
+  items = [
+    { ...createItem('graphic'), taskType: '图文帖', completeOnly: true, direct: true },
+    { ...createItem('movie'), taskType: '视频配文', completeOnly: true },
+    { ...createItem('past'), taskType: '长文翻译', historyOnly: true, completeOnly: true },
+  ];
+  const snapshot = {
+    ...board(), monthly: { status: 'preparing', period: '2026-12', due: '2027-01-01', missing: [] },
+    followups: [message,
+      { ...message, id: 'ask', kind: 'channel', title: '核实链接', direct: true },
+      { ...message, id: 'clip', kind: 'media', title: '等待剪辑', state: 'waiting', draft: '' },
+      { ...message, id: 'sound', kind: 'asset', title: '试听旁白', reviewId: 'movie' },
+    ],
+  };
+  await renderUpdates(() => client.setQueryData(boardKey, snapshot));
+  const workMenu = () => container.querySelector('[aria-label="按工作类型筛选"]')!;
+  expect(workMenu().textContent).toMatch(/私信回复.*频道回复.*帖子翻译.*长文翻译.*音视频.*月报.*其他跟进/);
+  expect(container.querySelector('.ag-heading > span')?.textContent).toBe('4');
+  expect(container.querySelector('[data-task="movie"]')?.textContent).toContain('试听旁白');
+  expect(container.querySelector('.ag-list')?.textContent).not.toContain('标题 past');
+  await renderUpdates(() => btn('长文翻译').click());
+  expect(container.textContent).toContain('暂无长文翻译任务');
+  expect(visibleIds()).toEqual([]);
+  await renderUpdates(() => btn('音视频').click());
+  expect(visibleIds()).toEqual(['movie']);
+  expect(container.textContent).toContain('等待剪辑');
+  expect(container.textContent).toContain('等素材');
+  await renderUpdates(() => btn('私信回复').click());
+  expect(container.textContent).not.toContain('核实链接');
+  expect(container.querySelector('.ag-start')).toBeNull();
+  await renderUpdates(() => btn('查看草稿').click());
+  await renderUpdates(() => btn('复制回复').click());
+  expect(writeText.mock.calls).toEqual([[message.draft]]);
+  expect(apiClient.post).not.toHaveBeenCalled();
+  expect(container.querySelector('.wk-actions a')?.getAttribute('href')).toBe('/slack?tc=D1&t=1');
+  vi.mocked(apiClient.post).mockResolvedValueOnce({ ...message, version: '2', state: 'done' });
+  await renderUpdates(() => btn('标为已处理').click());
+  await vi.waitFor(() => expect(container.textContent).toContain('暂无私信回复任务'));
+  expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
+    '/review/followups/direct', { version: '1', done: true }, expect.anything(),
+  );
+  await renderUpdates(() => btn('已处理的跟进').click());
+  expect(btn('恢复待办')).toBeTruthy();
+});
+
 it('groups work by deliverable, shows the next action and treats a mention only as context', async () => {
   const draft = (id: string, taskType: string) => ({
     ...createItem(id),

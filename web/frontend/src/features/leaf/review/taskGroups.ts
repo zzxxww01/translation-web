@@ -53,6 +53,25 @@ export function workFor(t: Task): Work {
 export const sourceName = (t: Task) =>
   t.privateMessage ? 'Slack 私信' : t.channel ? '#' + t.channel : 'Slack';
 
+const kindOrder = ['dm', 'channel', 'post', 'article', 'media', 'report', 'other'] as const;
+type Kind = typeof kindOrder[number];
+export type WorkFilter = Kind | 'any' | 'handled';
+
+export function kindOf(t: Task): Kind {
+  switch (workFor(t).family) {
+    case '私信回复': return 'dm';
+    case '回复文案': return t.kind === '帖子' ? 'post' : 'other';
+    case '帖子翻译': return 'post';
+    case '长文翻译': return 'article';
+    case '音视频配文': return 'media';
+    default: return 'other';
+  }
+}
+
+export function orderByKind(tasks: Task[]) {
+  return kindOrder.flatMap(kind => tasks.filter(t => kindOf(t) === kind));
+}
+
 export function byType(items: Task[]) {
   const buckets = new Map<string, Task[]>();
   for (const row of items) {

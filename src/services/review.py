@@ -113,6 +113,7 @@ class Desk:
         self.lock = RLock()
         self.rows = {}
         self._task_types = {}
+        self.followup_cache = {}
         self.social_channels = set()
         self.history_jobs = {}
         self.signal_cache = {}

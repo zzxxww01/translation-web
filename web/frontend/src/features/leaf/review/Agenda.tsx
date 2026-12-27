@@ -36,6 +36,9 @@ import {
   reviewLanes,
   sourceName,
   workFor,
+  kindOf,
+  orderByKind,
+  type WorkFilter,
   taskType,
   actionLabel,
   groupOf,
@@ -47,7 +50,8 @@ import {
   titles,
   type Group,
 } from './taskGroups';
-import { displayTime, type ReviewBoard, type ReviewSummary as Task } from './api';
+import { displayTime, type Followup, type ReviewBoard, type ReviewSummary as Task } from './api';
+import { WorkTypes, FollowupRow } from './WorkTypes';
 
 const typeIcons: Record<string, LucideIcon> = {
   图文帖: Image, 文字帖: FileText, 长文翻译: Newspaper, 转发配文: Repeat2, 回复文案: MessagesSquare,
@@ -83,7 +87,7 @@ type Props = {
   scope: () => void;
 };
 type Filter = Group | 'all' | 'mine' | 'history';
-function Row({ task: t, open }: { task: Task; open: (task: Task) => void }) {
+function Row({ task: t, open, asset }: { task: Task; open: (task: Task) => void; asset?: Followup }) {
   const [expanded, toggle] = useState(false);
   const group = groupOf(t);
   const work = workFor(t);
@@ -99,7 +103,7 @@ function Row({ task: t, open }: { task: Task; open: (task: Task) => void }) {
   ).filter((note) => note && note !== prompt);
   const when = t.state === 'done' ? t.copied_at : t.postedAt;
   return (
-    <li data-task={t.id} className="ag-task" data-expanded={expanded}>
+    <li data-task={t.id} className="ag-task" data-expanded={expanded} data-group={group}>
       <div className="ag-entry">
         <button className="ag-open" onClick={() => open(t)}>
           <span className="ag-job" data-family={work.family}>
@@ -162,6 +166,12 @@ function Row({ task: t, open }: { task: Task; open: (task: Task) => void }) {
           <ChevronDown />
         </button>
       </div>
+      {asset?.url.startsWith('/slack?') && (
+        <div className="ag-attachment wk-asset">
+          <AudioLines aria-hidden /> {asset.note}
+          <Link to={asset.url} target="_blank" rel="noopener noreferrer">{asset.title}<ChevronRight /></Link>
+        </div>
+      )}
       {!!t.missingFiles && (
         <div className="ag-attachment">
           <Paperclip aria-hidden /> Slack 有 {t.missingFiles} 个附件不可用
@@ -208,6 +218,7 @@ function Row({ task: t, open }: { task: Task; open: (task: Task) => void }) {
 
 export function Agenda({ tasks, board, active, open, scope }: Props) {
   const [category, setCategory] = useState<Filter>('mine');
+  const [kind, setKind] = useState<WorkFilter>('any');
   const [query, setQuery] = useState('');
   const filter = query.trim() ? 'all' : category;
   const [selectedType, setType] = useState('');
@@ -250,7 +261,26 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
   const typed = available.filter(inType);
   const checks = typed.filter(t => groupOf(t) === 'check');
   const tags = Array.from(new Set(checks.flatMap(issues)));
-  const matched = issue ? checks.filter(t => issues(t).includes(issue)) : typed;
+  const workView = filter === 'mine' && board.enabled && board.followups !== undefined && !selectedType;
+  const work = workView ? kind : 'any';
+  const forWork = (id: string) => work === 'any' || work === id;
+  const followups = (board.followups ?? []).filter(r => r.kind !== 'asset');
+  const current = (workView || filter === 'all') && !selectedType && !issue
+    ? followups.filter(r => [r.title, r.note, r.author, r.conversation, r.draft]
+        .join(' ').toLowerCase().includes(query.trim().toLowerCase())) : [];
+  const notes = current.filter(r => !direct || r.direct);
+  const noteMatches = notes.filter(r => work === 'handled' ? r.state === 'done' :
+    forWork(r.kind) && (filter === 'all' || r.state === 'open'));
+  const monthly = (filter === 'mine' || filter === 'all') && !query && !direct && !selectedType ? board.monthly : null;
+  const monthDue = board.monthly?.status === 'ready' || board.monthly?.status === 'due';
+  const openCount = selectedType ? 0 : followups.filter(r => r.state === 'open').length + Number(monthDue);
+  const results = issue ? checks.filter(t => issues(t).includes(issue)) : typed;
+  const matched = workView ? orderByKind(results.filter(t => forWork(kindOf(t)))) : results;
+  const amount = matched.length + noteMatches.length + Number(!!monthly && monthDue && forWork('report'));
+  const mentions = mentioned.filter(t => forWork(kindOf(t))).length +
+    current.filter(t => t.direct && forWork(t.kind) && t.state === 'open').length;
+  const renderRow = (t: Task) => <Row key={t.id} task={t} open={enter}
+    asset={board.followups?.find(r => r.kind === 'asset' && r.reviewId === t.id)} />;
   const finals = matched.filter(t => groupOf(t) === 'ready');
   const start = finals[0] ?? matched.find(actionable);
   const resetScroll = () => {
@@ -258,6 +288,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
     lastTask.current = '';
   };
   function applyFilters(text: string) {
+    setKind('any');
     setQuery(text);
     setIssue('');
     setDirect(false);
@@ -265,6 +296,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
     resetScroll();
   }
   function chooseType(value: string) {
+    setKind('any');
     setType(value);
     setIssue('');
     collapse([]);
@@ -284,24 +316,38 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
 
   const heading = filter === 'all' ? '全部任务' : filter === 'mine' ? '我的待办'
     : filter === 'history' ? '历史稿件' : titles[filter];
+  const monthLink = monthly && (
+    <Link className="month-link" to="/workbench?report=monthly" data-state={monthly.status}>
+      <CalendarDays aria-hidden />
+      <b>{Number(monthly.period.slice(5))} 月社媒月报</b>
+      <span>
+        {monthly.status === 'sent' ? '已提交' : monthly.status === 'preparing'
+          ? '汇总中' : monthly.missing.length ? '待补 ' + monthly.missing.length + ' 项数据' : '数据已齐'}
+        {' · '}{Number(monthly.due.slice(5,7))} 月 {Number(monthly.due.slice(8))} 日交给 Michelle
+      </span>
+      <strong>{monthly.status === 'ready' ? '审核月报' : monthly.status === 'sent'
+        ? '查看月报' : monthly.status === 'due' ? '补齐数据' : '查看进展'}</strong>
+      <ArrowRight aria-hidden />
+    </Link>
+  );
   const emptyInbox = filter === 'mine' && !direct && !mine.length;
   const retry = count('retry');
   const statusOption = (key: Group) => (
     <option key={key} value={key}>{titles[key]} · {count(key)}</option>
   );
   return (
-    <div className="agenda">
+    <div className="agenda" data-work={workView}>
       <section className="ag-page">
         <header className="ag-head">
           <div className="ag-title">
             <div className="ag-heading" title="切换待办、全部任务和记录">
               <h1>{heading}</h1>
-              <span>{matched.length}</span>
+              <span>{amount}</span>
               <ChevronDown aria-hidden />
               <select aria-label="切换任务分类" value={filter} onChange={e => select(e.target.value as Filter)}>
-                <option value="mine">我的待办 · {mine.length}</option>
+                <option value="mine">我的待办 · {mine.length + openCount}</option>
                 {history.length > 0 && <option value="history">历史稿件 · {history.filter(inType).length}</option>}
-                <option value="all">全部任务 · {inScope.length}</option>
+                <option value="all">全部任务 · {inScope.length + (selectedType ? 0 : followups.length + Number(monthDue))}</option>
                 <optgroup label="需要我处理">{groups.slice(0, 3).map(statusOption)}</optgroup>
                 <optgroup label="进度与记录">{groups.slice(3).map(statusOption)}</optgroup>
               </select>
@@ -340,7 +386,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
             </div>
             <label className="ag-type-select" data-active={!!selectedType}>
               <Files />
-              <span>{selectedType || (topics.size ? '类型与主题' : '任务类型')}</span>
+              <span>{selectedType || (workView ? '筛选译稿' : topics.size ? '类型与主题' : '任务类型')}</span>
               <ChevronDown />
               <select
                 aria-label="筛选任务类型"
@@ -371,30 +417,33 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
               }}
             >
               <AtSign />
-              提到我 <b>{mentioned.length}</b>
+              提到我 <b>{mentions}</b>
             </button>
           </div>
           {start && (
             <button className="ag-start" onClick={() => enter(start, finals.length > 0)}>
-              {finals.length ? '开始审核' : '开始处理'}
+              {finals.length ? workView ? '审核译稿 ' + finals.length : '开始审核' : '开始处理'}
               <ArrowRight />
             </button>
           )}
         </header>
         <div className="ag-list" ref={scroller}>
-          {board.monthly && (filter === 'mine' || filter === 'all') && !query && !direct && !selectedType && (
-            <Link className="month-link" to="/workbench?report=monthly" data-state={board.monthly.status}>
-              <CalendarDays aria-hidden />
-              <b>{Number(board.monthly.period.slice(5))} 月社媒月报</b>
-              <span>
-                {board.monthly.status === 'sent' ? '已提交' : board.monthly.status === 'preparing'
-                  ? '汇总中' : board.monthly.missing.length ? '待补 ' + board.monthly.missing.length + ' 项数据' : '数据已齐'}
-                {' · '}{Number(board.monthly.due.slice(5,7))} 月 {Number(board.monthly.due.slice(8))} 日交给 Michelle
-              </span>
-              <strong>{board.monthly.status === 'ready' ? '审核月报' : board.monthly.status === 'sent'
-                ? '查看月报' : board.monthly.status === 'due' ? '补齐数据' : '查看进展'}</strong>
-              <ArrowRight aria-hidden />
-            </Link>
+          {workView ? (
+            <WorkTypes tasks={results} followups={notes} value={kind}
+              monthLink={monthLink} monthly={monthly}
+              start={rows => enter(rows[0], true, rows)}
+              change={k => {
+                setKind(k);
+                resetScroll();
+              }}
+              renderTask={renderRow}
+            />
+          ) : <>
+          {monthLink}
+          {noteMatches.length > 0 && (
+            <section className="wk-category"><h2>Slack 跟进</h2>
+              <ul>{noteMatches.map(item => <FollowupRow item={item} key={item.id} />)}</ul>
+            </section>
           )}
           {groups.map((key) => {
             const list = matched.filter((t) => groupOf(t) === key);
@@ -450,20 +499,20 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
                           </button>
                         </h3>
                         <ul>
-                          {rows.map(t => <Row key={t.id} task={t} open={enter} />)}
+                          {rows.map(renderRow)}
                         </ul>
                       </div>
                     );
                   })
                 ) : (
                   <ul>
-                    {list.map(t => <Row key={t.id} task={t} open={enter} />)}
+                    {list.map(renderRow)}
                   </ul>
                 ))}
               </section>
             );
           })}
-          {!matched.length && (
+          {!matched.length && !noteMatches.length && (
             <div className="empty">
               <Inbox />
               <h2>
@@ -498,6 +547,7 @@ export function Agenda({ tasks, board, active, open, scope }: Props) {
               )}
             </div>
           )}
+          </>}
         </div>
       </section>
     </div>

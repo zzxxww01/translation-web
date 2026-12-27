@@ -91,7 +91,24 @@ export type MonthlySummary = {
   missing: string[];
 };
 
+export interface Followup {
+  id: string;
+  version: string;
+  kind: 'dm' | 'channel' | 'article' | 'media' | 'other' | 'asset';
+  state: 'open' | 'waiting' | 'done';
+  title: string;
+  note: string;
+  draft: string;
+  author: string;
+  conversation: string;
+  postedAt: number;
+  direct?: boolean;
+  url: string;
+  reviewId?: string;
+}
+
 export interface ReviewBoard {
+  followups?: Followup[];
   monthly?: MonthlySummary | null;
   items: ReviewSummary[];
   enabled: boolean;
@@ -128,6 +145,13 @@ export type ReviewOp =
 export type Draft = Pick<ReviewItem, 'title' | 'body'>;
 const path = (id: string) => '/review/' + encodeURIComponent(id);
 export const boardKey = ['review-board'];
+export function markFollowup(item: Followup) {
+  return apiClient.post<Followup>(
+    '/review/followups/' + encodeURIComponent(item.id),
+    { version: item.version, done: item.state !== 'done' },
+    { retry: false },
+  );
+}
 // Only adapt stored interface notices. The source, translation and version must stay unchanged.
 function notice(text: string) {
   return text
