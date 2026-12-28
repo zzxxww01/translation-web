@@ -4,7 +4,12 @@ import time
 from types import SimpleNamespace
 from threading import RLock
 
+from unittest.mock import AsyncMock, Mock
+
 import pytest
+
+from src.api.routers import review_producers as producers
+from src.services import review_preparation as prep
 
 from src.services import review_followups as follow
 from src.services.review import Desk, Conflict
@@ -534,3 +539,132 @@ def test_task_type_is_read_only_scoped_and_available_immediately_after_restart(o
     o.db.upsert(o.c, [dict(o.root, text="Reply to https://example.org")], True)
     desk.scan(o.allowed)
     assert desk.items(o.allowed)[0]["taskType"] == "回复文案"
+
+
+def test_worker_drafts_only_once_and_suppresses_stale_replies(feed, monkeypatch):
+    o, put, _, _ = feed
+    put(1, "Can you check the date?")
+    put(2, "<@U1> could you review it?", o.c)
+    llm = AsyncMock(return_value="Which date should I use?")
+    monkeypatch.setattr(producers, "generate_with_fallback_budget", llm)
+    assert len(prep.present(o.desk, o.allowed)) == 2 and not llm.called
+
+    async def run():
+        await asyncio.gather(*(prep.prepare(o.desk, o.allowed, producers.process) for _ in range(2)))
+        await prep.prepare(o.new(), o.allowed, producers.process)
+
+    asyncio.run(run())
+    assert llm.await_count == 2
+    assert all(x["draft"] == llm.return_value for x in prep.present(o.desk, o.allowed))
+    put(3, "Confirmed", user="U1")
+    assert not next(x for x in prep.present(o.desk, o.allowed) if x["kind"] == "dm")["draft"]
+    assert not prep.present(o.desk, {})
+
+
+def test_missing_input_delivery_then_resume_and_deduplicate(feed):
+    o, put, _, _ = feed
+    ask = put(1, "Please subtitle the video")
+    fake = AsyncMock(return_value=dict(state="ready", project="p", job="j"))
+    asyncio.run(prep.prepare(o.desk, o.allowed, fake))
+    assert not fake.called
+    put(2, "<https://youtu.be/abcdef123>", thread_ts=ask["ts"])
+    put(3, "Can you subtitle this clip <https://youtu.be/abcdef123>", o.c)
+    asyncio.run(prep.prepare(o.desk, o.allowed, fake))
+    asyncio.run(prep.prepare(o.new(), o.allowed, fake))
+    assert fake.await_count == 1
+    task = prep.present(o.desk, o.allowed)[0]
+    key = task["production"][0]["key"]
+    work, job = prep.resolve(o.desk, o.allowed, task["id"], key)
+    assert work.kind == "subtitle" and job["project"] == "p"
+    with pytest.raises(KeyError):
+        prep.resolve(o.desk, {}, task["id"], key)
+
+
+def test_longform_auto_terms_resume_and_no_restart_when_done(feed, monkeypatch):
+    o, put, _, _ = feed
+    put(1, "Please translate this article <https://sample.substack.com/p/test>")
+    pm = Mock()
+    pm.get_translation_summary.return_value = SimpleNamespace(translated_paragraphs=0, total_paragraphs=2)
+    monkeypatch.setattr(producers, "get_project_manager", lambda: pm)
+    monkeypatch.setattr(producers, "get_batch_service", lambda: object())
+    monkeypatch.setattr(producers, "get_substack_client", lambda: object())
+    monkeypatch.setattr(producers, "import_substack_article", AsyncMock(return_value=(SimpleNamespace(id="book"), False)))
+    monkeypatch.setattr(producers.article_slack_source, "remember", Mock())
+    start = AsyncMock()
+    monkeypatch.setattr(producers, "launch_longform", start)
+    asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
+    start.assert_awaited_once()
+    options = start.await_args.args[2]
+    assert options.auto_accept_terms and options.method == "four-step" and options.retranslate_scope == "resume"
+    pm.get_translation_summary.return_value.translated_paragraphs = 2
+    asyncio.run(prep.prepare(o.new(), o.allowed, producers.process))
+    assert prep.present(o.desk, o.allowed)[0]["production"][0]["state"] == "ready"
+    start.assert_awaited_once()
+
+
+def test_withdrawal_while_generating_is_never_committed(feed):
+    o, put, _, _ = feed
+    ask = put(1, "Can you verify?")
+
+    async def slow(*args):
+        put(2, "Never mind", thread_ts=ask["ts"])
+        return dict(state="ready", draft="obsolete")
+
+    asyncio.run(prep.prepare(o.desk, o.allowed, slow))
+    assert prep.present(o.desk, o.allowed)[0]["state"] == "done"
+    assert not prep._path(o.desk).exists()
+
+
+def test_audio_and_video_work_reuse_project_and_publish_only_validated_files(feed):
+    o, put, _, _ = feed
+    files = [dict(id="F1234567", mimetype="audio/mpeg", name="a.mp3", updated=52,
+                  url_private="https://files.slack.com/download")]
+    put(1, "Please transcribe this audio", files=files)
+    job = dict(id="j", state="queued", files=[])
+    o.ws.data["projects"]["p"] = dict(hold=None, jobs=[job], rows=[{"zh": "音频译文"}])
+    o.ws.request = Mock(return_value=dict(project="p", job="j"))
+    asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
+    assert o.ws.request.call_args.args[0].action == "transcript"
+    assert o.ws.request.call_args.args[0].version == "52"
+    item = prep.present(o.desk, o.allowed)[0]
+    key = item["production"][0]["key"]
+    with pytest.raises(Conflict):
+        prep.resolve(o.desk, o.allowed, item["id"], key)
+    job.update(state="done", files=["中文.srt", "leaf.json"])
+    asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
+    work, saved = prep.resolve(o.desk, o.allowed, item["id"], key)
+    assert saved["files"] == ["中文.srt"]
+    assert producers.read_result(o.desk, work, saved)["text"] == "音频译文"
+    o.ws.request.assert_called_once()
+
+
+def test_thread_completeness_multiple_clips_and_hold(feed):
+    o, put, _, items = feed
+    root = put(1, "<https://youtu.be/abcdef1234>", o.c, reply_count=2)
+    put(2, "<@U1> please translate this", o.c, thread_ts=root["ts"])
+    assert not items()
+    put(3, "<https://youtu.be/abcdef5678>", o.c, thread_ts=root["ts"])
+    task, = items()
+    assert task["kind"] == "media" and len(task["material"]["media"]) == 2
+    put(4, "Please hold off for now", o.c, thread_ts=root["ts"])
+    fake = AsyncMock()
+    asyncio.run(prep.prepare(o.desk, o.allowed, fake))
+    fake.assert_not_awaited()
+
+
+def test_only_selected_nonhistorical_video_gets_a_subtitle_job(feed, monkeypatch):
+    o, put, _, items = feed
+    o.desk.complete_only = True
+    files = [dict(id="F1234567", mimetype="video/mp4", name="v.mp4", updated=52,
+                  url_private="https://files.slack.com/download")]
+    root = put(1, "Video post", o.c, files=files)
+    record = dict(cid=o.c, ts=root["ts"], title="电网", who="A", slack_url="/slack?", state="ready",
+                  id="id", version="1", social={"asset": "F1234567", "historyOnly": True})
+    o.desk.rows["id"] = record
+    monkeypatch.setattr("src.services.social_feed.latest", lambda db, entry: True)
+    assert items() == []
+    record["social"]["historyOnly"] = False
+    item, = items()
+    assert item["kind"] == "media" and item["material"]["media"][0]["file_id"] == "F1234567"
+    follow.mark(o.desk, o.allowed, item["id"], item["version"], True)
+    assert not prep._pending(o.desk, o.allowed)

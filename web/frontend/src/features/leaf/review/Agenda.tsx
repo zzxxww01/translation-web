@@ -50,7 +50,7 @@ import {
   titles,
   type Group,
 } from './taskGroups';
-import { displayTime, type Followup, type ReviewBoard, type ReviewSummary as Task } from './api';
+import { preparing, displayTime, type Followup, type ReviewBoard, type ReviewSummary as Task } from './api';
 import { WorkTypes, FollowupRow } from './WorkTypes';
 import { QuickReview, type QuickActions } from './QuickReview';
 
@@ -306,15 +306,15 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
         .join(' ').toLowerCase().includes(query.trim().toLowerCase())) : [];
   const notes = current.filter(r => !direct || r.direct);
   const noteMatches = notes.filter(r => work === 'handled' ? r.state === 'done' :
-    forWork(r.kind) && (filter === 'all' || r.state === 'open'));
+    forWork(r.kind) && (filter === 'all' || (r.state === 'open' && !preparing(r))));
   const monthly = (filter === 'mine' || filter === 'all') && !query && !direct && !selectedType ? board.monthly : null;
   const monthDue = board.monthly?.status === 'ready' || board.monthly?.status === 'due';
-  const openCount = selectedType ? 0 : followups.filter(r => r.state === 'open').length + Number(monthDue);
+  const openCount = selectedType ? 0 : followups.filter(r => r.state === 'open' && !preparing(r)).length + Number(monthDue);
   const results = issue ? checks.filter(t => issues(t).includes(issue)) : typed;
   const matched = workView ? orderByKind(results.filter(t => forWork(kindOf(t)))) : results;
   const amount = matched.length + noteMatches.length + Number(!!monthly && monthDue && forWork('report'));
   const mentions = mentioned.filter(t => forWork(kindOf(t))).length +
-    current.filter(t => t.direct && forWork(t.kind) && t.state === 'open').length;
+    current.filter(t => t.direct && forWork(t.kind) && t.state === 'open' && !preparing(t)).length;
   function renderRow(t: Task) {
     const token = t.id + ':' + t.version;
     return <Row key={t.id} task={t} open={enter}

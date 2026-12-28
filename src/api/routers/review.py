@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from src.services import repost_queue, review_editor, review_proof, review_source, review_translation, slack_backfill
 from src.services.review import Desk, Conflict
-from src.services import review_followups
+from src.services import review_followups, review_preparation
 from src.services import monthly_agent, monthly_import, social_archive, social_editor, social_feed, social_reports
 from src.settings import settings
 from . import leaf, leaf_intake, post_drafts
@@ -64,7 +64,7 @@ def board(response: Response):
     try:
         desk, allowed = _current()
         return dict(items=desk.items(allowed), enabled=True, sync=slack_backfill.summary(desk.inbox),
-                    monthly=monthly_agent.summary(desk, allowed), followups=review_followups.items(desk, allowed))
+                    monthly=monthly_agent.summary(desk, allowed), followups=review_preparation.present(desk, allowed))
     except Exception as exc:
         raise HTTPException(503, "无法读取 Slack，请检查连接和账号") from exc
 
@@ -73,6 +73,21 @@ class FollowupChange(BaseModel):
     model_config = {"strict": True, "extra": "forbid"}
     done: bool
     version: str = Field(min_length=1, max_length=40)
+
+
+@router.get("/followups/{key}/result/{output}")
+def prepared_result(key: str, output: str, response: Response):
+    from .review_producers import read_result
+
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        desk, allowed = _current()
+        work, job = review_preparation.resolve(desk, allowed, key, output)
+        return read_result(desk, work, job)
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(404, "未找到可见成品") from exc
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/followups/{key}/source")
@@ -340,6 +355,19 @@ async def worker():
         for task in running.values():
             task.cancel()
         await asyncio.gather(*running.values(), return_exceptions=True)
+
+
+async def prepare_followups():
+    from .review_producers import process
+
+    while True:
+        try:
+            if _connected():
+                desk, allowed = await asyncio.to_thread(_current)
+                await review_preparation.prepare(desk, allowed, process)
+        except Exception as exc:
+            log.warning("Slack preparation unavailable (%s)", type(exc).__name__)
+        await asyncio.sleep(12)
 
 
 async def history():

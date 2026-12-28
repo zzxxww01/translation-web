@@ -95,7 +95,22 @@ export type MonthlySummary = {
   missing: string[];
 };
 
+export interface Output {
+  key: string;
+  kind: 'article' | 'subtitle' | 'transcript' | 'reply';
+  label: string;
+  state: 'pending' | 'running' | 'ready' | 'retry' | 'attention' | 'failed';
+  message: string;
+  project?: string;
+  job?: string;
+  files?: string[];
+}
+
+export const preparing = (row: Followup) => row.state === 'open' && !!row.production?.length &&
+  row.production.every(p => ['pending', 'running', 'retry'].includes(p.state));
+
 export interface Followup {
+  production?: Output[];
   id: string;
   version: string;
   kind: 'dm' | 'channel' | 'article' | 'media' | 'other' | 'asset';
