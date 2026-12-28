@@ -584,7 +584,7 @@ class Workspace:
                 continue
             path = root / rel
             if path.resolve().is_relative_to(root.resolve()) and path.is_file() and not path.is_symlink():
-                files[str(rel)] = path
+                files[rel.as_posix()] = path
         out = self.root / "exports" / j["id"]
         out.mkdir(parents=True, exist_ok=True)
         if not a.get("duration"):
@@ -642,8 +642,6 @@ class Workspace:
                         abs(info["duration"] - a["duration"]) < 0.5 and (not a.get("audio") or info["audio"]),
                         "成片时长不符或缺音轨",
                     )
-            elif name.endswith(".srt"):
-                media.verify_srt(path, a["duration"])
             elif name != "leaf.json":
                 require(
                     path.stat().st_size < 10_000_000 and path.read_text(encoding="utf8").strip(),
@@ -659,7 +657,6 @@ class Workspace:
             take(r"final/chapters\.txt", "章节.txt")
         elif j["action"] != "transcript":
             take(r"final_videos/[^/]+\.mp4", "字幕.mp4")
-            take(r"(?:subs/)?[^/]*zh[^/]*\.srt", "中文.srt")
             if j["action"] == "short":
                 take(r"copy\.txt", "文案.txt")
         if j["action"] == "transcript":
@@ -670,11 +667,15 @@ class Workspace:
                 encoding="utf8",
             )
             names.append("中英稿.txt")
+        if j["action"] != "podcast":
+            # Recognition and bilingual SRTs may coexist. Use the validated cut's
+            # own clock for video, and the edited project transcript for audio.
+            cues = p["rows"] if j["action"] == "transcript" else [r.model_dump() for r in rows]
             subtitles = out / "中文.srt"
             subtitles.write_text("\n\n".join(
                 f"{i}\n{media.stamp(r['start'])} --> {media.stamp(r['end'])}\n"
                 + " ".join((r.get("screen") or r["zh"]).split())
-                for i, r in enumerate(p["rows"], 1)
+                for i, r in enumerate(cues, 1)
             ) + "\n", encoding="utf8")
             media.verify_srt(subtitles, a["duration"])
             names.append("中文.srt")

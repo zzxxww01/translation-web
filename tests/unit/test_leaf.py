@@ -346,6 +346,32 @@ def test_links_keep_corrections_and_flag_mismatched_audio(ws, monkeypatch):
     assert p["jobs"][-1]["state"] == "cancelled"
 
 
+def test_subtitle_exports_final_cues_instead_of_raw_recognition(ws, monkeypatch):
+    import json
+
+    made = add(ws, op="start", action="subtitle", target="https://youtu.be/abcdefg", auto_prepare=True)
+    ws.tick()
+    p = ws.data["projects"][made["project"]]
+    a = ws.data["assets"][p["primary"]]
+    a.update(duration=18, audio=True, state="ready")
+    j = p["jobs"][0]
+    folder = ws.runs / j["run_id"]
+    files = {
+        "subs/test.zh.raw.srt": "1\n00:00:00,000 --> 00:00:02,000\n初稿\n",
+        "leaf.json": json.dumps([dict(start=1, end=3, speaker="A", en="Hello", zh="你好")]),
+        "final_videos/video.mp4": "video",
+    }
+    for name, body in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf8")
+    monkeypatch.setattr(ws.client, "files", lambda _: [dict(path=k, size=len(v)) for k, v in files.items()])
+    monkeypatch.setattr(media, "decode", lambda *args: a)
+    ws.collect_outputs(p, a, j, False)
+    srt = (ws.root / "exports" / j["id"] / "中文.srt").read_text(encoding="utf8")
+    assert "00:00:01,000 --> 00:00:03,000\n你好" in srt
+
+
 def test_import_bilingual_script_and_sample_without_overwriting(ws, monkeypatch):
     import json
 
