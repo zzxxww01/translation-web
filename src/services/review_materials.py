@@ -63,6 +63,10 @@ def source_links(msg):
     segments += [dict(type="link", url=link.rstrip(".,)，。")) for link in re.findall(r"(?<!<)https://[^\s<>|]+", text)]
     data = [dict(segments=segments, files=raw, attachments=msg.get("attachments"))]
     links = {"articles": article_links(data), "media": media_links(data, limit=10)}
+    for entry in links["media"]:
+        if fid := entry.get("file_id"):
+            f = next(f for f in raw if f["id"] == fid)
+            entry["version"] = str(f.get("updated") or f.get("timestamp") or f.get("created") or fid)
     return {k: v for k, v in links.items() if v}
 
 

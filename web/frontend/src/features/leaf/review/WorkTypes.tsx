@@ -5,7 +5,8 @@ import {
   ArrowUpRight, Check, ChevronDown, CircleCheck, FileText, Inbox, Mail, MessagesSquare,
   Newspaper, NotebookTabs, Radio, CalendarDays, type LucideIcon,
 } from 'lucide-react';
-import { boardKey, displayTime, markFollowup, type Followup, type ReviewBoard, type ReviewSummary } from './api';
+import { Prepared } from './Prepared';
+import { preparing, boardKey, displayTime, markFollowup, type Followup, type ReviewBoard, type ReviewSummary } from './api';
 import { groupOf, kindOf, type WorkFilter } from './taskGroups';
 import { ReplyDraft } from './ReplyDraft';
 import './workTypes.css';
@@ -27,7 +28,8 @@ export function FollowupRow({ item }: { item: Followup }) {
   const client = useQueryClient();
   const [show, toggle] = useState(false);
   const { material } = item;
-  const reply = item.state !== 'done' && (item.draft || item.kind === 'dm' || item.kind === 'channel');
+  const active = preparing(item);
+  const reply = !active && item.state !== 'done' && (item.draft || item.kind === 'dm' || item.kind === 'channel');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function handle() {
@@ -63,7 +65,8 @@ export function FollowupRow({ item }: { item: Followup }) {
           {item.direct && <em>@我</em>}
           {item.state === 'done' && <em>{item.resolvedBy === 'reply' ? '已在 Slack 回复' :
             item.resolvedBy === 'withdrawn' ? '对方已撤回' : '已手动处理'}</em>}
-          {material && item.state === 'open' && <em>素材已到</em>}
+          {active && <em>自动处理中</em>}
+          {material && item.state === 'open' && !item.production && <em>素材已到</em>}
           <p>{item.note}</p>
         </div>
         <div className="wk-actions">
@@ -77,14 +80,16 @@ export function FollowupRow({ item }: { item: Followup }) {
               {item.kind === 'dm' ? '原私信' : '原讨论'} <ArrowUpRight />
             </Link>
           )}
-          <button className="wk-mark" disabled={busy} onClick={handle}>
+          {!active && <button className="wk-mark" disabled={busy} onClick={handle}>
             {item.state === 'done' ? '恢复待办' : <><Check /> 标为已处理</>}
-          </button>
+          </button>}
         </div>
       </div>
+      {item.state === 'open' && item.production?.map(output =>
+        <Prepared key={output.key} id={item.id} output={output} />)}
       {error && <span role="alert">{error}</span>}
       {show && reply && <ReplyDraft key={item.version} item={item} />}
-      {material && item.state === 'open' && (
+      {material && item.state === 'open' && (!item.production || item.production.some(p => p.state === 'failed')) && (
         <div className="wk-material">
           <Suspense fallback={<span>正在读取素材…</span>}>
             {!!material.articles?.length && <Articles size="sm" links={material.articles} source={{
@@ -118,11 +123,12 @@ export function WorkTypes({ tasks, followups, monthly, monthLink, value, change,
     const ready = rows.filter(r => groupOf(r) === 'ready');
     const notes = visible.filter(r => r.kind === id);
     const report = id === 'report' ? monthly : null;
-    const amount = rows.length + notes.filter(r => r.state === 'open').length +
+    const amount = rows.length + notes.filter(r => r.state === 'open' && !preparing(r)).length +
       Number(report?.status === 'due' || report?.status === 'ready');
     const waiting = notes.filter(r => r.state === 'waiting').length;
+    const processing = notes.filter(preparing).length;
     const hint = report?.status === 'preparing' ? '汇总中' : report?.status === 'sent' ? '已提交' :
-      waiting ? (amount ? '另有 ' + waiting + ' 项等素材' : '等素材 ' + waiting) : '';
+      [processing ? '处理中 ' + processing : '', waiting ? '等素材 ' + waiting : ''].filter(Boolean).join(' · ');
     return { id, name, Icon, rows, ready, notes, amount, hint, report };
   });
   const total = sections.reduce((n, s) => n + s.amount, 0);

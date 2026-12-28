@@ -79,7 +79,10 @@ def separate_request(messages, cid, auth):
     for msg in reversed(messages):
         if not _TRANSLATE.search(msg.get("text") or ""):
             continue
-        hit = _classify(msg, cid, auth, source_links(msg))
+        links = source_links(msg)
+        if not links and messages and msg is not messages[0]:
+            links = source_links(messages[0])
+        hit = _classify(msg, cid, auth, links)
         return bool(hit and hit[0] in _MATERIAL)
     return False
 
@@ -87,19 +90,27 @@ def separate_request(messages, cid, auth):
 def _inspect(desk, cid, root, auth, since):
     from src.services.review_materials import source_links
 
+    from src.services.social_intake import incomplete
+
     events = []
-    for msg in desk.inbox.db.thread(cid, root):
+    messages = desk.inbox.db.thread(cid, root)
+    if not messages or messages[0]["ts"] != root or incomplete(messages):
+        return []
+    parent_links = {}
+    for msg in messages:
         t, user = msg["ts"], msg.get("user")
         if not user or msg.get("bot_id"):
             continue
         mine = user == auth["user_id"]
         recent = float(t) > since
         links = source_links(msg) if not mine else {}
+        if t == root:
+            parent_links = links
         if not recent and not links:
             continue
         raw = msg.get("text") or ""
         text = _TAG.sub("", raw).strip()
-        hit = _classify(msg, cid, auth, links) if recent else None
+        hit = _classify(msg, cid, auth, links or parent_links) if recent else None
         candidate = None
         if hit:
             note = " ".join(re.sub(r"<https?://[^>]+>|https?://\S+", "〔链接〕", text).split())
@@ -110,7 +121,8 @@ def _inspect(desk, cid, root, auth, since):
                              ("" if cid.startswith("D") else user))
         # Retain only the local hints needed to reconcile a task. No private file URLs.
         answer = mine and re.search(r"[\w\u4e00-\u9fff]", re.sub(r":[\w+-]+:", "", text)) and not _PENDING.search(text)
-        cancelled = bool(_CANCEL.fullmatch(text))
+        cancelled = bool(_CANCEL.fullmatch(text) or re.match(
+            r"^(?:please\s+)?(?:hold off|pause this|stop translating|先别翻|暂停制作|先等一下)", text, re.I))
         if not (cid.startswith("D") or candidate or links or answer or cancelled):
             continue
         events.append(dict(root=root, ts=t, user=user, candidate=candidate, links=links,
@@ -163,8 +175,12 @@ def _evidence(row, user, root, events):
                 break
         if field and event["links"].get(field):
             related = delta >= 0 and _matches_subject(row["title"], event["text"])
-            if same or (author and (adjacent or related)):
-                material = dict(channel_id=c, thread_ts=event["root"], **{field: event["links"][field]})
+            if same or (author and ((adjacent and delta <= 900) or related)):
+                if material.get("thread_ts") != event["root"]:
+                    material = dict(channel_id=c, thread_ts=event["root"], **{field: []})
+                for link in event["links"][field]:
+                    if link not in material[field]:
+                        material[field].append(link)
         if delta <= 0:
             continue
         if event["cancel"] and author and (same or adjacent):
@@ -217,6 +233,49 @@ def _read(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def _selected_media(desk, allowed):
+    if not getattr(desk, "complete_only", False):
+        return
+    for entry in desk.rows.values():
+        info = entry.get("social") or {}
+        c = entry.get("cid")
+        if (not info.get("asset") or c not in allowed or info.get("viaCid", c) not in allowed
+                or entry.get("blocked") or info.get("historyOnly") or entry.get("state") not in ("ready", "done")):
+            continue
+        yield entry
+
+
+def _add_media(desk, videos, changes, result, allowed):
+    """Only use the exact editorial cut, never an alternate upload or historical draft."""
+    from src.services.review_materials import source_links
+    from src.services.social_feed import latest
+
+    covered = {link.get("file_id") for _, item in result.values()
+               for link in (item.get("material") or {}).get("media", [])}
+    for entry in videos:
+        c, root = entry["cid"], entry["ts"]
+        fid = entry["social"]["asset"]
+        if fid in covered or not latest(desk.inbox.db, entry):
+            continue
+        for msg in desk.inbox.db.thread(c, root):
+            link = next((x for x in source_links(msg).get("media", []) if x.get("file_id") == fid), None)
+            if not link:
+                continue
+            covered.add(fid)
+            key = digest([c, root, fid, "subtitles"])
+            stamp = digest([fid, link.get("version")])
+            mark = changes.get(key, {})
+            done = mark.get("stamp") == stamp and mark.get("done")
+            row = dict(cid=c, ts=msg["ts"], stamp=stamp, kind="media")
+            task = "视频字幕" if link["kind"] == "video" else "音频双语稿"
+            result[key] = row, dict(id=key, version=digest([stamp, mark]), kind="media",
+                state="done" if done else "open", resolvedBy="manual" if done else "", receipt="",
+                title=task + " · " + entry["title"], note="与配文共用指定素材", author=entry["who"],
+                conversation=allowed[c], postedAt=float(msg["ts"]), direct=False, draft="",
+                material=dict(channel_id=c, thread_ts=root, media=[link]), url=entry["slack_url"])
+            break
+
+
 def _entries(desk, allowed):
     with desk.lock:
         folder = desk.path / "followups"
@@ -236,7 +295,9 @@ def _entries(desk, allowed):
             msg = desk.inbox.db.message(c, t)
             if msg and (not msg.get("thread_ts") or desk.inbox.db.message(c, msg["thread_ts"])):
                 anchors[c, t] = signature(msg)
-        stamp = auth["user_id"], auth.get("user"), dict(allowed), versions, config, changes, anchors
+        videos = list(_selected_media(desk, allowed))
+        cuts = [(v["id"], v["version"], v["social"]["asset"]) for v in videos]
+        stamp = auth["user_id"], auth.get("user"), dict(allowed), versions, config, changes, anchors, cuts
         if desk.followup_snapshot and desk.followup_snapshot[0] == stamp:
             return desk.followup_snapshot[1]
         events = _new(desk, auth, versions, config["since"])
@@ -253,6 +314,7 @@ def _entries(desk, allowed):
                 continue
             view = _view(row, msg, root, events.get(c, []), changes, allowed[c])
             result[view["id"]] = row, view
+        _add_media(desk, videos, changes, result, allowed)
         desk.followup_snapshot = stamp, result
         return result
 

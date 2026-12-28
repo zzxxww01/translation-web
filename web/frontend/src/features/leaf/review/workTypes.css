@@ -179,3 +179,46 @@
   .review-desk .wk-title { padding-inline: 0; }
   .review-desk .wk-category .ag-attachment { margin: 0; }
 }
+.review-desk .wk-output { margin: 0 5px 14px calc(var(--person) + var(--gutter) + 5px); font-size: 14px; }
+.review-desk .wk-output > div:not(.wk-final-text) {
+  display: flex;
+  gap: 6px 15px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.review-desk .wk-output :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  color: var(--brand);
+  font-weight: 560;
+}
+.review-desk .wk-output button { color: #14684e; }
+.review-desk .wk-output svg { width: 15px; height: 15px; }
+.review-desk .wk-output small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(26em,100%);
+  color: var(--muted);
+}
+.review-desk .wk-final-text {
+  max-height: 55vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.85;
+  margin: 8px 0;
+  padding: 14px;
+  background: #faf8f9;
+  border-radius: 8px;
+}
+@media (max-width: 900px) {
+  .review-desk .wk-output { margin-inline: 3px; }
+}
+@media (max-width: 700px) {
+  .review-desk .wk-menu button b { white-space: normal; }
+}

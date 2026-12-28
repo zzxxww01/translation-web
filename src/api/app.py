@@ -68,7 +68,7 @@ async def lifespan(_app: FastAPI):
         # Keep explicitly accepted jobs. Only the review worker selects new Slack work.
         leaf_tasks.append(asyncio.create_task(leaf_intake.loop(True)))
     if not os.environ.get("PYTEST_CURRENT_TEST"):
-        leaf_tasks.extend(asyncio.create_task(loop()) for loop in (review.history, review.worker, review.monthly))
+        leaf_tasks.extend(asyncio.create_task(loop()) for loop in (review.history, review.worker, review.monthly, review.prepare_followups))
         # Muse 交给 Claude / Codex / agy 翻的文章：翻完自动导回成译本（重启后接着看没导完的）
         agent_task = asyncio.create_task(automation.agent_translate_loop())
     yield

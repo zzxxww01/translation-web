@@ -651,6 +651,11 @@ async def start_longform_workflow(
     ),
 ):
     """Start a server-owned terminology-review and translation workflow."""
+    return await launch_longform(project_id, service, body)
+
+
+async def launch_longform(project_id: str, service: BatchServiceDep, body: LongformWorkflowStartRequest):
+    """Shared start/resume path for the HTTP route and the Slack worker."""
     try:
         project_meta = await asyncio.to_thread(service.project_manager.get, project_id)
     except FileNotFoundError as exc_:

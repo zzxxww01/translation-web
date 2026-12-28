@@ -71,6 +71,23 @@ def add(ws, **kw):
     return ws.request(Request(**dict(dict(op="collect", channel=C, thread=T, target="F00000000"), **kw)))
 
 
+def test_automatic_subtitles_continue_the_same_preview_once(ws):
+    made = add(ws, op="start", action="subtitle", target="https://youtu.be/abcdefg", auto_prepare=True)
+    ws.tick()
+    p = ws.data["projects"][made["project"]]
+    j = p["jobs"][0]
+    assert j["auto_prepare"] and "不等待中间试稿" in ws.client.calls[0][1]["message"][0]
+    ws.client.result = dict(status="idle", awaiting_reply=True, source="leaf:" + j["id"], updated_at=1)
+    ws.tick()
+    assert j["state"] == "tracking"
+    ws.tick()
+    assert len(ws.client.calls) == 2 and ws.client.calls[1][0].endswith("/messages")
+    p["hold"] = "paused"
+    ws.client.result["updated_at"] = 2
+    ws.tick()
+    assert len(ws.client.calls) == 2
+
+
 def test_sources_and_scope(ws):
     s = ws.sources["slack"]
     s.inbox.messages.append(message("1797129377.1", files=[attachment(1)]))
@@ -355,6 +372,9 @@ def test_import_bilingual_script_and_sample_without_overwriting(ws, monkeypatch)
     ws.client.result = {"status": "idle", "result_ok": True}
     ws.tick()
     assert j["state"] == "done" and j["stale"] and "中英稿.txt" in j["files"]
+    assert "中文.srt" in j["files"]
+    srt = (ws.root / "exports" / j["id"] / "中文.srt").read_text(encoding="utf8")
+    assert "00:00:01,000 --> 00:00:03,000" in srt and "一共 16 台服务器" in srt
     assert p["rows"][0]["zh"] == "一共 16 台服务器"
     assert "rows" not in ws.snapshot()["projects"][p["id"]]["history"][0]
 

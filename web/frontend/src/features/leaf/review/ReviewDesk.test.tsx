@@ -1013,3 +1013,24 @@ it('navigates finals using the selected batch, without intercepting search or ed
   expect(container.querySelector('.dashboard')).toBeNull();
   expect(apiClient.post).not.toHaveBeenCalled();
 });
+
+it('shows progress without a start button, then reviews a finished subtitle without posting', async () => {
+  const file = { key: 'cut', kind: 'subtitle', label: 'clip.mp4', state: 'running', message: '字幕制作中' };
+  const task = { id: 'clip', version: '1', kind: 'media', title: '制作视频字幕', note: 'source',
+    author: 'A', conversation: 'B', state: 'open', url: '/slack?tc=C1&t=1', draft: '', postedAt: 99,
+    production: [file], material: { channel_id: 'C1', thread_ts: '1', media: [{ kind: 'video', file_id: 'F1' }] } };
+  await renderUpdates(() => client.setQueryData(boardKey, { ...board(), followups: [task] }));
+  expect(container.querySelector('.ag-heading > span')?.textContent).toBe('2');
+  expect(container.textContent).toContain('字幕制作中');
+  expect(container.querySelector('.wk-material')).toBeNull();
+  const ready = { ...file, message: '审核字幕', state: 'ready', project: 'p', job: 'j', files: ['中文.srt'] };
+  await renderUpdates(() => client.setQueryData(boardKey, { ...board(), followups: [{ ...task, production: [ready] }] }));
+  expect(container.querySelector('.ag-heading > span')?.textContent).toBe('3');
+  vi.mocked(apiClient.get).mockResolvedValue({ text: '中文字幕内容', version: 'ready' });
+  await renderUpdates(() => btn('审核字幕').click());
+  await waitForButton('复制中文字幕');
+  expect(container.querySelector('.wk-output a[download]')?.getAttribute('href')).toContain('/api/leaf/exports/p/j/');
+  await renderUpdates(() => btn('复制中文字幕').click());
+  expect(writeText).toHaveBeenCalledWith('中文字幕内容');
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
