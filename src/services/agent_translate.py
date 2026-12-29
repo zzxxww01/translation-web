@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
 from skill_runner.auth import COOKIE_NAME, PREVIOUS_COOKIE_NAME, issue_token
@@ -103,10 +103,30 @@ class SkillRunnerClient:
     def _json(self, method: str, path: str, **kwargs) -> Any:
         return json.loads(self._request(method, path, **kwargs).decode("utf-8"))
 
-    def start(self, *, html: bytes, filename: str, harness: str, title: str) -> Dict[str, Any]:
+    def start_article(self, *, html: bytes, filename: str, title: str, token: str) -> Dict[str, Any]:
+        from src.services.semianalysis import MODEL, PROMPT
+        # A crash or timeout can occur after the remote POST but before we save the run id.
+        prefix = f"SA-{token} · "
+        for run in self._json("GET", "/runs"):
+            if ((run.get("title") or "").startswith(prefix) and run.get("skill") == SKILL
+                    and run.get("harness") == "codex" and run.get("model") == MODEL):
+                return run
+        return self.start(html=html, filename=filename, harness="codex", title=prefix + title,
+                          model=MODEL, message=PROMPT, auto_reply_minutes=0)
+
+    def resume_article(self, run_id: str):
+        from src.services.semianalysis import PROMPT
+        return self._json("POST", f"/runs/{quote(run_id, safe='')}/messages",
+                          data=urlencode({"message": "仅继续本次未完成的文章制作。复用已完成的部分，" + PROMPT}).encode(),
+                          content_type="application/x-www-form-urlencoded")
+
+    def start(self, *, html: bytes, filename: str, harness: str, title: str, model: str = "",
+              message: str = MESSAGE, auto_reply_minutes: int = AUTO_REPLY_MINUTES) -> Dict[str, Any]:
         boundary = f"----translation{uuid.uuid4().hex}"
-        fields = {"skill": SKILL, "harness": harness, "message": MESSAGE,
-                  "auto_reply_minutes": str(AUTO_REPLY_MINUTES), "title": title[:200]}
+        fields = {"skill": SKILL, "harness": harness, "message": message,
+                  "auto_reply_minutes": str(auto_reply_minutes), "title": title[:200]}
+        if model:
+            fields["model"] = model
         parts: List[bytes] = []
         for name, value in fields.items():
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
@@ -129,8 +149,10 @@ class SkillRunnerClient:
         return self._json("GET", "/me")
 
 
-def find_outputs(files: List[Dict[str, Any]]) -> Optional[Dict[str, str]]:
+def find_outputs(files: List[Dict[str, Any]], *, final_only: bool = False) -> Optional[Dict[str, str]]:
     """最新的 zh.md 和同一目录的 en.md（同 lib/claude.ts findClaudeOutputs）。"""
+    if final_only:
+        files = [f for f in files if f["path"].startswith("output/")]
     zh_files = sorted((f for f in files if f["path"] == "zh.md" or f["path"].endswith("/zh.md")),
                       key=lambda f: f.get("mtime", 0), reverse=True)
     paths = {f["path"] for f in files}
@@ -144,9 +166,11 @@ def find_outputs(files: List[Dict[str, Any]]) -> Optional[Dict[str, str]]:
 class AgentRunStore:
     """{project_id: {agent: {run_id, status: running|done|failed, started_at, error, variant_id, model, stalled_at}}}"""
 
+    # Multiple request-scoped instances share one file with the automatic worker.
+    _lock = threading.Lock()
+
     def __init__(self, path: Path):
         self.path = path
-        self._lock = threading.Lock()
 
     def all(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
         try:

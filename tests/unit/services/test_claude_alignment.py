@@ -140,6 +140,19 @@ def test_markdown_is_kept_whole_instead_of_risking_broken_formatting(text):
     assert aligned.texts == {"p1": text}
 
 
+def test_numeric_inequalities_are_not_html():
+    assert split_like("薄膜 < 2 nm。厚度 > 10 nm。", ["Thin.", "Thick."]) == ["薄膜 < 2 nm。", "厚度 > 10 nm。"]
+
+
+def test_quoted_list_can_cross_the_editors_paragraph_boundary():
+    en = "> * **Price.** This rose.\n> * **Order.** Some orders shipped. Others are pending.\n> * **Supply.** It held."
+    zh = "> * **价格。** 上涨了。\n> * **订单。** 部分已发货。余下待发。\n> * **供应。** 保持稳定。"
+    targets = [Target("a", "s", "* Price. This rose. * Order. Some orders shipped.", "blockquote"),
+               Target("b", "s", "Others are pending. * Supply. It held.", "blockquote")]
+    result = align_claude_translation(en, zh, targets)
+    assert result.texts == {"a": "* **价格。** 上涨了。\n* **订单。** 部分已发货。", "b": "余下待发。\n* **供应。** 保持稳定。"}
+
+
 def test_split_preserves_whitespace_and_quoted_sentence_endings():
     text = "第一句。  第二句说：‘结束！’ 下一句。  "
     parts = split_like(text, ["One.", "Two.", "Three."])

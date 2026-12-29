@@ -297,7 +297,8 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
   const typed = available.filter(inType);
   const checks = typed.filter(t => groupOf(t) === 'check');
   const tags = Array.from(new Set(checks.flatMap(issues)));
-  const workView = filter === 'mine' && board.enabled && board.followups !== undefined && !selectedType;
+  const workView = filter === 'mine' && (board.enabled || !!board.followups?.length) &&
+    board.followups !== undefined && !selectedType;
   const work = workView ? kind : 'any';
   const forWork = (id: string) => work === 'any' || work === id;
   const followups = (board.followups ?? []).filter(r => r.kind !== 'asset');

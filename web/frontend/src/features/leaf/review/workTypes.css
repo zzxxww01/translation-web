@@ -216,6 +216,24 @@
   background: #faf8f9;
   border-radius: 8px;
 }
+.review-desk .wk-article {
+  white-space: normal;
+  padding: clamp(14px, 3vw, 40px);
+  background: white;
+  border: 1px solid var(--line);
+}
+.review-desk .wk-article > * { max-width: 44em; margin: 0 auto 1em; }
+.review-desk .wk-article :is(h1,h2,h3,h4) { font-weight: 650; line-height: 1.45; margin-block: 1.4em .65em; }
+.review-desk .wk-article h1 { font-size: 1.45em; margin-top: 0; }
+.review-desk .wk-article h2 { font-size: 1.22em; }
+.review-desk .wk-article img { max-width: 100%; height: auto; margin: 1em auto; }
+.review-desk .wk-article a { color: var(--brand); text-decoration: underline; }
+.review-desk .wk-article :is(ul,ol) { padding-left: 1.5em; list-style: revert; }
+.review-desk .wk-article li { margin-bottom: .5em; }
+.review-desk .wk-article blockquote { border-left: 3px solid var(--line); padding-left: 1em; }
+.review-desk .wk-article table { display: block; overflow-x: auto; }
+.review-desk .wk-article :is(th,td) { padding: .3em .5em; border: 1px solid var(--line); }
+.review-desk .wk-article pre { white-space: pre-wrap; }
 @media (max-width: 900px) {
   .review-desk .wk-output { margin-inline: 3px; }
 }

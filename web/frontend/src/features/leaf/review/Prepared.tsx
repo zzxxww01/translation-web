@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Check, Copy, Download } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiClient } from '@/shared/api/client';
+import { copyFullText, markdownToHtml } from '@/features/articles/lib/exporting';
 import { CopyFailure, writeValidated, type Output } from './api';
 
 type TextResult = { text: string; version: string };
@@ -19,15 +20,27 @@ export function Prepared({ id, output }: { id: string; output: Output }) {
     refetchOnWindowFocus: false, gcTime: 60000,
   });
   const { project, job, files, message, kind } = output;
-  const projectPath = project && (kind === 'article' ? '/document/' : '/media?p=') + encodeURIComponent(project);
+  const article = kind === 'article' && id.startsWith('sa-');
+  const html = useMemo(() => article && open && result.data
+    ? markdownToHtml(result.data.text).replaceAll('<img ', '<img loading="lazy" referrerpolicy="no-referrer" ')
+    : '', [article, open, result.data]);
+  const projectPath = project && (kind === 'article' ? '/articles/' : '/media?p=') + encodeURIComponent(project);
   async function copy() {
     const current = result.data;
     if (!current || busy) return;
     wait(true);
     try {
-      await writeValidated(current.text, read().then(latest => {
+      const validated = read().then(latest => {
         if (latest.version !== current.version || latest.text !== current.text) throw new Error();
-      }));
+      });
+      if (article) {
+        try {
+          await copyFullText(validated.then(() => current.text));
+        } catch {
+          await validated;
+          throw new CopyFailure(current.text);
+        }
+      } else await writeValidated(current.text, validated);
       report('已复制，尚未发送');
     } catch (e) {
       if (e instanceof CopyFailure) report('请选中终稿手动复制');
@@ -57,10 +70,12 @@ export function Prepared({ id, output }: { id: string; output: Output }) {
         <button onClick={() => void result.refetch()}>读取失败，重新读取</button> :
         result.isFetching || !result.data ? <p>正在读取终稿…</p> :
         <>
-          <div className="wk-final-text" tabIndex={0}>{result.data.text}</div>
+          {article ? <div className="wk-final-text wk-article" tabIndex={0} dangerouslySetInnerHTML={{ __html: html }} />
+            : <div className="wk-final-text" tabIndex={0}>{result.data.text}</div>}
           <div>
             <span role="status">{notice}</span>
             <button disabled={busy} onClick={copy}><Copy />复制{kind === 'article' ? '全文' : '中文字幕'}</button>
+            {article && !notice && <small>复制保留图文排版，纯文本粘贴为 Markdown</small>}
           </div>
         </>
       )}

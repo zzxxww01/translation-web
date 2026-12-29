@@ -776,6 +776,50 @@ def agent_env(env, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_publication_without_slack_to_verified_copy(agent_env, tmp_path, monkeypatch):
+    from src.api.routers import publications as pub, review
+    from src.services.semianalysis import MODEL, Queue
+    from fastapi import Response
+
+    env = agent_env
+    q = Queue(tmp_path / "publication.json")
+    monkeypatch.setattr(pub, "queue", lambda: q)
+    monkeypatch.setattr(pub, "get_substack_client", lambda: env.client)
+    monkeypatch.setattr(pub, "get_substack_library", lambda: env.library)
+    monkeypatch.setattr(pub, "get_project_manager", lambda: env.pm)
+    monkeypatch.setattr(review, "_connected", lambda: False)
+    monkeypatch.setattr(env.library, "start_digest_worker", lambda: None)
+    env.library.sync()
+    q.discover(env.library.posts()[-1:])
+    pub.sync(q, env.library)
+    assert list(q.items()) == ["new-post"]
+    assert pub.slack_match(URL_NEW)["state"] == "queued"
+
+    def start_article(html, filename, title, token):
+        run = env.runner.start(html=html, filename=filename, title=title, harness="codex")
+        run.update(model=MODEL, actual_model=MODEL, skill="four-step-translate")
+        return run
+
+    env.runner.start_article = start_article
+    await pub.process(q)
+    await pub.process(Queue(q.path))
+    assert len(env.runner.started) == 1 and len(env.client.fetched) == 1
+    row, = review.board(Response())["followups"]
+    assert row["production"][0]["state"] == "running"
+    env.runner.runs["run-codex"].update(status="idle", result_ok=True)
+    assert await automation.poll_agent_runs() == 1
+    await pub.process(q)
+    row, = review.board(Response())["followups"]
+    output, = row["production"]
+    assert output["state"] == "ready"
+    assert review.prepared_result(row["id"], output["key"], Response())["text"] == ZH_MD
+    pub.sync(q, env.library)
+    await pub.process(q)
+    assert len(env.runner.started) == 1
+    assert not automation.article_sent.read(env.pm, output["project"])
+
+
+@pytest.mark.asyncio
 async def test_translate_article_with_web_and_agents(agent_env):
     result = await automation.translate_article(_request(), automation.TranslateArticleRequest(
         article="new-post", engines=["web", "codex", "antigravity"]))
