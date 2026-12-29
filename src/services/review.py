@@ -167,7 +167,8 @@ class Desk:
     def items(self, allowed):
         now = time.time()
         with self.lock:
-            visible = [r for r in self.rows.values() if r["cid"] in allowed]
+            visible = [r for r in self.rows.values() if r["cid"] in allowed
+                       and r.get("parked") != "内部讨论，无需翻译为帖子"]
         return sorted(map(self._typed_summary, visible), key=lambda r: actions.priority(r, now))
 
     def pending(self, allowed):
@@ -239,7 +240,8 @@ class Desk:
         key = triage.digest([c, t])
         previous = self.rows.get(key)
         if previous and (c in self.social_channels or previous.get("social") or previous.get("parked")):
-            if previous.get("blocked") or previous["state"] in ("done","ignored"):
+            if (previous.get("blocked") or previous["state"] == "ignored" or
+                    (previous["state"] == "done" and not (previous.get("social") or {}).get("completeOnly"))):
                 return previous, social_feed.messages(self, previous)
             _require(not skipped and previous.get("social") and previous["social"].get("viaCid",c) in allowed
                      and social_feed.latest(self.inbox.db,previous))
@@ -379,6 +381,8 @@ class Desk:
         _require(not r["blocked"])
         if op == "copy":
             _require(state == "ready" and r["body"].strip())
+            social = r.get("social") or {}
+            _require(not (social.get("completeOnly") and (social.get("missingFiles") or r.get("suggestion"))))
             return self._save(r, state="done", copied_at=time.time(), reason="已确认并复制")
         if op == "reopen":
             _require(state == "done")

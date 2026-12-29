@@ -82,3 +82,21 @@ it('copies a short reply separately and keeps delivered reports read-only', asyn
   expect(copy).toHaveBeenCalledWith('Brief');
   expect(apiClient.post).not.toHaveBeenCalled();
 });
+
+
+it('imports a calendar export directly, without sending the sheet to screenshot recognition', async () => {
+  current = { ...report };
+  vi.mocked(apiClient.post).mockResolvedValue({ ...report, version: 'B', body: 'Updated monthly draft' });
+  await mount();
+  const input = box.querySelector<HTMLInputElement>('input[type=file]')!;
+  const file = new File(['月份,平台,粉丝总数\n2026-12,公众号,5000'], '公众号.csv', { type: 'text/csv' });
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 60));
+  });
+  expect(apiClient.post).toHaveBeenCalledWith('/review/monthly/import',
+    expect.objectContaining({ name: '公众号.csv', period: '2026-12', version: 'A' }), { retry: false });
+  expect(box.textContent).toContain('Updated monthly draft');
+  expect(copy).not.toHaveBeenCalled();
+});

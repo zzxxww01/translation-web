@@ -30,8 +30,8 @@ def notes(path):
     return [["小红书", r["date"], r["title"]] for r in note_metrics(path)]
 
 
-def note_metrics(path):
-    """Use the exact XHS export schema. Ignore formulas, links and analytics. No external references."""
+def spreadsheet(path):
+    """Read cell values only. No formulas, external links or macros."""
     if path.stat().st_size > 2_000_000:
         return []
     with ZipFile(path) as book:
@@ -49,9 +49,6 @@ def note_metrics(path):
         if "xl/sharedStrings.xml" in book.namelist():
             names = ["".join(s.itertext()) for s in xml("xl/sharedStrings.xml").findall("{*}si")]
         sheet = xml("xl/worksheets/sheet1.xml")
-        out = []
-        header = {}
-        columns = {"观看量": "views", "点赞": "likes", "评论": "comments", "收藏": "saves", "涨粉": "follows", "分享": "shares"}
         for row in sheet.iterfind(".//{*}row"):
             fields = {}
             for cell in row.findall("{*}c"):
@@ -62,25 +59,34 @@ def note_metrics(path):
                 if cell.get("t") == "s":
                     txt = names[int(txt)] if txt.isdigit() and int(txt) < len(names) else ""
                 fields[col] = txt.strip()
-            title = fields.get("A", "")
-            published = fields.get("B", "")
-            if not header:
-                if title == "笔记标题" and published == "首次发布时间":
-                    header = fields
-                continue
-            if not title or len(title) > 100 or re.search(r"https?://|<@|mailto:|xox[bap]-", title, re.I):
-                continue
-            try:
-                date = dt.datetime.strptime(published, "%Y年%m月%d日%H时%M分%S秒").replace(tzinfo=ZONE)
-            except ValueError:
-                continue
-            if date.timestamp() <= time.time():
-                metrics = {
-                    columns[label]: int(fields[col]) for col, label in header.items()
-                    if label in columns and re.fullmatch(r"[0-9]{1,10}", fields.get(col, ""))
-                }
-                out.append(dict(title=title, date=day(date.timestamp()), **metrics))
-        return out
+            yield fields
+
+
+def note_metrics(path):
+    """Use the exact XHS export schema. Ignore formulas, links and analytics. No external references."""
+    out = []
+    header = {}
+    columns = {"观看量": "views", "点赞": "likes", "评论": "comments", "收藏": "saves", "涨粉": "follows", "分享": "shares"}
+    for fields in spreadsheet(path):
+        title = fields.get("A", "")
+        published = fields.get("B", "")
+        if not header:
+            if title == "笔记标题" and published == "首次发布时间":
+                header = fields
+            continue
+        if not title or len(title) > 100 or re.search(r"https?://|<@|mailto:|xox[bap]-", title, re.I):
+            continue
+        try:
+            date = dt.datetime.strptime(published, "%Y年%m月%d日%H时%M分%S秒").replace(tzinfo=ZONE)
+        except ValueError:
+            continue
+        if date.timestamp() <= time.time():
+            metrics = {
+                columns[label]: int(fields[col]) for col, label in header.items()
+                if label in columns and re.fullmatch(r"[0-9]{1,10}", fields.get(col, ""))
+            }
+            out.append(dict(title=title, date=day(date.timestamp()), **metrics))
+    return out
 
 
 def wechat(text, ts):

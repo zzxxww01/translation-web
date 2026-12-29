@@ -18,6 +18,7 @@ def materials(row, messages):
     social = row.get("social") or {}
     parts = set(social.get("parts") or [row["ts"]])
     selected = social.get("asset")
+    ids = social.get("imageIds")
     chosen = {}
     quote = ""
     for msg in messages:
@@ -30,19 +31,25 @@ def materials(row, messages):
             line = "".join(s.get("url") or s.get("text", "") for s in segments) or text
             if not quote and (match := _QUOTE.search(line)):
                 quote = match.group(1)
+            if not quote:
+                from src.services.social_changes import quoted
+                quote = quoted(line)[0] or quoted(text)[0]
         for file in msg.get("files") or []:
             fid = file.get("id") or ""
             mime = file.get("mimetype") or ""
             if not FILE_ID_RE.fullmatch(fid) or fid in chosen:
                 continue
-            if mime in _IMAGES and msg["ts"] in parts:
+            if mime in _IMAGES and (fid in ids if ids is not None else msg["ts"] in parts):
                 kind = "image"
             elif fid == selected and mime.startswith(("video/", "audio/")):
                 kind = mime.split("/")[0]
             else:
                 continue
             chosen[fid] = dict(id=fid, name=file.get("name") or fid, kind=kind, size=file.get("size") or 0)
-    return {"files": list(chosen.values()), "quote": quote}
+    output = list(chosen.values())
+    if ids is not None:
+        output = [chosen[fid] for fid in ids if fid in chosen] + [f for f in output if f["kind"] != "image"]
+    return {"files": output, "quote": quote}
 
 
 def source_links(msg):

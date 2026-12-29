@@ -212,3 +212,20 @@ def test_new_proof_keeps_the_complete_explanation_in_history(monkeypatch):
     ask(monkeypatch, suggestion(), verdict(note=note))
     result = perform("Capacity is 12 GW.", "实测容量为 12 吉瓦。")
     assert result["proof"]["note"] == note
+
+
+def test_repeated_social_proof_failure_gets_an_independent_astra_repair(monkeypatch):
+    import json
+
+    calls = []
+
+    async def generation(prompt, **opts):
+        calls.append(opts["model"])
+        return json.dumps(suggestion() if len(calls) == 1 else verdict(), ensure_ascii=False)
+
+    monkeypatch.setattr(proof.review_editor, "generate_with_fallback_budget", generation)
+    v = perform(
+        "Read this. https://example.org/a", "请阅读。", social=dict(completeOnly=True), proofAttempts=2
+    )
+    assert v["proof"]["status"] == "verified" and "https://example.org/a" in v["body"]
+    assert calls == ["gpt-6.3-astra", "gpt-6.3-astra"]

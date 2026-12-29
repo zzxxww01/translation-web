@@ -46,6 +46,7 @@ ALLOWED_METHODS = frozenset({
     "conversations.info",
     "conversations.history",
     "conversations.replies",
+    "files.info",
     "search.messages",
     "subscriptions.thread.getView",
     "users.info",
@@ -666,6 +667,7 @@ class SlackInbox:
         self._users: Dict[str, Dict[str, Any]] = {}
         self._conv_info: Dict[str, Dict[str, Any]] = {}
         self._files: Dict[str, Dict[str, str]] = {}
+        self._recovered = _TTLCache()
         # Bounded lock stripes keep previews, prefetch and archive reads from writing the same file.
         self._file_locks = tuple(threading.Lock() for _ in range(64))
         self._load_user_cache()
@@ -690,6 +692,7 @@ class SlackInbox:
                 info = self._authenticate(client)
                 self._client = client
                 self._client_creds = creds
+                self._recovered.clear()
                 self._cache.clear()
                 self._cache.put("auth", info)
             return self._client
@@ -702,6 +705,7 @@ class SlackInbox:
         with self._lock:
             self.store.save(token, cookie_d)
             self._client, self._client_creds = client, creds
+            self._recovered.clear()
             self._cache.clear()
             self._cache.put("auth", info)
         return self.status()
@@ -1083,6 +1087,8 @@ class SlackInbox:
     def _refresh_window(self, channel_id: str, now: float) -> None:
         since = now - REFRESH_WINDOW_DAYS * 86400
         recent, more = self._fetch_history(channel_id, 3, oldest=f"{since:.6f}", limit=200)
+        if self.db.watching(channel_id):
+            self._restore_files(recent, lookup=False)
         self.db.upsert(channel_id, recent, in_history=True)
         if not more:
             # history 只能确认主消息是否消失。讨论串中的回复由 replies 核对。
@@ -1179,6 +1185,8 @@ class SlackInbox:
         self._prefetch_images(fetched)
 
     def _store_thread(self, channel_id: str, thread_ts: str, messages: List[Dict[str, Any]]) -> None:
+        if self.db.watching(channel_id):
+            self._restore_files(messages, lookup=True)
         # 根消息和「同时发到频道」的回复也在主消息流里；根消息带着最新的回复数，顺便把频道里那条更新掉
         in_stream = [m for m in messages if str(m.get("ts")) == thread_ts or m.get("subtype") == "thread_broadcast"]
         self.db.upsert(channel_id, in_stream, in_history=True)
@@ -1411,6 +1419,44 @@ class SlackInbox:
 
     # -- 附件
 
+    def resolve_file(self, f, *, lookup=True):
+        """Only recover an exact Slack file ID. Never guess a replacement from a similar image."""
+        fid = f.get("id") or ""
+        if (
+            not FILE_ID_RE.fullmatch(fid)
+            or f.get("mode") == "tombstone"
+            or f.get("file_access") not in ("check_file_info", "file_not_found")
+        ):
+            return f
+        cached = self._recovered.get(fid, 21600)
+        if cached is not None or not lookup:
+            return cached or f
+        try:
+            found = self.client().call("files.info", file=fid).get("file") or {}
+            if (
+                found.get("id") == fid
+                and found.get("mode") != "tombstone"
+                and found.get("mimetype", "").startswith("image/")
+                and 0 < int(found.get("size") or 1) <= MAX_FILE_BYTES
+                and self._register_file(found)
+            ):
+                self.file(fid)
+                self._recovered.put(fid, found)
+                return found
+        except (SlackInboxError, OSError, ValueError):
+            pass
+        self._recovered.put(fid, {})
+        return f
+
+    def _restore_files(self, messages, *, lookup):
+        budget = 3 if lookup else 0
+        for msg in messages:
+            for part in (msg, *(msg.get("attachments") or [])):
+                for index, f in enumerate(part.get("files") or []):
+                    if isinstance(f, dict) and f.get("file_access") in ("check_file_info", "file_not_found"):
+                        part["files"][index] = self.resolve_file(f, lookup=budget > 0)
+                        budget -= 1
+
     def _register_file(self, f: Dict[str, Any]) -> Optional[str]:
         """记下文件的下载地址（只认 slack.com 的），返回文件 ID。"""
         fid = f.get("id", "")
@@ -1422,6 +1468,8 @@ class SlackInbox:
                 "url": url,
                 "mimetype": f.get("mimetype") or "application/octet-stream",
                 "name": f.get("name") or f.get("title") or fid,
+                "version": str(f.get("updated") or ""),
+                "size": str(f.get("size") or ""),
             }
         return fid
 
@@ -1432,7 +1480,7 @@ class SlackInbox:
                 if not str(f.get("mimetype") or "").startswith("image/") or int(f.get("size") or 0) > MAX_FILE_BYTES:
                     continue
                 fid = self._register_file(f)
-                if fid and not (self.cache_dir / "files" / fid).is_file():
+                if fid and (f.get("updated") or not (self.cache_dir / "files" / fid).is_file()):
                     self._prefetch_queue.put(fid)
         if not self._prefetch_queue.empty():
             with self._lock:
@@ -1524,6 +1572,13 @@ class SlackInbox:
                   and not self.db.message(cid, recent)):
                 self.sync_thread(cid, root)
                 budget -= 1
+        for cid, root in self.db.draft_refresh((c["id"] for c in convs), self._now(), min(2, budget)):
+            try:
+                self.sync_thread(cid, root, force=True)
+            except SlackInboxError as exc:
+                self.db.set_thread_state(cid, root, fetched_at=self._now())
+                if exc.code == "RATE_LIMITED":
+                    break
         self._last_sync = self._now()
         if self._now() - self._last_prune > 3600:
             self._last_prune = self._now()
@@ -1544,18 +1599,27 @@ class SlackInbox:
         if data_path.is_file() and meta_path.is_file():
             try:
                 cached = json.loads(meta_path.read_text(encoding="utf-8"))
-                return data_path, cached.get("mimetype", "application/octet-stream"), cached.get("name", file_id)
+                size_ok = not meta or not meta.get("size") or not cached.get("size") or cached.get("size")==meta["size"]
+                if (size_ok and data_path.stat().st_size and
+                        (not meta or not meta.get("version") or cached.get("version") == meta["version"]
+                         or ("version" not in cached and meta["version"].isdigit()
+                             and int(meta["version"]) <= data_path.stat().st_mtime))):
+                    return data_path, cached.get("mimetype", "application/octet-stream"), cached.get("name", file_id)
             except (OSError, ValueError):
                 pass
         if not meta:
             raise SlackInboxError("FILE_UNKNOWN", "先打开包含这个文件的消息再下载", 404)
         body, content_type = self.client().download(meta["url"])
+        if not body or (content_type or "").lower().startswith("text/html"):
+            raise SlackInboxError("FILE_UNAVAILABLE", "Slack 附件不可用", 404)
         files_dir.mkdir(parents=True, exist_ok=True)
         tmp = data_path.with_suffix(".tmp")
         tmp.write_bytes(body)
         os.replace(tmp, data_path)
         mimetype = meta["mimetype"] or content_type
-        meta_path.write_text(json.dumps({"mimetype": mimetype, "name": meta["name"]}, ensure_ascii=False), encoding="utf-8")
+        meta_path.write_text(json.dumps({"mimetype": mimetype, "name": meta["name"],
+                                         "version": meta.get("version", ""), "size": meta.get("size", "")},
+                                        ensure_ascii=False), encoding="utf-8")
         return data_path, mimetype, meta["name"]
 
     # -- 导出

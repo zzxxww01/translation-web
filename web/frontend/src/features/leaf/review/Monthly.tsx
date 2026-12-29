@@ -34,7 +34,10 @@ type Report = MonthlySummary & {
   body: string;
   quick: string;
   exportError: boolean;
-  export?: { values: Fields; count: number; url: string };
+  export?: {
+    values: Fields; count: number; url: string;
+    sources?: Record<string, { count: number; date: string; url: string }>;
+  };
   events: { line: string; url: string; date: string; platform: string }[];
 };
 
@@ -219,6 +222,34 @@ function Edition({
   }
   async function parse(files: File[] = []) {
     if (disabled || (!files.length && !raw.trim())) return;
+    if (files.some(f => /\.(csv|xlsx)$/i.test(f.name))) {
+      if (modified || hasEdit || raw.trim()) return warn('请先保存正在编辑的内容');
+      if (files.length !== 1 || files[0].size > 2000000) return warn('每次导入一张 2 MB 以内的 CSV 或 XLSX 表格');
+      wait('read');
+      mark(true);
+      warn('');
+      try {
+        const file = files[0];
+        const payload = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('读取失败'));
+          reader.onload = () => resolve(String(reader.result).split(',')[1]);
+          reader.readAsDataURL(file);
+        });
+        const next = await apiClient.post<Report>('/review/monthly/import',
+          { ...ids, name: file.name, payload }, { retry: false });
+        onSaved(next);
+        toast.success('已核对导出表并更新月报，手填数据已保留');
+      } catch (e) {
+        warn(e instanceof ApiErrorWrapper && e.status === 409
+          ? '数据已更新，请刷新月报后重试'
+          : '未读到对应月份的明细，请检查列名，并在文件名中注明小红书或公众号');
+      } finally {
+        mark(false);
+        wait('');
+      }
+      return;
+    }
     if (files.length > 4) {
       warn('每次最多识别 4 张截图');
       return;
@@ -519,7 +550,7 @@ function Edition({
                     hidden
                     aria-label="选择数据截图"
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept="image/png,image/jpeg,image/webp,.csv,.xlsx"
                     multiple
                     ref={upload}
                     onChange={(e) => {
@@ -529,7 +560,7 @@ function Edition({
                   />
                   <button disabled={disabled} onClick={() => upload.current?.click()}>
                     <FileUp />
-                    {busy === 'read' ? '正在识别…' : '上传或拖入平台截图'}
+                    {busy === 'read' ? '正在识别…' : '导入 CSV、XLSX 或平台截图'}
                   </button>
                   <textarea
                     aria-label="粘贴平台数据"
@@ -548,13 +579,21 @@ function Edition({
                       识别粘贴内容
                     </button>
                   )}
-                  <small>仅提交统计区域。Astra 识别后填入下方，不保存截图。</small>
+                  <small>自动读取已授权的 Slack 报表。也可拖入文件名含“小红书”或“公众号”的导出表。只保留统计结果。</small>
                 </div>
                 {data.exportError && <small>部分 Slack 导出表暂时无法读取，后台将重试。</small>}
                 {channels.map((c) => (
                   <fieldset key={c.key}>
                     <legend>{c.label}</legend>
-                    {c.key === 'x' && data.export && (
+                    {['AsOf', 'Through'].map(type => {
+                      const src = data.export?.sources?.[c.key + type];
+                      if (!src) return null;
+                      const label = (type === 'AsOf' ? '粉丝统计' : '内容明细 ' + src.count + ' 篇') + ' · ' + date(src.date);
+                      return src.url
+                        ? <a key={type} href={src.url} target="_blank" rel="noreferrer" className="mn-source">{label}<ArrowUpRight /></a>
+                        : <small key={type}>{label} · 导出表</small>;
+                    })}
+                    {c.key === 'x' && data.export && !data.export.sources && (
                       <a href={data.export.url} target="_blank" rel="noreferrer" className="mn-source">
                         已读取 {data.export.count} 篇 · {date(String(data.export.values.xThrough))} 导出表
                         <ArrowUpRight />

@@ -289,3 +289,47 @@ def test_local_read_state_survives_restart(tmp_path):
     db = SlackStore(tmp_path / "s.db")
     assert db.read_position(CID) == ts(5) and db.read_position(CID, ts(1)) == ts(9)
     assert db.read_positions() == {(CID, ""): ts(5), (CID, ts(1)): ts(9)}
+
+
+def test_watch_revisits_a_draft_when_only_reply_text_changes(env):
+    inbox, slack, clock = env
+    root = slack.add(1, reply_count=1, latest_reply=ts(2), thread_ts=ts(1))
+    reply = dict(user="UAAAAAAAA1", ts=ts(2), thread_ts=ts(1), text="old")
+    slack.threads[ts(1)] = [root, reply]
+    inbox.db.watch_social({CID}, lambda: None)
+    inbox.sync_all()
+    inbox.sync_thread(CID, ts(1), force=True)
+    for t, rev in inbox.db.social_changes(CID):
+        inbox.db.social_checked(CID, t, rev, dict(state="go", completeOnly=True))
+    reply["text"] = "revised"
+    advance(inbox, clock, 61)
+    inbox.sync_all()
+    assert inbox.db.message(CID, ts(2))["text"] == "old"
+    advance(inbox, clock, 620)
+    inbox.sync_all()
+    assert inbox.db.message(CID, ts(2))["text"] == "revised"
+
+
+def test_file_revision_and_restoring_an_accessible_slack_reference(env, monkeypatch):
+    inbox, slack, clock = env
+    f = dict(
+        id="F22222222", mimetype="image/png", updated=10, url_private="https://files.slack.com/files/img"
+    )
+    inbox._register_file(f)
+    inbox.file(f["id"])
+    inbox._register_file(dict(f, updated=11))
+    inbox.file(f["id"])
+    assert len(slack.downloads) == 2
+    calls = []
+
+    def info(method, **kw):
+        assert method == "files.info" and kw == dict(file=f["id"])
+        calls.append(method)
+        return {"file": dict(f, updated=11)}
+
+    monkeypatch.setattr(slack, "call", info)
+    stub = dict(id=f["id"], file_access="check_file_info")
+    for _ in range(2):
+        got = inbox.resolve_file(stub)
+        assert got["id"] == f["id"] and got["mimetype"] == "image/png"
+    assert len(calls) == 1

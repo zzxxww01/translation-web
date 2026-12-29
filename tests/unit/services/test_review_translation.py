@@ -159,3 +159,15 @@ def test_same_digits_do_not_hide_an_actual_unit_change(original, changed):
 ])
 def test_exact_existing_presentations_stay_clear(original, correct):
     assert not review._inspect(original, correct)[1]
+
+
+def test_equivalent_model_sizes_and_reciprocal_but_not_a_different_divisor():
+    from src.services.proof_guard import defects
+
+    source = "M4 has 2.74T parameters, 66B active. MSA2 cuts KV usage by 4× compared to M3."
+    body = "M4 有 2.74 万亿参数，激活 660 亿。MSA2 将 KV 用量降至 M3 的 1/4。"
+    assert not review._inspect(source, body)[1]
+    assert not defects(source, "旧译文", body, "模型参数")
+    assert review._inspect(source, body.replace("1/4", "1/3"))[1]
+    assert review._inspect(source, body.replace("660 亿", "66 亿"))[1]
+    assert review._inspect("4× faster", "降低至 1/4")[1]

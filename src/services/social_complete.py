@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 
-from src.services import social_editor, social_intake as gate
+from src.services import social_changes as delta, social_editor, social_intake as gate
 from src.services.slack_inbox import TS_RE
 
 log = logging.getLogger(__name__)
@@ -57,7 +57,8 @@ def body(raw, owner, focus):
         if not user or user == owner or m.get("bot_id"):
             continue
         text = (m.get("text") or "").strip()
-        label = LABEL.match(text)
+        target, text = delta.quoted(text)
+        label = LABEL.match(text) or bool(target)
         line = gate.plain(LABEL.sub("", text))
         if not line:
             continue
@@ -66,7 +67,9 @@ def body(raw, owner, focus):
             numbered.clear()
             pending = chatting = False
             author = user
-        if not label and (CHAT.match(line) or gate.RELEASE.match(line) or gate.FUTURE.match(line)):
+        if not label and (CHAT.match(line) or gate.RELEASE.match(line) or gate.FUTURE.match(line)
+                          or delta.correction(text) or delta.internal(text)
+                          or (m is not raw[0] and gate.files(m) and delta._GRAPHIC.search(line) and len(line) < 68)):
             continue
         full = NUMBER.match(line) or END_NUMBER.search(line)
         short = OPEN_NUMBER.match(line)
@@ -81,7 +84,7 @@ def body(raw, owner, focus):
                     return [], None
                 numbered.append((n, total, m))
                 continue
-        if PENDING.search(line) or PLACEHOLDER.search(text):
+        if PENDING.search(line) or PLACEHOLDER.search(delta._SLOT.sub("", text)):
             if user == author or label:
                 pending = True
             continue
@@ -115,7 +118,7 @@ def body(raw, owner, focus):
             if m is not raw[0] and len(line) < 36 and not gate.files(m) and not cue:
                 continue
             if len(line) < 100 and not (
-                cue or gate.files(m) or gate.LINK.search(text) or re.search(r"[。！？.!?][”’\"']?$", text)
+                cue or gate.files(m) or gate.LINK.search(text) or delta._SLOT.search(text) or re.search(r"[。！？.!?][”’\"']?$", text)
             ):
                 continue
         pending = False
@@ -157,19 +160,29 @@ def assemble(raw, owner, prior, *, since, referral=False):
         and re.search(r"<@" + re.escape(owner) + r"(?:\|[^>]+)?>", m.get("text") or "")
     ]
     direct = bool(tags)
+    if (len(raw) == 1 and delta.internal(raw[0].get("text") or "")
+            and not LABEL.match(raw[0].get("text") or "") and not delta.quoted(raw[0].get("text") or "")[0]):
+        return dict(state="noise")
     if referral and not (direct and any(gate.PUBLISH.search(m.get("text") or "") for m in tags)):
         return dict(state="noise")
     requested = float(tags[-1]["ts"]) if tags else 0
     saved = bool(
         prior.get("body") and prior.get("source") and (not old.get("completeOnly") or old.get("savedSource"))
     )
+    bound = old.get("boundToReplies", False)
     if saved:
         parts = old.get("parts") or [t]
         if not set(parts) <= messages.keys():
             return dict(state="gap")
         snippets = [messages[u] for u in parts]
         card = old.get("card")
-        if old.get("savedSource") and any(
+        matches = (delta.linked_parts(raw, prior["source"], owner)
+                   if not card and parts == [t] and not old.get("mediaStamp") else [])
+        if matches:
+            bound = True
+            snippets = matches
+            parts = [m["ts"] for m in matches]
+        elif old.get("savedSource") and not bound and any(
             old["fragments"].get(m["ts"]) != fragment(m, card) for m in snippets
         ):
             saved = False
@@ -186,22 +199,19 @@ def assemble(raw, owner, prior, *, since, referral=False):
         if not snippets:
             return dict(state="missing_source")
         parts = [m["ts"] for m in snippets]
+    changes = delta.supplement(raw, snippets, owner, curated_since=since if saved else 0,
+                               baseline=old.get("curatedThrough")) if not card else {}
+    if changes is None:
+        return dict(state="gap")
     fragments = {m["ts"]: fragment(m, card) for m in snippets}
-    files = [
-        f for m in raw if m.get("user") == raw[0].get("user") or m["ts"] in fragments for f in gate.files(m)
-    ]
-    missing = sum(
-        f.get("file_access") in ("check_file_info", "file_not_found") or f.get("mode") == "tombstone"
-        for f in files
-    )
+    images, media_stamp, missing, videos = delta.attachments(raw, snippets, owner)
     # Deleted Slack media must not erase an existing, complete text translation.
     if (
         missing
-        and missing == len(files)
+        and missing == len(images) and not videos
         and not (saved or (prior.get("body") and fragments == old.get("fragments")))
     ):
         return dict(state="gap")
-    videos = [f["id"] for f in files if (f.get("mimetype") or "").startswith("video/")]
     tags_text = " ".join(gate.plain(m.get("text") or "") for m in tags)
     wx = bool(re.search(r"wechat|微信|公众号", tags_text, re.I))
     xhs = bool(re.search(r"xhs|rednote|xiaohongshu|小红书", tags_text, re.I))
@@ -218,12 +228,12 @@ def assemble(raw, owner, prior, *, since, referral=False):
     history = old.get("historyOnly", bool(prior.get("blocked") and saved)) and not (
         requested and requested >= since
     )
-    material = gate.digest([parts, fragments, card])
+    material = gate.digest([parts, fragments, card] + ([changes] if changes else []))
     stamp = max(
         float(t), *(max(float(m["ts"]), float((m.get("edited") or {}).get("ts") or 0)) for m in snippets)
     )
     ready = bool(prior or max(requested, stamp) >= since)
-    signature = gate.digest([material, assigned, requested, platform, videos, missing])
+    signature = gate.digest([material, assigned, requested, platform, videos, missing, media_stamp])
     result = dict(
         state="go" if ready else "wait",
         completeOnly=True,
@@ -238,10 +248,17 @@ def assemble(raw, owner, prior, *, since, referral=False):
         request=requested,
         evidence=stamp,
         missingFiles=missing,
+        imageIds=images,
+        mediaStamp=media_stamp,
+        amendments=changes,
         why=f"正文齐全，Slack 有 {missing} 个附件不可用" if missing else "Slack 讨论已同步，原稿齐全",
     )
     if card:
         result["card"] = card
+    if saved:
+        result["curatedThrough"] = old.get("curatedThrough") or max(float(m["ts"]) for m in raw)
+        if bound:
+            result["boundToReplies"] = True
     if len(videos) == 1:
         result["asset"] = videos[0]
     elif saved and old.get("asset"):
@@ -272,10 +289,19 @@ def source(inbox, c, raw, item):
             if m["ts"] == item.get("card")
             else inbox.normalize_message(c, m)["text"]
         )
+        if not item.get("card"):
+            from src.services.proof_guard import urls
+            target_id,line = delta.quoted(delta.without_attribution(line))
+            for target in urls(m.get("text") or ""):
+                if target_id and target.startswith(target_id):
+                    continue
+                if target not in urls(line) and not (
+                        "perplexity.ai/" in target and "Computer" in (m.get("text") or "")):
+                    line += " " + target
         lines.append(LABEL.sub("", line).strip())
     if len(lines) != len(item["parts"]) or not all(lines):
         return ""
-    return "\n\n".join(lines)
+    return delta.apply("\n\n".join(lines), item.get("amendments", {}))
 
 
 def scan(desk, allowed, channel, linked, folder, owner, rules, since):
@@ -284,7 +310,7 @@ def scan(desk, allowed, channel, linked, folder, owner, rules, since):
     db = desk.inbox.db
     with desk.lock:
         existing = {(r["cid"], r["ts"]): r for r in desk.rows.values()}
-    mode = "complete-v1:" + gate.digest([channel, owner, since, sorted(linked)])
+    mode = "complete-v2:" + gate.digest([channel, owner, since, sorted(linked)])
     refs = set()
 
     def inspect(c):
@@ -316,6 +342,8 @@ def scan(desk, allowed, channel, linked, folder, owner, rules, since):
                         result = assemble(
                             raw, owner, existing.get((c, t), {}), since=since, referral=c != channel
                         )
+                if (c,t) in existing and result.get("state") in ("missing_source", "gap"):
+                    result["watchDraft"] = True
                 db.social_checked(c, t, rev, result)
             except Exception as exc:
                 log.warning("Slack completeness check deferred (%s)", type(exc).__name__)

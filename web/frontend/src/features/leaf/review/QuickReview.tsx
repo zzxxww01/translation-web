@@ -20,6 +20,7 @@ export function Materials({ item }: { item: ReviewItem }) {
   if (item.blocked || !item.materials) return null;
   const { files, quote } = item.materials;
   const images = files.filter(f => f.kind === 'image');
+  const preview = (id: string) => path(id) + (item.completeOnly ? '?v=' + encodeURIComponent(item.version) : '');
   const media = files.find(f => f.kind !== 'image');
   if (!images.length && !media && !quote) return null;
   async function download() {
@@ -52,16 +53,16 @@ export function Materials({ item }: { item: ReviewItem }) {
       {!!images.length && (
         <div className="qv-images">
           {images.map((f, index) => (
-            <a key={f.id} href={path(f.id)} target="_blank" rel="noreferrer"
+            <a key={f.id} href={preview(f.id)} target="_blank" rel="noreferrer"
               aria-label={'预览配图 ' + (index + 1)} title={f.name}>
               {unavailable.includes(f.id) ? <Image /> :
-                <img alt="" loading="lazy" src={path(f.id)} onError={() => failed(ids => [...ids, f.id])} />}
+                <img alt="" loading="lazy" src={preview(f.id)} onError={() => failed(ids => [...ids, f.id])} />}
               <span>{index + 1}</span>
             </a>
           ))}
         </div>
       )}
-      {images.length === 1 && <a href={path(images[0].id) + '?download=true'} download><Download />下载配图</a>}
+      {images.length === 1 && <a href={path(images[0].id) + '?download=true&v=' + encodeURIComponent(item.version)} download><Download />下载配图</a>}
       {images.length > 1 && (
         <button disabled={pending} onClick={download}>
           <Download />{pending ? '打包中…' : '打包下载 ' + images.length + ' 张'}

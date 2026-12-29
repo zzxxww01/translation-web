@@ -92,7 +92,8 @@ def _prompt(source: str, draft: str, step: int, glossary: str, previous: str) ->
 _URL = re.compile(r"https?://[^\s<>，。；！？、（）]+", re.I)
 _FIGURE = re.compile(
     r"([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
-    r"(thousand\b|million\b|billion\b|trillion\b|万亿|亿|万|%|％)?", re.I
+    r"(thousand\b|million\b|billion\b|trillion\b|"
+    r"(?-i:[KMBT])(?=[ \t-]+(?:param(?:eter)?s?|active|activated)\b)|万亿|亿|万|%|％)?", re.I
 )
 
 
@@ -100,7 +101,8 @@ def _figures(text: str) -> Counter:
     # Preserve this first-pass warning, including for previously saved reviews.
     # Only a subsequent local AND model check can dismiss a notation difference.
     return Counter(
-        (Decimal(value.replace(",", "")) * review_numbers.SCALE.get(unit.lower(), 1), unit in ("%", "％"))
+        (Decimal(value.replace(",", "")) * review_numbers._MONEY_SCALE.get(
+            unit, review_numbers.SCALE.get(unit.lower(), 1)), unit in ("%", "％"))
         for value, unit in _FIGURE.findall(_URL.sub("", text))
     )
 
@@ -109,7 +111,7 @@ def _inspect(source: str, final: str) -> tuple[list[str], list[str]]:
     """Report observable discrepancies, never claim semantic verification."""
     warnings = []
     checks = ["初译及三轮润色均有正文", "已对照原文检查数字、链接和段落数量"]
-    if _figures(source) != _figures(final):
+    if _figures(source) != _figures(review_numbers.reciprocal(source, final)):
         warnings.append("数字或百分比与原文有差异，请核对数值、单位和量级换算。")
     elif review_numbers.unit_conflict(_URL.sub("", source), _URL.sub("", final)):
         warnings.append("金额、量级或单位与原文有差异，请核对。")

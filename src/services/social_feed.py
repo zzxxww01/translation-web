@@ -287,18 +287,35 @@ def _admit(desk, allowed, c, t, info, folder, doc):
         and not old.get("blocked")
         and (not source or source == old["source"])
     )
-    if info.get("savedSource") and old.get("body") and old.get("source"):
+    amended = info.get("amendments", {}) != prior.get("amendments", {})
+    if info.get("savedSource") and not amended and old.get("body") and old.get("source"):
         reuse = True
-    renewed = info["request"] > (old.get("copied_at") or 0)
+    visual = bool(prior.get("mediaStamp") and prior["mediaStamp"] != info.get("mediaStamp"))
+    renewed = info["request"] > (old.get("copied_at") or 0) or visual
     if old.get("state") == "done" and not renewed and (same or not prior):
         return
     raw = desk.inbox.db.thread(c, t)
     if not raw or raw[0]["ts"] != t:
         return
-    if info.get("completeOnly") and not reuse:
+    curated = old.get("curatedSource") or old.get("source") if info.get("savedSource") else ""
+    relink = info.get("boundToReplies") and (old.get("extract") or (prior.get("boundToReplies") and changed))
+    if relink:
         source = social_complete.source(desk.inbox, c, raw, info)
         if not source:
             return
+        curated = source
+        reuse = True
+    if info.get("completeOnly") and not reuse:
+        if curated:
+            from src.services.social_changes import apply
+
+            source = apply(curated, info.get("amendments", {}))
+        else:
+            source = social_complete.source(desk.inbox, c, raw, info)
+        if not source:
+            return
+        if old.get("body") and source == old.get("source"):
+            reuse = True
     msg = desk.inbox.normalize_message(c, raw[0])
     permalink = ""
     if fid := info.get("asset"):
@@ -322,6 +339,7 @@ def _admit(desk, allowed, c, t, info, folder, doc):
         due=0,
         brief=why,
         social=info,
+        curatedSource=curated,
         assetUrl=permalink,
         fingerprint=gate.digest([c, t, info]),
         blocked=False,
@@ -335,8 +353,42 @@ def _admit(desk, allowed, c, t, info, folder, doc):
         if reuse:
             if info.get("savedSource") and not old.get("proof") and old.get("body"):
                 fields.update(proofSkip=True)
+            if info.get("completeOnly") and not prior.get("mediaStamp") and old.get("body"):
+                from src.services.review_proof import _restore_links
+
+                fixed = _restore_links(old["source"], old["body"])
+                legacy = (old.get("warnings") or [""])[0].startswith(
+                    "原讨论要求暂停或取消，请核对后在旧工作台"
+                )
+                if (
+                    old["state"] != "done"
+                    and not old.get("revision")
+                    and not old.get("suggestion")
+                    and (legacy or fixed != old["body"] or proof_state.status(old) == "error")
+                ):
+                    # Let the normal two-pass editor repair and verify, including an undoable hand edit.
+                    fields.update(proof_state.RESET)
+                    fields.update(reason=why)
+                    if legacy:
+                        fields.update(warnings=[])
+            if relink and old.get("body") and not old.get("revision"):
+                fields.update(proof_state.RESET)
+                fields.update(
+                    source=source,
+                    extract=False,
+                    changed_parts=changed,
+                    reason="已重新关联 Slack 最新正文",
+                    progress="重新校对终稿",
+                    warnings=[],
+                    source_warnings=[],
+                )
+                if old.get("state") == "done":
+                    renewed = True
             if old["state"] == "done" and renewed:
+                fields["previousCopy"] = {k: old[k] for k in ("copied_at", "body", "title", "source")}
                 fields.update(state="ready", copied_at=None, reason=why)
+            if visual:
+                fields.update(progress="配图已更新", reason="已同步 Slack 最新配图")
             if old.get("parked"):
                 fields.update(reason=why, progress="已恢复")
             desk._save(old, **fields)
@@ -562,6 +614,8 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
             note = reasons.get(status, "等正式发布或补齐素材")
             if desk.complete_only:
                 note = "等待 Slack 同步完整讨论串" if status == "gap" else "等待补齐 Slack 原稿"
+                if status == "noise":
+                    note = "内部讨论，无需翻译为帖子"
             _park(desk, old["id"], note)
     for t, item in selected.items():
         if busy and busy(c, t):
@@ -584,7 +638,11 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
         if not (mentions if item["direct"] else proactive):
             continue
         old = prior.get(t, {})
-        if old.get("state") == "ignored" or (
+        previous = old.get("social") or {}
+        changed = (desk.complete_only and previous.get("completeOnly") and (
+            previous.get("material") != item.get("material") or
+            (previous.get("mediaStamp") and previous["mediaStamp"] != item.get("mediaStamp"))))
+        if old.get("state") == "ignored" or (not changed and
             old.get("state") == "done" and item.get("request", 0) <= (old.get("copied_at") or 0)
         ):
             continue

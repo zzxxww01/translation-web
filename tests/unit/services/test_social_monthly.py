@@ -319,3 +319,114 @@ async def test_agent_summarizes_only_top_subjects_once_and_preserves_automatic_n
         assert "global trade" not in v["body"] and "70 views" not in v["body"]
     finally:
         desk.inbox.db.close()
+
+
+def test_export_collection_both_platforms_dated_and_reversible(tmp_path):
+    import os
+    from src.services import monthly_agent as agent
+
+    desk = make_desk(tmp_path)
+    allowed = {"DM", "SOC"}
+    folder = desk.path / "monthly/imports"
+    folder.mkdir()
+    wx = folder / "公众号图文分析.csv"
+    wx.write_text(
+        "发布时间,标题,图文阅读次数,分享次数\n2026-12-02,Paper,200,6\n2026-12-05,Best,401,20\n2026-11-01,Other,580,60\n",
+        encoding="gb18030",
+    )
+    owners = folder / "社媒月报.csv"
+    owners.write_text(
+        "月份,平台,粉丝总数,热门笔记,观看量\n2026-12,小红书,15500,Report,650\n2026-12,公众号,5001,,\n",
+        encoding="utf-8-sig",
+    )
+    for source in (owners, wx):
+        os.utime(source, (float(ts("2027-01-01")),) * 2)
+    try:
+        agent.collect(desk, allowed, "2027-01-01")
+        v = agent.view(desk, allowed, today="2027-01-01")
+        assert v["status"] == "ready" and not v["missing"]
+        assert v["values"]["xFollowers"] == 15500 and v["values"]["wFollowers"] == 5001
+        assert (
+            v["values"]["wReads"] == 401 and v["values"]["wShares"] == 20 and v["values"]["wTitle"] == "Best"
+        )
+        assert v["values"]["xViews"] == 650 and not agent.collect(desk, allowed, "2027-01-01")
+        agent.save(desk, allowed, v["period"], v["version"], {"wFollowers": 5010}, today="2027-01-01")
+        owners.write_text("月份,平台,粉丝总数\n2026-12,公众号,5123\n", encoding="utf-8")
+        wx.unlink()
+        agent.collect(desk, allowed, "2027-01-01")
+        v = agent.view(desk, allowed, today="2027-01-01")
+        assert v["values"]["wFollowers"] == 5010 and "wTitle" not in v["values"]
+        assert "xFollowers" not in v["values"] and v["status"] == "due"
+    finally:
+        desk.inbox.db.close()
+
+
+def test_scoped_slack_exports_and_explicit_stats_do_not_turn_into_receipts(tmp_path):
+    from src.services import monthly_agent as agent
+
+    desk = make_desk(tmp_path)
+    fid = "F123456789"
+    file = tmp_path / "blob"
+    file.write_text("日期,累积关注人数,新增关注人数\n2026-12-15,4999,42\n", encoding="utf-8")
+    desk.inbox.normalize_message = lambda c, m: m
+    desk.inbox.file = lambda ident: (file, "", "")
+    report_file = dict(
+        ts=ts("2026-12-20"), user="me", text="", files=[dict(id=fid, name="微信用户分析.csv", size=100)]
+    )
+    lines = "2026-12 小红书月报\n粉丝总数：15,100\n热门笔记：Chips\n观看量：750"
+    desk.inbox.db.upsert(
+        "SOC",
+        [
+            report_file,
+            dict(ts=ts("2027-01-01"), user="me", text=lines),
+            dict(ts=ts("2027-01-02"), user="other", text=lines.replace("15,100", "16,000")),
+        ],
+        True,
+    )
+    try:
+        agent.collect(desk, {"DM", "SOC"}, "2027-01-02")
+        v = agent.view(desk, {"DM", "SOC"}, today="2027-01-02")
+        assert v["values"]["wFollowers"] == 4999 and "wNew" not in v["values"]
+        assert "公众号月末粉丝总数" in v["missing"]
+        assert v["values"]["xFollowers"] == 15100 and v["values"]["xViews"] == 750
+        assert "2026-12" not in v["sent"] and v["status"] == "due"
+        agent.collect(desk, {"DM"}, "2027-01-02")
+        assert not agent.view(desk, {"DM"}, today="2027-01-02")["values"]
+    finally:
+        desk.inbox.db.close()
+
+
+def test_upload_normalizes_only_selected_period_and_rejects_replay(tmp_path):
+    from src.services import monthly_agent as agent
+    import base64
+
+    desk = make_desk(tmp_path)
+    allowed = {"DM", "SOC"}
+    try:
+        today = "2027-01-01"
+        agent.collect(desk, allowed, today)
+        v = agent.view(desk, allowed, today=today)
+        csv = "月份,平台,粉丝总数,热门文章,阅读量\n2026-12,公众号,5001,Markets,100\n2026-11,公众号,10,Other,50\n"
+        payload = base64.b64encode(csv.encode()).decode()
+        args = (desk, allowed, v["period"], v["version"], "公众号数据.csv", payload)
+        v2 = agent.import_book(*args, today=today)
+        assert v2["values"]["wFollowers"] == 5001 and v2["values"]["wTitle"] == "Markets"
+        assert not v2["manual"] and v2["status"] == "due"
+        with pytest.raises(agent.Stale):
+            agent.import_book(*args, today=today)
+        assert not list((tmp_path / "monthly").glob("*.csv"))
+        assert not agent.collect(desk, allowed, today)
+        assert agent.view(desk, allowed, today=today)["values"] == v2["values"]
+    finally:
+        desk.inbox.db.close()
+
+
+def test_unnamed_leader_does_not_promote_the_runner_up():
+    from src.services import monthly_sources as stats
+
+    rows = [
+        dict(key="x", published="2026-11-21", Views="15100"),
+        dict(key="x", published="2026-11-13", Views="3000", title="Runner-up"),
+    ]
+    values = stats.combine([(1, "2026-12-06", "", rows)], "2026-12-10")["2026-11"]["values"]
+    assert values["xViews"] == 15100 and "xTitle" not in values

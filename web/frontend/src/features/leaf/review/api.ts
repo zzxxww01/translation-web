@@ -214,6 +214,7 @@ export const copyText = (item: Draft, format: Format) =>
 export function canCopyDraft(item: ReviewItem) {
   return (
     !item.blocked &&
+    !(item.completeOnly && item.missingFiles) &&
     !item.revising &&
     !item.hasRevision &&
     !item.revision &&
