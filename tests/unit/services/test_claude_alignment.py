@@ -140,6 +140,20 @@ def test_markdown_is_kept_whole_instead_of_risking_broken_formatting(text):
     assert aligned.texts == {"p1": text}
 
 
+def test_numbered_markdown_split_across_editor_paragraphs():
+    en = "2. **Change the direction.** The consumer used to pull. Now producers push."
+    zh = "2. **改变方向。** 原先由消费端拉取。现在改由生产端推送。"
+    targets = [Target("a", "s", "2. Change the direction. The consumer used to pull."),
+               Target("b", "s", "Now producers push.")]
+    assert align_claude_translation(en, zh, targets).texts == {
+        "a": "2. **改变方向。** 原先由消费端拉取。", "b": "现在改由生产端推送。"}
+
+
+def test_technical_ampersands_are_not_html_entities():
+    assert split_like("布局布线（P&R）。验证。", ["Place and route.", "Verify."]) == ["布局布线（P&R）。", "验证。"]
+    assert split_like("A&amp;B。验证。", ["A and B.", "Verify."]) is None
+
+
 def test_numeric_inequalities_are_not_html():
     assert split_like("薄膜 < 2 nm。厚度 > 10 nm。", ["Thin.", "Thick."]) == ["薄膜 < 2 nm。", "厚度 > 10 nm。"]
 
