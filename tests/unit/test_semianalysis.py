@@ -76,6 +76,8 @@ def test_runner_contract(monkeypatch, tmp_path):
     payload = calls[-1]["data"].decode()
     for value in ("codex", "gpt-6.3-astra", "four-step-translate", "润色", "zh.md"):
         assert value in payload
+    assert "翻译和润色一次完成" in payload and "链接里的文章标题" in payload
+    assert "盲读" not in payload and "对照校订" not in payload
     monkeypatch.setattr(c, "_json", lambda method, path, **kw: [{"title": "SA-abc · article", "skill": "four-step-translate",
                         "harness": "codex", "model": sa.MODEL, "id": "r"}] if method == "GET" else pytest.fail("duplicate"))
     assert c.start_article(html=b"html", filename="a.html", title="article", token="abc")["id"] == "r"
