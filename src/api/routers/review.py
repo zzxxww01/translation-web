@@ -4,6 +4,7 @@ import logging
 import time
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
@@ -22,6 +23,7 @@ router = APIRouter(prefix="/review")
 log = logging.getLogger(__name__)
 _wake = asyncio.Event()
 _monthly_wake = asyncio.Event()
+_desk_init = Lock()
 
 
 class Change(BaseModel):
@@ -47,7 +49,11 @@ def _desk(owner):
 
 
 def _current():
-    desk = _desk(leaf_intake.actor())
+    owner = leaf_intake.actor()
+    # Concurrent lru_cache misses can each return a different mutable Desk.
+    # Serialize the lookup, keeping Slack I/O and worker operations outside.
+    with _desk_init:
+        desk = _desk(owner)
     return desk, {c["id"]: c["name"] for c in desk.inbox.conversations()}
 
 

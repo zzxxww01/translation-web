@@ -460,7 +460,8 @@ def test_only_unambiguous_source_corrections_change_draft(env):
     assert env.desk.rows[original["id"]]["source"].endswith("20% in 2025.")
 
 
-def test_legacy_header_rebinds_edited_copy_and_image_then_rechecks_manual_body(env):
+@pytest.mark.parametrize("display_name", ["Alex", "Alex Li（李明)", "Alex Li (李明)"])
+def test_legacy_header_rebinds_edited_copy_and_image_then_rechecks_manual_body(env, display_name):
     s = env
     s.put(msg(0, POST))
     (r,) = s.scan()
@@ -482,7 +483,7 @@ def test_legacy_header_rebinds_edited_copy_and_image_then_rechecks_manual_body(e
         msg(0, "Professional post and victory lap"),
         msg(
             1,
-            updated + "\n\n@Alex's Computer (https://www.perplexity.ai/computer/123)",
+            updated + f"\n\n@{display_name}'s Computer (https://www.perplexity.ai/computer/123)",
             edited=dict(ts=ts(7)),
             files=[image],
         ),

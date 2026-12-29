@@ -5,6 +5,44 @@ from src.api.routers import review
 from src.services.review import Conflict
 
 
+def test_cold_worker_and_board_share_one_desk(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Event
+    from types import SimpleNamespace
+
+    start, duplicate = Barrier(3), Event()
+    constructed = []
+    inbox = SimpleNamespace(conversations=lambda: [])
+
+    def actor():
+        start.wait(timeout=5)
+        return "same-owner"
+
+    def build(*args, **kwargs):
+        desk = SimpleNamespace(inbox=inbox, rows={})
+        constructed.append(desk)
+        if len(constructed) > 1:
+            duplicate.set()
+        duplicate.wait(0.2)  # overlap the first load from disk
+        return desk
+
+    monkeypatch.setattr(review.leaf_intake, "actor", actor)
+    monkeypatch.setattr(review.leaf, "workspace", lambda: SimpleNamespace(root=tmp_path))
+    monkeypatch.setattr(review, "get_slack_inbox", lambda: inbox)
+    monkeypatch.setattr(review.post_drafts, "get_draft_store", lambda: None)
+    monkeypatch.setattr(review, "Desk", build)
+    review._desk.cache_clear()
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = [pool.submit(review._current) for _ in range(3)]
+            worker, board, reports = [f.result(timeout=7)[0] for f in futures]
+        assert len(constructed) == 1
+        worker.rows["draft"] = "ready"
+        assert board.rows["draft"] == reports.rows["draft"] == "ready"
+    finally:
+        review._desk.cache_clear()
+
+
 def test_absent_account_has_no_demo_rows(monkeypatch):
     api = FastAPI()
     api.include_router(review.router)
