@@ -75,6 +75,8 @@ export function FollowupRow({ item }: { item: Followup }) {
               {show ? '收起草稿' : item.draft ? '查看草稿' : '写回复'} <ChevronDown />
             </button>
           )}
+          {item.id.startsWith('sa-') && item.url.startsWith('https://') &&
+            <a href={item.url} target="_blank" rel="noopener noreferrer">英文原文 <ArrowUpRight /></a>}
           {item.url.startsWith('/slack?') && (
             <Link to={item.url} target="_blank" rel="noopener noreferrer" title={item.conversation}>
               {item.kind === 'dm' ? '原私信' : '原讨论'} <ArrowUpRight />

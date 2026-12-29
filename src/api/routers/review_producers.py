@@ -52,6 +52,12 @@ def _primary(pm, project):
 
 
 async def _article(work, job):
+    from .publications import slack_match
+    managed = await asyncio.to_thread(slack_match, work.target)
+    if managed:
+        # The independent publication queue owns the work and its review row.
+        return dict(state="running", project=managed.get("project"), message="已归入 SemiAnalysis 长文",
+                    after=time.time() + 3600)
     pm = get_project_manager()
     pid = job.get("project")
     if not pid:

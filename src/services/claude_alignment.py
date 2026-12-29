@@ -294,7 +294,9 @@ def split_like(zh: str, sources: Sequence[str]) -> Optional[List[str]]:
         return None
     if count == 1:
         return [zh]
-    if _MARKDOWN.search(_PROTECTED.sub("", zh)) or "\n" in zh or "\r" in zh:
+    # Numeric comparisons (e.g. "< 2 nm") aren't HTML tags.
+    unprotected = re.sub(r"[<>](?=\s*\d)", "", _PROTECTED.sub("", zh))
+    if _MARKDOWN.search(unprotected) or "\n" in zh or "\r" in zh:
         return None
     units = _units(zh, _ZH_SENTENCE)
     if len(units) < count:
@@ -321,6 +323,39 @@ def split_like(zh: str, sources: Sequence[str]) -> Optional[List[str]]:
         parts.append("".join(units[start:start + size]))
         start += size
     return parts if all(part.strip() for part in parts) else None
+
+
+def _split_quote(en: str, zh_lines: List[str], sources: Sequence[str]) -> Optional[List[str]]:
+    """The editor splits long quoted lists mid-item. Map matching lines before splitting a sentence."""
+    en_lines = [line for line in en.splitlines() if line.strip()]
+    if len(en_lines) != len(zh_lines):
+        return None
+
+    def plain(text):
+        return " ".join(plain_markdown(text).split())
+
+    boundaries = list(accumulate(len(plain(s)) + 1 for s in sources))
+    parts = [""] * len(sources)
+    cursor = 0
+    for src, zh in zip(en_lines, zh_lines):
+        line = plain(src)
+        end = cursor + len(line)
+        indexes = [i for i, stop in enumerate(boundaries)
+                   if stop - 1 > cursor and (boundaries[i - 1] if i else 0) < end]
+        fragments = [line[max(0, boundaries[i - 1] - cursor if i else 0):boundaries[i] - cursor - 1]
+                     for i in indexes]
+        if not indexes or " ".join(fragments) != line:
+            return None
+        bullet = re.match(r"^[-*+]\s+", zh)
+        prefix = bullet[0] if bullet else ""
+        cuts = split_like(zh[len(prefix):], fragments)
+        if not cuts:
+            return None
+        cuts[0] = prefix + cuts[0]
+        for i, cut in zip(indexes, cuts):
+            parts[i] += ("\n" if parts[i] else "") + cut
+        cursor = end + 1
+    return parts if all(parts) else None
 
 
 def align_claude_translation(en_markdown: str, zh_markdown: str, targets: Sequence[Target]) -> Alignment:
@@ -362,7 +397,9 @@ def align_claude_translation(en_markdown: str, zh_markdown: str, targets: Sequen
             and " ".join(plain_markdown(" ".join(sources)).split()) == " ".join(plain_markdown(en_blocks[block_index].text).split())
         )
         parts = split_like(lines[0], sources) if len(lines) == 1 and is_split_paragraph else None
-        if len(lines) == len(members) and not _MARKDOWN.search(zh_text):
+        if is_split_paragraph and len(lines) > 1 and en_blocks[block_index].kind == "quote":
+            parts = _split_quote(en_blocks[block_index].text, lines, sources)
+        if not parts and len(lines) == len(members) and not _MARKDOWN.search(zh_text):
             for member, line in zip(members, lines):
                 texts.setdefault(member, []).append(line)
         elif parts:

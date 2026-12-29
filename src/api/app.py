@@ -33,6 +33,7 @@ from .middleware import LimitUploadSize, LoggingMiddleware, register_error_handl
 from .middleware.rate_limit import limiter, RateLimitExceeded, _rate_limit_exceeded_handler
 from .routers import (
     automation,
+    publications,
     confirmation,
     consistency,
     glossary,
@@ -71,6 +72,7 @@ async def lifespan(_app: FastAPI):
         leaf_tasks.extend(asyncio.create_task(loop()) for loop in (review.history, review.worker, review.monthly, review.prepare_followups))
         # Muse 交给 Claude / Codex / agy 翻的文章：翻完自动导回成译本（重启后接着看没导完的）
         agent_task = asyncio.create_task(automation.agent_translate_loop())
+        leaf_tasks.append(asyncio.create_task(publications.loop()))
     yield
     for task in (agent_task, *leaf_tasks):
         if task:

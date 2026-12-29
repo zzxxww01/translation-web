@@ -278,7 +278,7 @@ def _agent_variant(pm, project_id: str, agent: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-async def _start_agent(pm, project_id: str, title: str, agent: str) -> Dict[str, Any]:
+async def _start_agent(pm, project_id: str, title: str, agent: str, *, article_token: str = "") -> Dict[str, Any]:
     store = get_agent_store()
     record = (await asyncio.to_thread(store.get, project_id)).get(agent)
     if record and record.get("status") == "running":
@@ -290,12 +290,18 @@ async def _start_agent(pm, project_id: str, title: str, agent: str) -> Dict[str,
     if not html_path.is_file():
         return {"status": "failed", "error": "这篇没有原文 HTML，Agent 只能翻 HTML"}
     try:
-        run = await run_blocking(get_skill_runner().start, html=html_path.read_bytes(), filename=f"{project_id}.html",
-                                 harness=agent, title=f"精翻：{title}")
+        client = get_skill_runner()
+        if article_token:
+            run = await run_blocking(client.start_article, html=html_path.read_bytes(), filename=f"{project_id}.html",
+                                     token=article_token, title=title)
+        else:
+            run = await run_blocking(client.start, html=html_path.read_bytes(), filename=f"{project_id}.html",
+                                     harness=agent, title=f"精翻：{title}")
     except AgentRunError as error:
         return {"status": "failed", "error": error.message}
     await asyncio.to_thread(store.update, project_id, agent, run_id=run["id"], status="running",
-                            started_at=time.time(), error=None, variant_id=None, stalled_at=None)
+                            started_at=time.time(), error=None, variant_id=None, stalled_at=None,
+                            article_token=article_token)
     # 网页文章工作台也显示这个任务的进度（和网页点「交给 Agent」一样）
     await run_blocking(lambda: pm.merge_meta_fields(project_id, fields={"claude_run_id": run["id"]}))
     return {"status": "started", "run_id": run["id"]}
@@ -322,12 +328,18 @@ async def poll_agent_runs() -> int:
                     await asyncio.to_thread(store.update, project_id, agent, status="running", error=None,
                                             stalled_at=None)
                 continue  # 在跑 / 等术语确认（10 分钟没人回会自动继续）/ 这一轮结束了但后台子代理还在跑
+            if record.get("article_token"):
+                from src.services.semianalysis import MODEL
+                if run.get("actual_model") != MODEL or not run.get("result_ok"):
+                    await asyncio.to_thread(fail, "自动译稿未通过模型或完成状态校验")
+                    continue
             existing = await asyncio.to_thread(_agent_variant, pm, project_id, agent)
             if existing and existing.get("run_id") == run_id:  # 网页那边已经导过了
                 await asyncio.to_thread(store.update, project_id, agent, status="done",
                                         variant_id=existing["variant_id"], error=None, stalled_at=None)
                 continue
-            outputs = find_outputs(await run_blocking(client.files, run_id))
+            outputs = find_outputs(await run_blocking(client.files, run_id),
+                                   final_only=bool(record.get("article_token")))
             if not outputs:
                 if not stalled and time.time() - (run.get("updated_at") or 0) > STALL_GRACE_S:
                     await asyncio.to_thread(fail, "Agent 停在半路，没产出 zh.md 和 en.md（在 Claude 页发「继续」"

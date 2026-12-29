@@ -14,7 +14,7 @@ from src.services.review import Desk, Conflict
 from src.services import review_followups, review_preparation
 from src.services import monthly_agent, monthly_import, social_archive, social_editor, social_feed, social_reports
 from src.settings import settings
-from . import leaf, leaf_intake, post_drafts
+from . import leaf, leaf_intake, post_drafts, publications
 from .slack_inbox import get_slack_ai, get_slack_inbox, read_slack_settings
 from .substack import get_substack_client
 
@@ -58,14 +58,22 @@ def _connected():
 @router.get("")
 def board(response: Response):
     response.headers["Cache-Control"] = "no-store"
+    q = publications.queue()
+    def articles_only():
+        articles = q.present([])
+        return dict(items=[], enabled=False, **({"followups": articles} if articles else {}),
+                    sync=dict(conversations=0, history_complete=0, threads=0,
+                              threads_complete=0, gaps=0, last_sync=0, retry_after=0, error=""))
     if not _connected():
-        return dict(items=[], enabled=False, sync=dict(conversations=0, history_complete=0, threads=0,
-                    threads_complete=0, gaps=0, last_sync=0, retry_after=0, error=""))
+        return articles_only()
     try:
         desk, allowed = _current()
         return dict(items=desk.items(allowed), enabled=True, sync=slack_backfill.summary(desk.inbox),
-                    monthly=monthly_agent.summary(desk, allowed), followups=review_preparation.present(desk, allowed))
+                    monthly=monthly_agent.summary(desk, allowed),
+                    followups=q.present(review_preparation.present(desk, allowed)))
     except Exception as exc:
+        if q.items():
+            return articles_only()
         raise HTTPException(503, "无法读取 Slack，请检查连接和账号") from exc
 
 
@@ -81,6 +89,8 @@ def prepared_result(key: str, output: str, response: Response):
 
     response.headers["Cache-Control"] = "no-store"
     try:
+        if key.startswith("sa-"):
+            return publications.queue().result(key, output)
         desk, allowed = _current()
         work, job = review_preparation.resolve(desk, allowed, key, output)
         return read_result(desk, work, job)
@@ -105,6 +115,8 @@ def followup_source(key: str, version: str, response: Response):
 @router.post("/followups/{key}")
 def mark_followup(key: str, change: FollowupChange):
     try:
+        if key.startswith("sa-"):
+            return publications.queue().mark(key, change.version, change.done)
         desk, allowed = _current()
         return review_followups.mark(desk, allowed, key, change.version, change.done)
     except KeyError as exc:
