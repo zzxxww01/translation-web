@@ -93,8 +93,8 @@ def check(q, slug, item):
         q.update(slug, state="running", failures=0,
                  message="等待 Codex 空位" if status == "queued" else "Codex 翻译与润色中")
         return
-    stopped_short = (status == "idle" and run.get("result_ok") and record.get("article_token")
-                     and not find_outputs(client.files(rid), final_only=True))
+    outputs = find_outputs(client.files(rid), final_only=True) if status == "idle" and run.get("result_ok") else None
+    stopped_short = status == "idle" and run.get("result_ok") and record.get("article_token") and not outputs
     if run.get("awaiting_reply") or status in ("waiting", "error") or stopped_short:
         # Resume only our own job and only once per stop. Never answer a general user question.
         stamp = run.get("updated_at")
@@ -140,7 +140,6 @@ def check(q, slug, item):
     if not total or summary.translated_paragraphs != total:
         q.update(slug, state="attention", message=f"译本对齐缺少 {total - summary.translated_paragraphs} 段")
         return
-    outputs = find_outputs(client.files(rid), final_only=True)
     if not outputs:
         q.update(slug, state="attention", message="未找到完整的中英文终稿")
         return

@@ -598,7 +598,7 @@ def test_longform_auto_terms_resume_and_no_restart_when_done(feed, monkeypatch):
     asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
     start.assert_awaited_once()
     options = start.await_args.args[2]
-    assert options.auto_accept_terms and options.method == "four-step" and options.retranslate_scope == "resume"
+    assert options.auto_accept_terms and options.method == "normal" and options.retranslate_scope == "resume"
     verify.assert_not_called()
     pm.get_translation_summary.return_value.translated_paragraphs = 2
     asyncio.run(prep.prepare(o.new(), o.allowed, producers.process))

@@ -254,6 +254,33 @@ def test_preserve_exact_technical_labels_but_repair_missing_or_untranslated_pros
     assert [g.kind for g in lr.plan(pm.get("chips"), [s])] == ["section_title", "body"]
 
 
+def test_technical_heading_can_go_directly_to_layout_but_a_linked_article_needs_translation(env):
+    pm, q, runner = env
+    s = pm.get_sections("chips")[0]
+    s.title = s.title_translation = "FlexAttention API"
+    assert [g.kind for g in lr.plan(pm.get("chips"), [s])] == ["body"]
+    s.paragraphs[0].add_translation("细看 2026 年的市场", "codex", tokenized_text=TARGET)
+    pm._save_section("chips", s)
+    wa.prepare_all()
+    assert not runner.jobs and wa.preview("chips", Response())["state"] == "ready"
+    s.title = s.title_translation = "Why developers use the FlexAttention API"
+    assert [g.kind for g in lr.plan(pm.get("chips"), [s])] == ["section_title"]
+
+
+def test_complete_article_does_one_local_coverage_check_without_model_work(env, monkeypatch):
+    pm, _, runner = env
+    s = pm.get_sections("chips")[0]
+    s.title_translation = "芯片如何工作"
+    s.paragraphs[0].add_translation("细看 2026 年的市场", "codex", tokenized_text=TARGET)
+    pm._save_section("chips", s)
+    from unittest.mock import Mock
+    check = Mock(wraps=lr.build_translation_completeness)
+    monkeypatch.setattr(lr, "build_translation_completeness", check)
+    assert lr.advance(pm, "chips", "chips", runner) == "complete"
+    check.assert_called_once()
+    assert not runner.jobs
+
+
 def test_an_unrelated_edit_survives_patching_the_original(env):
     pm, _, runner = env
     article_variants._write_import_record(pm, "chips", {"run_id": "source", "model": MODEL})

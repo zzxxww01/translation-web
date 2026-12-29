@@ -87,9 +87,9 @@ async def _article(work, job):
         return dict(job, state="running", message="正在恢复翻译")
     # Resume fills missing paragraphs only. The service also owns the project lease.
     service = await asyncio.to_thread(get_batch_service)
-    body = LongformWorkflowStartRequest(method="four-step", auto_accept_terms=True, retranslate_scope="resume")
+    body = LongformWorkflowStartRequest(method="normal", auto_accept_terms=True, retranslate_scope="resume")
     await launch_longform(pid, service, body)
-    return dict(project=pid, state="running", starts=attempts + 1, started=time.time(), message="术语预检与四步翻译")
+    return dict(project=pid, state="running", starts=attempts + 1, started=time.time(), message="翻译润色中")
 
 
 def _media(desk, work, job):
