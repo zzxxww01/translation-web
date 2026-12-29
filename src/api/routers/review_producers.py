@@ -4,7 +4,7 @@ import json
 import time
 from urllib.parse import urlsplit
 
-from src.services import article_primary, article_slack_source, article_variants
+from src.services import article_primary, article_slack_source, article_variants, longform_repair
 from src.services.leaf import Request as MediaRequest
 from src.services.leaf_inbox import digest
 from src.services.review_actions import Conflict
@@ -68,10 +68,18 @@ async def _article(work, job):
     done, total = progress.translated_paragraphs, progress.total_paragraphs
     if runs.get_active_run(pid):
         return dict(job, project=pid, state="running", message=f"翻译润色中 · {done}/{total} 段")
-    if total and done == total:
-        return dict(project=pid, state="ready", message="审核长文")
     if runs.is_cancelled(pid):
         return dict(project=pid, state="failed", message="项目已暂停")
+    if longform_repair.eligible(progress) or (done and job.get("started")):
+        from .automation import get_skill_runner
+        meta = await asyncio.to_thread(pm.get, pid)
+        repair = await asyncio.to_thread(longform_repair.advance, pm, meta.variant_of or pid, pid, get_skill_runner())
+        if repair == "running":
+            return dict(job, project=pid, state="running", message="Codex 6.3 Astra 正在补译和润色")
+        if repair in ("attention", "protected", "paused"):
+            return dict(project=pid, state="attention", message="补译暂停，请查看项目")
+        if done == total or repair == "done":
+            return dict(project=pid, state="ready", message="审核长文")
     attempts = job.get("starts", 0)
     if attempts >= 3:
         return dict(project=pid, state="failed", message="续译未完成，请查看项目")

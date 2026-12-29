@@ -35,7 +35,9 @@ _FORMAT_TOKEN_RESIDUE = re.compile(
 _LATEX_MANGLED = re.compile(
     r"(?<![\\A-Za-z])(?:ext\{|rac\{|egin\{|imes\b|cdot\b)"
 )
-_LINK_COLLAPSE = re.compile(r"\[[^\]\[]*\[[^\]]*\]\(")
+# A linked image [![caption](image)](destination) is valid Markdown. The
+# prose scanner masks both URLs before this check; keep flagging broken nests.
+_LINK_COLLAPSE = re.compile(r"\[(?!!\[[^\[\]]*\]\([^)]+\)\]\([^)]+\))[^\]\[]*\[[^\]]*\]\(")
 _URL_ESCAPED_AMP = re.compile(r"\\&")
 # token 严禁翻译（用户硬性要求）。定义源在 protected_terms，与
 # markdown_postprocess 的确定性 fixer 共用同一套规则——只有「fixer 修得掉」

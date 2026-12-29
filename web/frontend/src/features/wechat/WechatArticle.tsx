@@ -8,7 +8,7 @@ import { pasteArticle, type Grant } from './pasteArticle';
 import './wechatArticle.css';
 
 interface Edition {
-  state: 'translating' | 'pending' | 'preparing' | 'retry' | 'blocked' | 'ready';
+  state: 'translating' | 'repairing' | 'pending' | 'preparing' | 'retry' | 'blocked' | 'ready';
   processed: number;
   total: number;
   version?: string;
@@ -108,6 +108,9 @@ export function WechatArticle({ project, review, output, unsaved }: Props) {
     retry: false, refetchInterval: q => q.state.data?.state === 'ready' || q.state.error ? false : 12000,
   });
   if ((!data?.state || data.state === 'translating') && !open) return null;
+  if (data?.state === 'repairing' && !open) {
+    return <span className="wx-progress">Codex 6.3 Astra 补译润色中 · {data.total} 处</span>;
+  }
   return <span className="wx-entry">
     {data?.state === 'ready' ?
       <button type="button" className="wx-open" onClick={() => show(true)}>
