@@ -38,7 +38,8 @@ mdurl==0.1.2
 more-itertools==11.0.2
 openai==2.32.0
 packaging==26.1
-pillow==13.0.0
+pyvips==3.2.0
+pyvips-binary==8.18.8
 pluggy==1.6.0
 portalocker==3.2.0
 premailer==3.10.0

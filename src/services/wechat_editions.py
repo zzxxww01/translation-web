@@ -8,7 +8,6 @@ import time
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
-from PIL import Image
 
 from src.core.file_utils import read_json, write_json_atomic
 from src.core.project_export_service import ExportBlockedError
@@ -133,8 +132,7 @@ def prepare(root: Path, pm, pid, revision, load):
         names = [found[url] for url in urls]
         for tag, name in zip(tags, names):
             tag["src"] = PICTURE + name
-            with Image.open(pictures.asset(root, name)) as bitmap:
-                tag["width"], tag["height"] = str(bitmap.width), str(bitmap.height)
+            tag["width"], tag["height"] = pictures.size(pictures.asset(root, name))
         if not soup.get_text(strip=True) and not tags:
             raise ValueError("Empty edition")
         html = '<section style="' + STYLES["section"] + '">' + str(soup) + '</section>'

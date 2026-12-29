@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 from pathlib import Path
 import re
 import secrets
@@ -11,7 +10,7 @@ import threading
 import time
 from urllib.parse import unquote, urlsplit
 
-from PIL import Image, ImageOps
+import pyvips as vips
 
 from src.core.file_utils import atomic_write_with_retry, read_json, write_json_atomic, write_text_atomic
 from src.core.public_resources import fetch_public_bytes
@@ -47,79 +46,71 @@ def _source(pm, project, url):
     return path.read_bytes()
 
 
-def _gif(image, raw):
-    if image.format != "GIF":
-        raise ValueError("Animation cannot be preserved")
-    for n in range(500):
-        if image.width * image.height * (n + 1) > 320_000_000:
-            raise ValueError("Animation too large")
-        image.load()
-        try:
-            image.seek(n + 1)
-        except EOFError:
-            break
-    else:
-        raise ValueError("Animation too long")
-    if len(raw) <= MAX_GIF:
+def _gif(raw, image):
+    """Keep every delay, including long pauses in animated charts."""
+    pages = image.get_n_pages()
+    pixels = image.width * image.get_page_height() * pages
+    if pages > 500 or pixels > 320_000_000:
+        raise ValueError("Animation too large")
+    if raw.startswith(b"GIF") and len(raw) <= MAX_GIF:
+        vips.Image.gifload_buffer(raw, n=-1, fail_on="error", access="sequential").avg()
         return raw, "gif"
-    # Do not drop frames. Keep frame delays and pauses, limiting peak memory across workers.
-    count = n + 1
-    scale = min((MAX_GIF / len(raw)) ** .5, (45_000_000 / (image.width * image.height * count)) ** .5)
-    loop = {"loop": image.info["loop"]} if "loop" in image.info else {}
+    scale = min(1, (MAX_GIF / len(raw)) ** .5, (65_000_000 / pixels) ** .5)
     for attempt in range(3):
-        size = tuple(max(1, round(d * scale * .84 ** attempt)) for d in image.size)
-        frames, delays = [], []
-        for i in range(count):
-            image.seek(i)
-            delays.append(image.info.get("duration", 100))
-            rgba = image.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
-            rgb = Image.new("RGB", size, "white")
-            rgb.paste(rgba, mask=rgba.getchannel("A"))
-            frame = rgb.quantize(colors=192, method=Image.Quantize.FASTOCTREE)
-            frame.info.clear()
-            frames.append(frame)
-        out = io.BytesIO()
-        frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:],
-                       duration=delays, optimize=False, disposal=1, **loop)
-        if out.tell() <= MAX_GIF:
-            return out.getvalue(), "gif"
+        width = max(1, round(image.width * scale * .84 ** attempt))
+        frames = vips.Image.thumbnail_buffer(raw, width, option_string="n=-1", fail_on="error")
+        encoded = frames.gifsave_buffer(page_height=frames.get_page_height(), keep="none",
+                                        dither=0, effort=3, bitdepth=8)
+        if len(encoded) <= MAX_GIF:
+            check = vips.Image.gifload_buffer(encoded)
+            if (check.get_n_pages() != pages or check.get("delay") != image.get("delay")
+                    or check.get("loop") != image.get("loop")):
+                raise ValueError("Animation timing changed")
+            return encoded, "gif"
     raise ValueError("Animation still too large")
 
 
 def normalize(raw):
-    """Decode before accepting. Preserve graphs as PNG where possible and keep GIF motion."""
+    """Use only explicit raster decoders. Preserve transparency and sharp chart labels."""
     if not raw or len(raw) > MAX_INPUT:
         raise ValueError("Invalid size")
-    with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG", "WEBP", "GIF", "AVIF"]) as opened:
-        if opened.width * opened.height > 24_000_000:
-            raise ValueError("Oversized bitmap")
-        opened.verify()
-    with Image.open(io.BytesIO(raw)) as image:
-        if getattr(image, "is_animated", False):
-            with _animation_lock:
-                return _gif(image, raw)
-        image.load()
-        normalized = ImageOps.exif_transpose(image)
-        normalized.thumbnail((2560, 4096), Image.Resampling.LANCZOS)
-        alpha = "A" in normalized.getbands() or "transparency" in normalized.info
-        normalized = normalized.convert("RGBA" if alpha else "RGB")
-        normalized.info.clear()
-        out = io.BytesIO()
-        if image.format != "JPEG" or alpha:
-            normalized.save(out, format="PNG", compress_level=4)
-            if out.tell() <= MAX_STILL:
-                return out.getvalue(), "png"
-        if alpha:
-            white = Image.new("RGB", normalized.size, "white")
-            white.paste(normalized, mask=normalized.getchannel("A"))
-            normalized = white
-        for quality in (95, 90, 85, 80, 75):
-            out = io.BytesIO()
-            normalized.save(out, format="JPEG", quality=quality, subsampling=0)
-            if out.tell() <= MAX_STILL:
-                return out.getvalue(), "jpg"
-            normalized.thumbnail((int(normalized.width * .84) or 1, int(normalized.height * .84) or 1))
-        raise ValueError("Figure too large")
+    if raw.startswith(b"\xff\xd8\xff"):
+        loader = vips.Image.jpegload_buffer
+    elif raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        loader = vips.Image.pngload_buffer
+    elif raw.startswith((b"GIF87a", b"GIF89a")):
+        loader = vips.Image.gifload_buffer
+    elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        loader = vips.Image.webpload_buffer
+    elif raw[4:12] == b"ftypavif":
+        loader = vips.Image.heifload_buffer
+    else:
+        raise ValueError("Expected a raster figure")
+    image = loader(raw, fail_on="error", access="sequential")
+    if image.width * image.height > 24_000_000:
+        raise ValueError("Oversized bitmap")
+    if image.get_n_pages() > 1:
+        with _animation_lock:
+            return _gif(raw, image)
+    bitmap = image.autorot().thumbnail_image(2560, height=4096, size="down").copy_memory()
+    if not raw.startswith(b"\xff\xd8\xff"):
+        out = bitmap.pngsave_buffer(keep="none", compression=4)
+        if len(out) <= MAX_STILL:
+            return out, "png"
+    bitmap = bitmap.colourspace("srgb")
+    if bitmap.hasalpha():
+        bitmap = bitmap.flatten(background=[255, 255, 255])
+    for quality in (95, 90, 85, 80, 75):
+        out = bitmap.jpegsave_buffer(Q=quality, keep="none", subsample_mode="off")
+        if len(out) <= MAX_STILL:
+            return out, "jpg"
+        bitmap = bitmap.resize(.84)
+    raise ValueError("Figure too large")
+
+
+def size(path):
+    header = vips.Image.new_from_file(str(path))
+    return str(header.width), str(header.get_page_height())
 
 
 def asset(root: Path, name: str) -> Path:

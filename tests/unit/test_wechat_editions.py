@@ -1,9 +1,8 @@
-import io
 from types import SimpleNamespace as NS
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from PIL import Image, ImageSequence
+import pyvips as vips
 import pytest
 
 from src.api.routers import wechat_articles as wa
@@ -12,36 +11,30 @@ from src.services import semianalysis, wechat_editions as ed, wechat_images as w
 
 
 def raster(color="red"):
-    b = io.BytesIO()
-    Image.new("RGB", (30, 20), color).save(b, "PNG")
-    return b.getvalue()
+    image = vips.Image.black(30, 20) + ([255, 0, 0] if color == "red" else [0, 0, 255])
+    return image.cast("uchar").pngsave_buffer()
 
 
 def test_still_and_animation_validation(monkeypatch):
     assert wi.normalize(raster())[1] == "png"
-    with pytest.raises((OSError, ValueError)):
+    with pytest.raises(ValueError):
         wi.normalize(b"<html>sign in</html>")
-    b = io.BytesIO()
-    a = Image.new("RGB", (100, 100), "red")
-    a.save(b, "GIF", save_all=True, append_images=[Image.new("RGB", a.size, "blue")],
-           duration=[250, 80], loop=2)
-    raw = b.getvalue()
-    assert wi.normalize(raw) == (raw, "gif")
     assert wi.NAME.fullmatch("f" * 64 + ".gif")
     assert not wi.NAME.fullmatch("../" + "f" * 64 + ".gif")
     with pytest.raises(ValueError):
         wi._source(None, "demo", "file:///etc/passwd")
     with pytest.raises(ValueError):
         wi._source(None, "demo", "data:image/svg+xml;base64,QQ==")
-    # Force the compression path with noisy frames.
-    block = io.BytesIO()
-    noisy = [Image.effect_noise((120, 120), 40).convert("RGB") for _ in range(3)]
-    noisy[0].save(block, "GIF", save_all=True, append_images=noisy[1:], duration=[250, 90, 190], loop=0)
-    monkeypatch.setattr(wi, "MAX_GIF", len(block.getvalue()) * .7)
-    data, kind = wi.normalize(block.getvalue())
-    with Image.open(io.BytesIO(data)) as image:
-        assert kind == "gif" and image.info["loop"] == 0
-        assert [f.info["duration"] for f in ImageSequence.Iterator(image)] == [250, 90, 190]
+    noisy = vips.Image.gaussnoise(120, 360, mean=127, sigma=40).cast("uchar").copy()
+    noisy.set_type(vips.GValue.array_int_type, "delay", [250, 90, 190])
+    noisy.set_type(vips.GValue.gint_type, "loop", 0)
+    raw = noisy.gifsave_buffer(page_height=120)
+    assert wi.normalize(raw) == (raw, "gif")
+    monkeypatch.setattr(wi, "MAX_GIF", int(len(raw) * .7))
+    data, kind = wi.normalize(raw)
+    image = vips.Image.gifload_buffer(data)
+    assert kind == "gif" and image.get("loop") == 0
+    assert image.get("delay") == [250, 90, 190]
 
 
 def test_incomplete_figures_resume_without_redownloading_or_issuing_tokens(tmp_path, monkeypatch):
@@ -50,7 +43,7 @@ def test_incomplete_figures_resume_without_redownloading_or_issuing_tokens(tmp_p
         requests.append(url)
         if url.endswith("bad") and requests.count(url) == 1:
             raise TimeoutError()
-        return raster("blue" if url.endswith("bad") else "green"), {}
+        return raster("blue" if url.endswith("bad") else "red"), {}
     monkeypatch.setattr(wi, "fetch_public_bytes", fetch)
     source = "# 稿件\n\n## 小节\n\n![](https://ex.com/ok) ![](https://ex.com/bad) ![](https://ex.com/ok)"
     ed.prepare(tmp_path, None, "p", "a", lambda: source)
