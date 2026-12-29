@@ -250,7 +250,12 @@ class WechatFormatter:
             # 块级公式两侧留空行，确保 markdown-it 把它当成独立段落而不是并进上一段
             return f"\n\n{token}\n\n" if kind == "block" else token
 
-        return self._MATH_PATTERN.sub(_stash, markdown), formulas
+        # Substack 签名 /$s_!...! 不是公式。不能让开闭定界符跨过图片或链接地址，
+        # 否则一个匹配就会把整段图文塞进 data-latex 或 src 属性。
+        chunks = re.split(r"""(https?://[^\s<>"')]+)""", markdown, flags=re.I)
+        for index in range(0, len(chunks), 2):
+            chunks[index] = self._MATH_PATTERN.sub(_stash, chunks[index])
+        return "".join(chunks), formulas
 
     @staticmethod
     def _strip_math_delimiters(raw: str) -> str:

@@ -180,3 +180,15 @@ def test_backend_sanitizer_strips_svg_but_keeps_formula_nodes():
     # 而公式以 data-latex 节点的形式活着，等前端渲染
     assert "data-latex" in html
     assert result["formula_count"] == 1
+
+
+def test_substack_image_signatures_are_not_formulas():
+    from bs4 import BeautifulSoup
+
+    urls = [f"https://substackcdn.com/image/fetch/$s_!a{i}_b!,w_1456/image.png" for i in range(4)]
+    source = "\n\n".join(f"[![图]({u})]({u})" for u in urls) + "\n\n公式 $x_i^2$。"
+    result = WechatFormatter().format(source, upload_images=False)
+    soup = BeautifulSoup(result['html'], "html.parser")
+    assert [tag["src"] for tag in soup.find_all("img")] == urls
+    assert [tag["href"] for tag in soup.find_all("a")] == urls
+    assert result["formula_count"] == 1

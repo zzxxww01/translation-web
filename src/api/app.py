@@ -54,6 +54,7 @@ from .routers import (
     tools,
     translate,
     wechat_format,
+    wechat_articles,
     workbench,
 )
 
@@ -73,6 +74,7 @@ async def lifespan(_app: FastAPI):
         # Muse 交给 Claude / Codex / agy 翻的文章：翻完自动导回成译本（重启后接着看没导完的）
         agent_task = asyncio.create_task(automation.agent_translate_loop())
         leaf_tasks.append(asyncio.create_task(publications.loop()))
+        leaf_tasks.append(asyncio.create_task(wechat_articles.loop()))
     yield
     for task in (agent_task, *leaf_tasks):
         if task:
@@ -126,6 +128,7 @@ app.include_router(tasks.router, prefix="/api", tags=["tasks"])
 app.include_router(consistency.router, prefix="/api", tags=["consistency"])
 app.include_router(segmentation.router, prefix="/api", tags=["segmentation"])
 app.include_router(wechat_format.router, prefix="/api", tags=["wechat"])
+app.include_router(wechat_articles.router, tags=["wechat"])
 app.include_router(substack.router, prefix="/api", tags=["substack"])
 app.include_router(workbench.router, prefix="/api", tags=["workbench"])
 # Muse 自动化：不在 /api 下，nginx 不转发，只给本机 CLI 用

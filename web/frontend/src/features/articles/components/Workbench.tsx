@@ -1,4 +1,5 @@
 import { TermCheck } from '@/features/glossary/TermCheck';
+import { WechatArticle } from '@/features/wechat/WechatArticle';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -669,7 +670,9 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
           exportNotice={exportNotice} sent={data.sent ?? null} onSetSent={sent => void setSent(sent)} sentBusy={sentBusy}
           onImmersive={enterImmersive} legacyHref={`/document/${project.id}`} originalUrl={project.original_url} />
       )}
-      {!immersive && <div className="mx-4 mt-1 flex shrink-0 justify-end">
+      {!immersive && <div className="mx-4 mt-1 flex shrink-0 flex-wrap justify-end gap-2">
+        {!data.sent && <WechatArticle key={'wx-' + primary.id} project={primary.id}
+          unsaved={() => saving || unsavedEdits.any()} />}
         <TermCheck key={primary.id} project={primary.id} sent={!!data.sent}
           rows={rows.map((r, i) => ({
             key: r.key, source: r.source, label: '第 ' + (i + 1) + ' 段',
