@@ -1469,6 +1469,7 @@ class SlackInbox:
                 "mimetype": f.get("mimetype") or "application/octet-stream",
                 "name": f.get("name") or f.get("title") or fid,
                 "version": str(f.get("updated") or ""),
+                "size": str(f.get("size") or ""),
             }
         return fid
 
@@ -1598,7 +1599,8 @@ class SlackInbox:
         if data_path.is_file() and meta_path.is_file():
             try:
                 cached = json.loads(meta_path.read_text(encoding="utf-8"))
-                if (data_path.stat().st_size and
+                size_ok = not meta or not meta.get("size") or not cached.get("size") or cached.get("size")==meta["size"]
+                if (size_ok and data_path.stat().st_size and
                         (not meta or not meta.get("version") or cached.get("version") == meta["version"]
                          or ("version" not in cached and meta["version"].isdigit()
                              and int(meta["version"]) <= data_path.stat().st_mtime))):
@@ -1616,7 +1618,8 @@ class SlackInbox:
         os.replace(tmp, data_path)
         mimetype = meta["mimetype"] or content_type
         meta_path.write_text(json.dumps({"mimetype": mimetype, "name": meta["name"],
-                                         "version": meta.get("version", "")}, ensure_ascii=False), encoding="utf-8")
+                                         "version": meta.get("version", ""), "size": meta.get("size", "")},
+                                        ensure_ascii=False), encoding="utf-8")
         return data_path, mimetype, meta["name"]
 
     # -- 导出

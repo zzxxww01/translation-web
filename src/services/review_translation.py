@@ -92,7 +92,8 @@ def _prompt(source: str, draft: str, step: int, glossary: str, previous: str) ->
 _URL = re.compile(r"https?://[^\s<>，。；！？、（）]+", re.I)
 _FIGURE = re.compile(
     r"([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
-    r"(thousand\b|million\b|billion\b|trillion\b|(?-i:[KMBT])(?![A-Za-z0-9/])|万亿|亿|万|%|％)?", re.I
+    r"(thousand\b|million\b|billion\b|trillion\b|"
+    r"(?-i:[KMBT])(?=[ \t-]+(?:param(?:eter)?s?|active|activated)\b)|万亿|亿|万|%|％)?", re.I
 )
 
 

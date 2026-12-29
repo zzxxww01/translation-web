@@ -454,7 +454,63 @@ def test_only_unambiguous_source_corrections_change_draft(env):
     assert env.scan() == [v]
     env.put(msg(2, "Correction: 20% should read 22%."))
     (latest,) = env.scan()
-    assert env.desk.rows[latest["id"]]["source"] == POST+" Results grew by 22% in 2025."
+    assert env.desk.rows[latest["id"]]["source"] == POST + " Results grew by 22% in 2025."
     env.db.mark_deleted(C, [ts(2)])
     (original,) = env.scan()
     assert env.desk.rows[original["id"]]["source"].endswith("20% in 2025.")
+
+
+def test_legacy_header_rebinds_edited_copy_and_image_then_rechecks_manual_body(env):
+    s = env
+    s.put(msg(0, POST))
+    (r,) = s.scan()
+    original = POST + " Customers committed to buy 900 chips. Source: https://example.org/blog"
+    s.desk._save(
+        s.desk.rows[r["id"]],
+        body="手改稿，客户承诺购买 900 颗芯片。",
+        source=original,
+        manual=True,
+        state="check",
+        extract=True,
+        proofSkip=True,
+        social=dict(parts=[ts(0)], material="old"),
+    )
+    s.desk.automatic_proof = True
+    image = dict(id="F12345678", mimetype="image/png")
+    updated = POST + " Customers expressed interest. Source: https://example.org/blog"
+    s.put(
+        msg(0, "Professional post and victory lap"),
+        msg(
+            1,
+            updated + "\n\n@Alex's Computer (https://www.perplexity.ai/computer/123)",
+            edited=dict(ts=ts(7)),
+            files=[image],
+        ),
+    )
+    (r,) = s.scan()
+    row = s.desk.rows[r["id"]]
+    assert row["source"] == updated and not row["extract"]
+    assert row["body"].startswith("手改稿") and row["proof"]["status"] == "pending"
+    assert row["social"]["parts"] == [ts(1)] and row["social"]["imageIds"] == ["F12345678"]
+    s.put(msg(2, "Looks good!", user="OPS"))
+    assert s.scan() == [r]
+    s.put(msg(1, updated.replace("interest", "strong interest"), edited=dict(ts=ts(10)), files=[image]))
+    (changed,) = s.scan()
+    assert "strong interest" in s.desk.rows[changed["id"]]["source"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Please reply to https://x.com/example/status/123?src=share with ",
+        "https://x.com/example/status/123?src=share\nQT RT: ",
+    ],
+)
+def test_reply_target_is_available_separately_without_the_internal_instruction(env, line):
+    from src.services.review_materials import materials
+
+    env.put(msg(0, line + POST))
+    (v,) = env.scan()
+    row = env.desk.rows[v["id"]]
+    assert row["source"] == POST
+    assert materials(row, env.db.thread(C, ts(0)))["quote"] == "https://x.com/example/status/123"

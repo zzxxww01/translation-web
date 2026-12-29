@@ -31,6 +31,9 @@ def materials(row, messages):
             line = "".join(s.get("url") or s.get("text", "") for s in segments) or text
             if not quote and (match := _QUOTE.search(line)):
                 quote = match.group(1)
+            if not quote:
+                from src.services.social_changes import quoted
+                quote = quoted(line)[0] or quoted(text)[0]
         for file in msg.get("files") or []:
             fid = file.get("id") or ""
             mime = file.get("mimetype") or ""

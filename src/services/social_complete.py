@@ -57,7 +57,8 @@ def body(raw, owner, focus):
         if not user or user == owner or m.get("bot_id"):
             continue
         text = (m.get("text") or "").strip()
-        label = LABEL.match(text)
+        target, text = delta.quoted(text)
+        label = LABEL.match(text) or bool(target)
         line = gate.plain(LABEL.sub("", text))
         if not line:
             continue
@@ -159,7 +160,8 @@ def assemble(raw, owner, prior, *, since, referral=False):
         and re.search(r"<@" + re.escape(owner) + r"(?:\|[^>]+)?>", m.get("text") or "")
     ]
     direct = bool(tags)
-    if len(raw) == 1 and delta.internal(raw[0].get("text") or "") and not LABEL.match(raw[0].get("text") or ""):
+    if (len(raw) == 1 and delta.internal(raw[0].get("text") or "")
+            and not LABEL.match(raw[0].get("text") or "") and not delta.quoted(raw[0].get("text") or "")[0]):
         return dict(state="noise")
     if referral and not (direct and any(gate.PUBLISH.search(m.get("text") or "") for m in tags)):
         return dict(state="noise")
@@ -167,13 +169,20 @@ def assemble(raw, owner, prior, *, since, referral=False):
     saved = bool(
         prior.get("body") and prior.get("source") and (not old.get("completeOnly") or old.get("savedSource"))
     )
+    bound = old.get("boundToReplies", False)
     if saved:
         parts = old.get("parts") or [t]
         if not set(parts) <= messages.keys():
             return dict(state="gap")
         snippets = [messages[u] for u in parts]
         card = old.get("card")
-        if old.get("savedSource") and any(
+        matches = (delta.linked_parts(raw, prior["source"], owner)
+                   if not card and parts == [t] and not old.get("mediaStamp") else [])
+        if matches:
+            bound = True
+            snippets = matches
+            parts = [m["ts"] for m in matches]
+        elif old.get("savedSource") and not bound and any(
             old["fragments"].get(m["ts"]) != fragment(m, card) for m in snippets
         ):
             saved = False
@@ -248,6 +257,8 @@ def assemble(raw, owner, prior, *, since, referral=False):
         result["card"] = card
     if saved:
         result["curatedThrough"] = old.get("curatedThrough") or max(float(m["ts"]) for m in raw)
+        if bound:
+            result["boundToReplies"] = True
     if len(videos) == 1:
         result["asset"] = videos[0]
     elif saved and old.get("asset"):
@@ -280,8 +291,12 @@ def source(inbox, c, raw, item):
         )
         if not item.get("card"):
             from src.services.proof_guard import urls
+            target_id,line = delta.quoted(delta.without_attribution(line))
             for target in urls(m.get("text") or ""):
-                if target not in urls(line):
+                if target_id and target.startswith(target_id):
+                    continue
+                if target not in urls(line) and not (
+                        "perplexity.ai/" in target and "Computer" in (m.get("text") or "")):
                     line += " " + target
         lines.append(LABEL.sub("", line).strip())
     if len(lines) != len(item["parts"]) or not all(lines):

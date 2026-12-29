@@ -238,3 +238,59 @@ def attachments(raw, snippets, owner):
 
 def missing(f):
     return f.get("file_access") in ("check_file_info", "file_not_found") or f.get("mode") == "tombstone"
+
+
+def linked_parts(raw, source, owner):
+    """Bind a legacy header to replies with distinct, substantial verbatim passages from its saved copy."""
+
+    def phrases(text):
+        tokens = re.findall(r"[\w%$]+", text.casefold())
+        return {tuple(tokens[i : i + 5]) for i in range(len(tokens) - 4)}
+
+    wanted = phrases(source)
+    if len(wanted) < 4 or len(phrases(raw[0].get("text") or "") & wanted) >= 3:
+        return []
+    matched, covered = [], set()
+    author = raw[0].get("user")
+    for m in raw[1:]:
+        if not m.get("user") or m["user"] == owner:
+            continue
+        if m["user"] != author and not raw[0].get("bot_id"):
+            continue
+        text = m.get("text") or ""
+        if _EXCLUDE.search(text) or internal(text):
+            continue
+        windows = phrases(text)
+        common = windows & wanted
+        if len(common - covered) >= 4 and len(common) >= 0.40 * min(len(windows), len(wanted)):
+            matched.append(m)
+            covered.update(common)
+    return matched if len(covered) >= 0.45 * len(wanted) else []
+
+
+def without_attribution(text):
+    return re.sub(
+        r"(?im)(?:^|\n)[ \t]*(?:sent by\s+)?@?[\w .-]{1,52}['’]s\s+Computer\s*"
+        r"\(https://(?:www\.)?perplexity\.ai/[^\s)]+\)\s*$",
+        "",
+        text,
+    ).rstrip()
+
+
+_TARGET = r"<?(https://(?:www\.)?(?:x|twitter)\.com/[a-zA-Z0-9_]{1,15}/status/\d+)(?:[/?#|][^\s<>]*)?>?"
+_QUOTED = re.compile(
+    r"^\s*(?:(?:(?:<@[\w]+>|@[\w.-]+|please|pls|can (?:you|u)|could you)[ ,\t]+)*"
+    r"(?:reply to|qt|qrt|quote tweet)(?: this)?\s+(?:x\.com/[^\s]+\s+\()?"
+    + _TARGET
+    + r"\)?\s+with\s*[:：]?\s+|(?:x\.com/[^\s]+\s+\()?"
+    + _TARGET
+    + r"\)?\s+(?:qt rt|qrt|qt|reply)\s*[:：]\s*)(.+)$",
+    re.I | re.S,
+)
+
+
+def quoted(text):
+    """Keep an explicit quote/reply destination separate from the text to translate."""
+    if match := _QUOTED.match(text):
+        return (match[1] or match[2]), match[3].strip()
+    return "", text

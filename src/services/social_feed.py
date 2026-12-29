@@ -298,9 +298,17 @@ def _admit(desk, allowed, c, t, info, folder, doc):
     if not raw or raw[0]["ts"] != t:
         return
     curated = old.get("curatedSource") or old.get("source") if info.get("savedSource") else ""
+    relink = info.get("boundToReplies") and (old.get("extract") or (prior.get("boundToReplies") and changed))
+    if relink:
+        source = social_complete.source(desk.inbox, c, raw, info)
+        if not source:
+            return
+        curated = source
+        reuse = True
     if info.get("completeOnly") and not reuse:
         if curated:
             from src.services.social_changes import apply
+
             source = apply(curated, info.get("amendments", {}))
         else:
             source = social_complete.source(desk.inbox, c, raw, info)
@@ -347,15 +355,35 @@ def _admit(desk, allowed, c, t, info, folder, doc):
                 fields.update(proofSkip=True)
             if info.get("completeOnly") and not prior.get("mediaStamp") and old.get("body"):
                 from src.services.review_proof import _restore_links
+
                 fixed = _restore_links(old["source"], old["body"])
-                legacy = (old.get("warnings") or [""])[0].startswith("原讨论要求暂停或取消，请核对后在旧工作台")
-                if (old["state"] != "done" and not old.get("revision") and not old.get("suggestion")
-                        and (legacy or fixed != old["body"] or proof_state.status(old) == "error")):
+                legacy = (old.get("warnings") or [""])[0].startswith(
+                    "原讨论要求暂停或取消，请核对后在旧工作台"
+                )
+                if (
+                    old["state"] != "done"
+                    and not old.get("revision")
+                    and not old.get("suggestion")
+                    and (legacy or fixed != old["body"] or proof_state.status(old) == "error")
+                ):
                     # Let the normal two-pass editor repair and verify, including an undoable hand edit.
                     fields.update(proof_state.RESET)
                     fields.update(reason=why)
                     if legacy:
                         fields.update(warnings=[])
+            if relink and old.get("body") and not old.get("revision"):
+                fields.update(proof_state.RESET)
+                fields.update(
+                    source=source,
+                    extract=False,
+                    changed_parts=changed,
+                    reason="已重新关联 Slack 最新正文",
+                    progress="重新校对终稿",
+                    warnings=[],
+                    source_warnings=[],
+                )
+                if old.get("state") == "done":
+                    renewed = True
             if old["state"] == "done" and renewed:
                 fields["previousCopy"] = {k: old[k] for k in ("copied_at", "body", "title", "source")}
                 fields.update(state="ready", copied_at=None, reason=why)
