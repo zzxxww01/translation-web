@@ -296,6 +296,8 @@ def split_like(zh: str, sources: Sequence[str]) -> Optional[List[str]]:
         return [zh]
     # Numeric comparisons (e.g. "< 2 nm") aren't HTML tags.
     unprotected = re.sub(r"[<>](?=\s*\d)", "", _PROTECTED.sub("", zh))
+    # P&R, M&A and similar abbreviations. Keep the guard for entities such as &GT;.
+    unprotected = re.sub(r"(?<=[A-Z])&(?=[A-Z])(?![A-Za-z0-9]+;)", "", unprotected)
     if _MARKDOWN.search(unprotected) or "\n" in zh or "\r" in zh:
         return None
     units = _units(zh, _ZH_SENTENCE)
@@ -390,9 +392,15 @@ def align_claude_translation(en_markdown: str, zh_markdown: str, targets: Sequen
             continue
         lines = [line for line in zh_text.split("\n") if line.strip()]
         sources = [targets[m].source for m in members]
+        # A numbered paragraph remains body text in HTML, but parse_blocks strips the
+        # number and treats it as a list item. Compare like with like before splitting.
+        numbered = (en_blocks[block_index].kind == "li" and _NUMBERED.match(sources[0])
+                    and all(targets[m].kind == "p" for m in members))
+        if numbered:
+            sources[0] = _NUMBERED.sub("", sources[0], count=1)
         # 单调匹配也可能把重复词的无关段落对到同一块；只有原文确实拼回整段时才分句。
         is_split_paragraph = (
-            en_blocks[block_index].kind in {"p", "quote"}
+            (en_blocks[block_index].kind in {"p", "quote"} or numbered)
             and all(targets[m].kind in {"p", "blockquote", "quote"} for m in members)
             and " ".join(plain_markdown(" ".join(sources)).split()) == " ".join(plain_markdown(en_blocks[block_index].text).split())
         )

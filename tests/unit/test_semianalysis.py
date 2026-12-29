@@ -44,6 +44,7 @@ def test_only_committed_review_copy_is_exposed(queue):
     text = "# 中文标题\n\n## 小节\n\n数字 12 [链接](https://example.com)"
     queue.finish("a", text, "p--codex", 3)
     ready, = queue.present([])
+    assert ready["title"] == "中文标题"
     output, = ready["production"]
     assert output["state"] == "ready"
     assert queue.result(key, output["key"])["text"] == text

@@ -153,7 +153,11 @@ class Queue:
         path = self._file(slug, revision)
         path.parent.mkdir(exist_ok=True, parents=True)
         write_text_atomic(path, text)
-        return self.update(slug, state="ready", revision=revision, variant=variant, paragraphs=paragraphs)
+        # Replace the provisional archive digest with the title of the polished copy.
+        heading = text.lstrip("\ufeff \n").splitlines()[0]
+        title = heading[2:].strip() if heading.startswith("# ") else ""
+        return self.update(slug, state="ready", revision=revision, variant=variant, paragraphs=paragraphs,
+                           **({"title": title} if title else {}))
 
     def result(self, key, revision):
         slug, item = self._find(key)
