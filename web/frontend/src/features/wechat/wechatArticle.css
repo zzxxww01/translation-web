@@ -1,0 +1,46 @@
+.wx-entry { display: inline-flex; align-items: center; max-width: 100%; }
+.wx-entry button.wx-open, .review-desk .wk-output .wx-entry button.wx-open {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 34px; padding: 6px 12px; border-radius: 7px;
+  font-size: 14px; font-weight: 600; line-height: 1.5; color: #fff; background: #17624d;
+  cursor: pointer; transition: background .15s ease;
+}
+.wx-entry button.wx-open:hover, .review-desk .wk-output .wx-entry button.wx-open:hover,
+.wx-reader footer button:hover { background: #0e4e3c; }
+.wx-open span { border-left: 1px solid #ffffff61; margin-left: 3px; padding-left: 9px; font-size: 12px; font-weight: 450; }
+.wx-progress { font-size: 13px; color: #61716c; }
+.wx-reader {
+  position: fixed; inset: 0; width: min(780px, calc(100vw - 44px)); max-width: none; height: min(92dvh, 1140px);
+  max-height: none; margin: auto; padding: 0; border: 1px solid #e5ebe8; color: #202d28;
+  border-radius: 15px; overflow: hidden; background: #fff; box-shadow: 0 24px 95px #1a292939;
+}
+.wx-reader[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.wx-reader::backdrop { background: #16262062; }
+.wx-reader header, .wx-reader header > div, .wx-reader footer, .wx-reader button {
+  display: flex; align-items: center; gap: 9px;
+}
+.wx-reader header { border-bottom: 1px solid #e2eae5; padding: 12px 18px; }
+.wx-reader header > div { font-size: 17px; color: #165d49; }
+.wx-reader header small, .wx-reader footer span { font-size: 13px; color: #576b63; line-height: 1.5; }
+.wx-reader button { justify-content: center; cursor: pointer; min-height: 38px; }
+.wx-reader button:disabled { cursor: wait; opacity: .55; }
+.wx-reader .wx-x { width: 38px; margin-left: auto; border-radius: 50%; }
+.wx-reader .wx-x:hover { background: #eef5f2; }
+.wx-reader iframe { width: 100%; height: 100%; border: none; }
+.wx-reader footer { justify-content: space-between; border-top: 1px solid #e2eae5; padding: 14px 18px; }
+.wx-reader footer button {
+  background: #17624d; color: #fff; padding: 10px 18px; font-size: 15px; border-radius: 8px; font-weight: 600; flex-shrink: 0;
+}
+.wx-empty { display: grid; place-content: center; font-size: 15px; color: #505c57; }
+@media (max-width: 620px) {
+  .wx-reader { width: 100%; height: 100dvh; border-radius: 0; border: 0; }
+  .wx-reader header { padding: 8px 12px; }
+  .wx-reader header > div { font-size: 15px; gap: 6px; }
+  .wx-reader header small { font-size: 12px; }
+  .wx-reader footer { padding: 10px 12px max(12px, env(safe-area-inset-bottom)); flex-direction: column; gap: 6px; }
+  .wx-reader footer span { font-size: 12px; }
+  .wx-reader footer button { width: 100%; }
+  .wx-entry button.wx-open { font-size: 12px; padding-inline: 8px; }
+  .wx-entry .wx-open span { display: none; }
+  .review-desk .wx-entry .wx-open span { display: inline; }
+}

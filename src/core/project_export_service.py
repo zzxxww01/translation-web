@@ -276,7 +276,8 @@ class ProjectExportService:
                     return None
         return None
 
-    def export_markdown(self, project_id: str, include_source: bool = False, *, allow_qa_override: bool = False) -> str:
+    def export_markdown(self, project_id: str, include_source: bool = False, *, allow_qa_override: bool = False,
+                        preview_only: bool = False) -> str:
         meta = self._get_project(project_id)
         sections = self._get_sections(project_id)
         lines = [f"# {self.preferred_export_title(meta)}", ""]
@@ -314,7 +315,8 @@ class ProjectExportService:
                 len(fallback_block_ids),
             )
         payload["qa_override_requested"] = bool(allow_qa_override)
-        self.write_export_lint_artifact(project_id, payload)
+        if not preview_only:
+            self.write_export_lint_artifact(project_id, payload)
 
         # A-5：确定性 QA 的 critical 问题阻断导出（lint 工件已写盘供排查）。
         critical_qa = [
@@ -323,6 +325,10 @@ class ProjectExportService:
             if issue.get("severity") == "error"
             and str(issue.get("type", "")).startswith("qa_")
         ]
+        if preview_only:
+            if critical_qa:
+                raise ExportBlockedError("校验未通过，请在文章项目中核对")
+            return content
         export_name = self.build_export_filename(meta, format="zh")
         if critical_qa and not allow_qa_override:
             # 先落盘再抛：翻译已经花掉全部成本，一条 QA 命中不该等于零产出。

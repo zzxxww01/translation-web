@@ -4,6 +4,7 @@ import { ArrowUpRight, Check, Copy, Download } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiClient } from '@/shared/api/client';
 import { copyFullText, markdownToHtml } from '@/features/articles/lib/exporting';
+import { WechatArticle } from '@/features/wechat/WechatArticle';
 import { CopyFailure, writeValidated, type Output } from './api';
 
 type TextResult = { text: string; version: string };
@@ -55,8 +56,10 @@ export function Prepared({ id, output }: { id: string; output: Output }) {
   return (
     <div className="wk-output" data-status={output.state}>
       <div>
+        {ready && project && kind === 'article' &&
+          <WechatArticle project={project} review={id} output={output.key} />}
         {ready ? <button aria-expanded={open} onClick={() => { toggle(!open); report(''); }}>
-          <Check />{open ? '收起终稿' : message}
+          <Check />{open ? '收起终稿' : kind === 'article' ? '查看译文' : message}
         </button> : <span>{kind === 'reply' && output.state === 'pending' ? '正在拟回复' : message}</span>}
         {kind !== 'reply' && <small title={output.label}>{output.label}</small>}
         {projectPath && <Link to={projectPath}>{ready ? '查看项目' : '查看进度'}<ArrowUpRight /></Link>}
