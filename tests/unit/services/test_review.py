@@ -584,7 +584,10 @@ def test_longform_auto_terms_resume_and_no_restart_when_done(feed, monkeypatch):
     o, put, _, _ = feed
     put(1, "Please translate this article <https://sample.substack.com/p/test>")
     pm = Mock()
-    pm.get_translation_summary.return_value = SimpleNamespace(translated_paragraphs=0, total_paragraphs=2)
+    pm.get_translation_summary.return_value = SimpleNamespace(translated_paragraphs=0, total_paragraphs=2, status="created")
+    pm.get.return_value = SimpleNamespace(variant_of=None)
+    verify = Mock(return_value="complete")
+    monkeypatch.setattr(producers.longform_repair, "advance", verify)
     monkeypatch.setattr(producers, "get_project_manager", lambda: pm)
     monkeypatch.setattr(producers, "get_batch_service", lambda: object())
     monkeypatch.setattr(producers, "get_substack_client", lambda: object())
@@ -596,8 +599,11 @@ def test_longform_auto_terms_resume_and_no_restart_when_done(feed, monkeypatch):
     start.assert_awaited_once()
     options = start.await_args.args[2]
     assert options.auto_accept_terms and options.method == "four-step" and options.retranslate_scope == "resume"
+    verify.assert_not_called()
     pm.get_translation_summary.return_value.translated_paragraphs = 2
     asyncio.run(prep.prepare(o.new(), o.allowed, producers.process))
+    verify.assert_called_once()
+    assert verify.call_args.args[:3] == (pm, "book", "book")
     assert prep.present(o.desk, o.allowed)[0]["production"][0]["state"] == "ready"
     start.assert_awaited_once()
 
