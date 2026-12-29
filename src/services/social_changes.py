@@ -270,7 +270,7 @@ def linked_parts(raw, source, owner):
 
 def without_attribution(text):
     return re.sub(
-        r"(?im)(?:^|\n)[ \t]*(?:sent by\s+)?@?[\w .-]{1,52}['’]s\s+Computer\s*"
+        r"(?im)(?:^|\n)[ \t]*(?:sent by\s+)?@?[\w .()（）-]{1,80}['’]s\s+Computer\s*"
         r"\(https://(?:www\.)?perplexity\.ai/[^\s)]+\)\s*$",
         "",
         text,
