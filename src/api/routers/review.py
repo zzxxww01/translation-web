@@ -170,6 +170,33 @@ async def save_report(change: MonthlySave, response: Response):
     return item
 
 
+class MonthlyBook(BaseModel):
+    period: str = Field(pattern=r"^\d{4}-(?:0[1-9]|1[0-2])$")
+    version: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=170)
+    payload: str = Field(min_length=1, max_length=2666672)
+
+
+@router.post("/monthly/import")
+async def import_report(data: MonthlyBook, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if not _connected():
+        raise HTTPException(404, "请先连接 Slack")
+    try:
+        desk, allowed = await asyncio.to_thread(_current)
+        item = await asyncio.to_thread(
+            monthly_agent.import_book, desk, allowed, data.period, data.version, data.name, data.payload
+        )
+    except KeyError as exc:
+        raise HTTPException(404, "当前账号没有可见的月报") from exc
+    except monthly_agent.Stale as exc:
+        raise HTTPException(409, "数据已更新，请刷新月报再导入") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "请核对平台名、月份和列名，使用本月或上月的 CSV 或 XLSX 明细") from exc
+    _monthly_wake.set()
+    return item
+
+
 @router.post("/monthly/preview")
 async def preview_report(data: MonthlyInput, response: Response):
     response.headers["Cache-Control"] = "no-store"

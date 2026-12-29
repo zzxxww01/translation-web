@@ -17,6 +17,7 @@ export function groupOf(t: Task): Group {
   if (t.state === 'ignored') return 'ignored';
   if (t.blocked) return 'paused';
   if (t.state === 'done') return 'done';
+  if (t.completeOnly && t.missingFiles) return 'paused';
   if (t.state === 'working' || t.revising || t.proof?.status === 'pending') return 'working';
   if (t.failed || !t.chars || t.revisionError || t.proof?.status === 'error') return 'retry';
   if (t.hasRevision || t.hasSuggestion) return 'compare';
@@ -217,6 +218,7 @@ export function promptFor(t: Task) {
         ? '正在按你的要求改稿，完成后请对比两个版本。'
         : t.progress || t.reason || '翻译完成后会自动进入待办。';
     case 'paused':
+      if (t.completeOnly && t.missingFiles) return '等待 Slack 补齐 ' + t.missingFiles + ' 个附件，补齐后自动更新。';
       return t.reason || t.warnings?.[0] || '暂不复制，请等待原讨论确认。';
     case 'done':
       return '已确认并复制。需要时可以再次复制或重新审核。';

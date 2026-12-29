@@ -22,6 +22,12 @@ const make = (id: string, props: Partial<ReviewSummary> = {}): ReviewSummary => 
 });
 
 describe('task agenda', () => {
+  it('keeps incomplete media out of ready-to-copy results', () => {
+    const item = make('missing', { state: 'ready', completeOnly: true, missingFiles: 2 });
+    expect(groupOf(item)).toEqual('paused');
+    expect(promptFor(item)).toContain('补齐 2 个附件');
+    expect(actionable(item)).toBe(false);
+  });
   it('uses current editorial priority in each lane, including automatic review progression', () => {
     const r = { state: 'ready', selection: '已放行' } as const;
     const ranked = orderedTasks([

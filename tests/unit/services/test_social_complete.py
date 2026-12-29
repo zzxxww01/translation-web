@@ -280,3 +280,181 @@ def test_ignore_restore_and_copy_do_not_call_the_translator_again(env):
     assert change("copy")["state"] == "done"
     s.put(msg(2, "@ team, one more thing", user="OPS"))
     assert s.scan()[0]["state"] == "done" and not s.desk.pending(s.allowed)
+
+
+def test_instruction_is_a_reply_not_a_post_even_when_long_and_tagged(env):
+    from src.services.review_followups import _classify
+
+    chat = msg(
+        0,
+        f"yo wassup <@{ME}>, can u please make sure all the posts in <#{C}> are out on social "
+        "platforms, if i missed tagging you somewhere please translate them and let me know how I can help",
+    )
+    env.put(chat, c=REF)
+    assert not env.scan()
+    assert _classify(chat, REF, env.inbox.auth(), {})[0] == "channel"
+
+
+def test_pending_url_and_handle_correction_change_the_copy_but_not_chat(env):
+    s = env
+    s.put(
+        msg(0, "Launch results <!subteam^S123>"),
+        msg(1, POST + " Thanks @Acme. Full chart below."),
+        msg(2, "we are ingesting the curve rn, will post the link"),
+    )
+    assert not s.scan()
+    s.put(msg(3, "<https://example.org/results?x=1&y=2|chart>"))
+    (r,) = s.scan()
+    src = s.desk.rows[r["id"]]["source"]
+    assert "https://example.org/results?x=1&y=2" in src and "ingesting" not in src
+    s.put(msg(4, "Hey <@U88888888>, Acme’s official X handle is @Acme__AI. can you pls update the tag?"))
+    (r2,) = s.scan()
+    assert r2["version"] != r["version"] and "@Acme__AI" in s.desk.rows[r["id"]]["source"]
+    s.put(
+        msg(5, "Updated!", user="OPS"),
+        msg(6, "post is live on socials <https://x.com/company/status/900>", user="OPS"),
+    )
+    assert s.scan() == [r2]
+    s.put(msg(3, "<https://example.org/corrected>"))
+    (again,) = s.scan()
+    src = s.desk.rows[r["id"]]["source"]
+    assert "corrected" in src and "results?" not in src
+    s.db.mark_deleted(C, [ts(3)])
+    assert not s.scan()
+
+
+def test_explicit_late_link_replaces_original_and_reopens_copy(env):
+    s = env
+    s.put(msg(0, POST + " https://example.org/old"))
+    (r,) = s.scan()
+    old = s.desk.rows[r["id"]]
+    s.desk._save(old, state="done", body="旧稿", copied_at=BASE + 5)
+    s.put(msg(6, "Updated link: <https://example.org/new>"))
+    (v,) = s.scan()
+    row = s.desk.rows[v["id"]]
+    assert row["state"] == "working" and row["previousCopy"]["body"] == "旧稿"
+    assert row["source"].count("https://") == 1 and "example.org/new" in row["source"]
+
+
+def test_updated_graphics_invalidate_copy_without_retranslating_text(env):
+    from src.services.review_materials import materials
+    from src.services.review_actions import Conflict
+
+    s = env
+
+    def pic(n):
+        return dict(id="F1111111" + str(n), mimetype="image/png", size=n)
+
+    s.put(msg(0, POST, files=[pic(1), pic(2)]))
+    (r,) = s.scan()
+    old = s.desk._save(s.desk.rows[r["id"]], state="ready", body="手工修订", manual=True)
+    s.put(msg(1, "Updated image 2", files=[pic(3)]))
+    (v,) = s.scan()
+    new = s.desk.rows[r["id"]]
+    assert v["version"] != old["version"] and v["state"] == "ready" and new["body"] == "手工修订"
+    assert [f["size"] for f in materials(new, s.db.thread(C, ts(0)))["files"]] == [1, 3]
+    with pytest.raises(Conflict):
+        s.desk.detail(r["id"], s.allowed, dict(op="copy", version=old["version"]))
+    s.put(msg(2, "", user=ME, files=[pic(4)]))
+    assert s.scan() == [v]
+    s.put(msg(1, "Updated image 2", files=[dict(pic(3), updated=42)]))
+    assert s.scan()[0]["version"] != v["version"]
+
+
+def test_link_placeholder_can_be_resolved_separately_and_saved_sources_get_new_files(env):
+    s = env
+    s.put(msg(0, POST + " [link]"))
+    assert not s.scan()
+    s.put(msg(1, "https://example.org/research"))
+    (v,) = s.scan()
+    assert s.desk.rows[v["id"]]["source"] == POST + " https://example.org/research"
+
+
+def test_curated_source_cannot_be_replaced_with_a_discussion_or_unrelated_url(env):
+    s = env
+    s.put(msg(0, POST + " https://example.org/blog"))
+    (v,) = s.scan()
+    row = s.desk.rows[v["id"]]
+    s.desk._save(
+        row,
+        state="ready",
+        body="手改稿",
+        manual=True,
+        source="Chosen excerpt https://example.org/blog",
+        social=dict(parts=[ts(0)], material="old"),
+    )
+    s.put(msg(1, "<https://www.youtube.com/watch?v=123>"))
+    (v,) = s.scan()
+    assert s.desk.rows[v["id"]]["source"] == "Chosen excerpt https://example.org/blog"
+    s.put(msg(2, "Corrected link: <https://example.org/revised>"))
+    (v,) = s.scan()
+    assert s.desk.rows[v["id"]]["source"] == "Chosen excerpt https://example.org/revised"
+    s.db.mark_deleted(C, [ts(2)])
+    (v,) = s.scan()
+    assert s.desk.rows[v["id"]]["source"] == "Chosen excerpt https://example.org/blog"
+
+
+def test_missing_file_waits_and_replacement_releases_the_same_draft(env):
+    from src.services.review_actions import Conflict
+
+    s = env
+    s.put(
+        msg(
+            0,
+            POST,
+            files=[
+                dict(id="F11111111", mimetype="image/png"),
+                dict(id="F11111112", file_access="file_not_found"),
+            ],
+        )
+    )
+    (v,) = s.scan()
+    row = s.desk._save(s.desk.rows[v["id"]], state="ready", body="译文", proofSkip=True)
+    with pytest.raises(Conflict):
+        s.desk.detail(v["id"], s.allowed, dict(op="copy", version=row["version"]))
+    s.put(msg(2, "Replacement image", files=[dict(id="F11111113", mimetype="image/png")]))
+    (r,) = s.scan()
+    assert not r.get("missingFiles") and r["state"] == "ready"
+    assert s.desk.rows[r["id"]]["social"]["imageIds"] == ["F11111111", "F11111113"]
+
+
+def test_charts_redistributed_to_numbered_parts_of_one_post(env):
+    from src.services.social_changes import attachments
+
+    def image(index):
+        return dict(id=f"F9000000{index}", mimetype="image/png", name=f"{index}-chart.png", size=2048)
+
+    parts = [msg(i, POST + f" {i}/4 :thread:", files=[image(i)]) for i in range(1, 4)]
+    parts[0]["files"].extend([dict(id=f"F8000000{j}", file_access="file_not_found") for j in (1, 2)])
+    root = msg(0, "new charts")
+    assert attachments([root, *parts], parts, ME)[0] == ["F90000001", "F90000002", "F90000003"]
+    assert attachments([root, *parts], parts, ME)[2] == 0
+    parts[2]["files"][0]["name"] = "4-elsewhere.png"
+    assert attachments([root, *parts], parts, ME)[2] == 2
+
+
+def test_copy_never_validates_the_previous_text_after_newer_text_is_cached(env):
+    from src.services.review_actions import Conflict
+
+    s = env
+    s.put(msg(0, POST))
+    (r,) = s.scan()
+    row = s.desk._save(s.desk.rows[r["id"]], state="done", body="旧版", copied_at=BASE + 1)
+    s.put(msg(0, POST + " Updated chart."))
+    with pytest.raises(Conflict):
+        s.desk.detail(row["id"], s.allowed)
+    (r,) = s.scan()
+    assert r["state"] == "working" and "Updated chart." in s.desk.rows[r["id"]]["source"]
+
+
+def test_only_unambiguous_source_corrections_change_draft(env):
+    env.put(msg(0, POST+" Results grew by 20% in 2025."))
+    (v,) = env.scan()
+    env.put(msg(1, "Correction: 20% should read 22%.", user="OPS"))
+    assert env.scan() == [v]
+    env.put(msg(2, "Correction: 20% should read 22%."))
+    (latest,) = env.scan()
+    assert env.desk.rows[latest["id"]]["source"] == POST+" Results grew by 22% in 2025."
+    env.db.mark_deleted(C, [ts(2)])
+    (original,) = env.scan()
+    assert env.desk.rows[original["id"]]["source"].endswith("20% in 2025.")

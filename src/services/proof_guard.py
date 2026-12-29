@@ -157,7 +157,8 @@ def defects(source: str, before: str, body: str, title: str) -> list[str]:
         problems.append("译文可能截断或缺失整段，请恢复完整正文。")
     if Counter(urls(source)) != Counter(urls(body)) or urls(title):
         problems.append("请逐一还原原文链接，保留参数、片段和出现次数，不把链接放进标题。")
-    original, old, revised, heading = map(_facts, (source, before, body, title))
+    original, old, revised, heading = map(_facts, (source, numbers.reciprocal(source, before),
+                                                 numbers.reciprocal(source, body), title))
     if ((revised.products | heading.products) - original.products - old.products
             or (original.products & old.products) - revised.products):
         problems.append("型号与原文不符，或修订后丢失已有型号。")

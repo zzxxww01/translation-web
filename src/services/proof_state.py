@@ -27,6 +27,8 @@ def public(row):
 
 
 def candidate(row):
+    if (row.get("social") or {}).get("completeOnly") and row.get("manual") and row.get("suggestion"):
+        return False
     return (row["state"] in ("ready", "check") and not row["blocked"] and not row["failed"]
             and not row.get("proofSkip") and not row.get("revising") and not row.get("revision")
             and not row.get("revisionError") and row["reason"] not in ("已人工核对", "已保存手改", "已放回待审核"))

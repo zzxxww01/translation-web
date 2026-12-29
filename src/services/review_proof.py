@@ -16,6 +16,8 @@ later 为提取后新增或编辑。只把明确针对这条正文的最后定�
 原文没有的链接不要补，同事附带的参考或转发链接不能变成正文链接。保留原文正文中的每个网址及导语，
 包括尾部导流。不要访问网址。不要把排期、对话、猜测或审核说明写入正文。旧提醒可能是误报。
 自行计算数字、百分比、日期、金额和单位，注意中英文计数法、缩写、型号、话题标签和不同日期写法。
+英文参数量 T 是万亿，B 是十亿；“cut by N×”可译为降至原来的 1/N。不要把这种等值换算误判为漏译。
+保留原文中的 @账号，采用正文作者明确给出的修正。标记为待补链接的内部进度说明不可写入终稿。
 核对核心事实、范围、语气、署名、否定、遗漏、标题主旨。原稿已对就保留，不做风格重写，尊重手改和标签。
 清楚的修改、数字差异、语义偏差、缺失的正文链接、原文版本有更新且可确定都必须自行处理。
 标题可以精炼但不能另造结论或提问；必要时改为贴合原文的简短标题。
@@ -161,11 +163,21 @@ async def proofread(row, messages):
     before = row["body"]
     rows = _messages(messages)
     base = _restore_links(original, before)
-    data = dict(source=original, title=row["title"], body=base, messages=rows,
-                warnings=row["warnings"], manual=row["manual"], alternative=row["suggestion"],
-                brief=row["brief"])
+    data = dict(
+        source=original,
+        title=row["title"],
+        body=base,
+        messages=rows,
+        warnings=row["warnings"],
+        manual=row["manual"],
+        alternative=row["suggestion"],
+        brief=row["brief"],
+    )
+    options = {}
+    if (row.get("social") or {}).get("completeOnly") and row.get("proofAttempts", 0) >= 2:
+        options["model"] = "gpt-6.3-astra"
     for attempt in range(2):
-        proposal = await review_editor._ask("slack", _EDIT, data)
+        proposal = await review_editor._ask("slack", _EDIT, data, **options)
         try:
             if proposal.get("status") not in ("ok", "decision"):
                 raise ValueError("缺少校对结果")
@@ -178,21 +190,43 @@ async def proofread(row, messages):
             if title != row["title"]:
                 title = review_translation._title(title, body)
             issues = defects(source, before, body, title)
+            for handle in ((row.get("social") or {}).get("amendments") or {}).get("handles", {}).values():
+                if handle in source and not re.search(re.escape(handle) + r"(?![a-zA-Z0-9_])", body):
+                    issues.append("保留作者更正后的账号 " + handle)
             if source_mentions_token(source) and not source_mentions_token(body):
                 issues.append("未保留 token 术语")
             if issues and proposal["status"] != "decision":
                 raise ValueError("；".join(issues))
-            result = await review_editor._ask("slack", _VERIFY, dict(
-                messages=rows, original=original, source=source, before=before, body=body,
-                before_title=row["title"], title=title, manual=row["manual"], brief=row["brief"],
-                alternative=row["suggestion"], question=proposal.get("question") or ""))
+            result = await review_editor._ask(
+                "slack",
+                _VERIFY,
+                dict(
+                    messages=rows,
+                    original=original,
+                    source=source,
+                    before=before,
+                    body=body,
+                    before_title=row["title"],
+                    title=title,
+                    manual=row["manual"],
+                    brief=row["brief"],
+                    alternative=row["suggestion"],
+                    question=proposal.get("question") or "",
+                ),
+                **options,
+            )
             if result.get("status") == "decision":
                 return _decision(result, rows)
-            if issues or result.get("status") != "verified" or not all(
-                result.get(k) is True for k in ("facts", "current", "complete", "links")
+            if (
+                issues
+                or result.get("status") != "verified"
+                or not all(result.get(k) is True for k in ("facts", "current", "complete", "links"))
             ):
-                raise ValueError("；".join(issues) or review_editor._line(result.get("note"), 320)
-                                 or "请重新核对内容、数字和完整性")
+                raise ValueError(
+                    "；".join(issues)
+                    or review_editor._line(result.get("note"), 320)
+                    or "请重新核对内容、数字和完整性"
+                )
             return _verified(row, source, body, title, result, rows)
         except ValueError as exc:
             if attempt:

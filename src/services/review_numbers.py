@@ -39,6 +39,23 @@ _AMOUNT = re.compile(
 )
 
 
+def reciprocal(source: str, body: str) -> str:
+    """Map a supported reduction by N× to a Chinese fraction without inventing a new 1."""
+    factors = Counter(re.findall(
+        r"(?i)\b(?:cuts?|reduces?|reduced|shrinks?|decreases?)\b[^.!?\n]{0,100}?\bby\s+([2-9]\d*|1\d+)\s*[×x](?![a-z0-9])",
+        source,
+    ))
+
+    def replace(m):
+        n = m[2]
+        if not factors[n]:
+            return m[0]
+        factors[n] -= 1
+        return m[1] + n + "×"
+
+    return re.sub(r"((?:降至|降低到|降到|缩小至|减少至|缩减为|降为)[^。！？\n]{0,24}?)(?<![\d.])1\s*/\s*(\d+)(?![\d.])", replace, body)
+
+
 def _amounts(text: str):
     for match in _AMOUNT.finditer(text):
         prefix, unit, scale = match["prefix"], match["unit"], match["scale"]

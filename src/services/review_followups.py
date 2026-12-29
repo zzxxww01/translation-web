@@ -37,6 +37,9 @@ def _classify(msg, cid, auth, links):
     if auth["user_id"] not in tags and (tags or not (cid.startswith("D") or named)):
         return None
     text = _TAG.sub("", text).strip()
+    from src.services.social_changes import audit
+    if audit(msg.get("text") or ""):
+        return ("dm" if cid.startswith("D") else "channel", "核查社媒发布情况并回复")
     if not text or _HOLD.search(text):
         return None
     request = _REQUEST.search(text)

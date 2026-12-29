@@ -180,6 +180,28 @@ class SlackStore:
             if dirty:
                 callback()
 
+    def draft_refresh(self, visible, now, limit):
+        """Bounded rotation, including edits to replies with unchanged counts."""
+        channels = sorted(self._social_watch[0].intersection(visible))
+        if not channels or limit <= 0:
+            return []
+        keys = ",".join("?" for _ in channels)
+        with self._lock:
+            return list(
+                self._db.execute(
+                    f"""SELECT s.cid,s.root FROM social_topics s
+                LEFT JOIN thread_state t ON t.channel_id=s.cid AND t.thread_ts=s.root
+                WHERE s.cid IN ({keys}) AND s.verdict IN ('go','missing_source','gap') AND s.checked=s.rev
+                  AND (json_extract(s.detail,'$.completeOnly')=1 OR json_extract(s.detail,'$.watchDraft')=1)
+                  AND coalesce(t.fetched_at,0) < ?
+                  AND coalesce(t.full_at,0) < ? - CASE WHEN json_extract(s.detail,'$.historyOnly')=1
+                    THEN 21600 ELSE 600 END
+                ORDER BY coalesce(json_extract(s.detail,'$.historyOnly'),0),coalesce(t.full_at,0),s.root DESC
+                LIMIT ?""",
+                    (*channels, now - 90, now, limit),
+                )
+            )
+
     def recent_social_gaps(self, cid, since, limit):
         """Recent conversation roots with a new reply signature, independent of subscriptions."""
         if limit <= 0 or not self.watching(cid):
@@ -291,6 +313,8 @@ class SlackStore:
                 """SELECT raw FROM messages WHERE channel_id=? AND deleted=0 AND ts_num>=? AND updated_at>=?
                    AND json_extract(raw,'$.user')=?
                    AND (instr(lower(json_extract(raw,'$.text')),'top content:')>0
+                        OR instr(json_extract(raw,'$.text'),'月报')>0
+                        OR instr(lower(json_extract(raw,'$.files')),'.csv')>0
                         OR instr(lower(json_extract(raw,'$.files')),'.xlsx')>0)""", (c, since, changed_after, owner))]
 
     def monthly_messages(self, cid, owner, since, *, deliveries):

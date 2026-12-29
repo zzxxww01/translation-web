@@ -80,11 +80,12 @@ def _discussion(messages: list[dict]) -> tuple[list[dict], bool]:
     return rows, bool(important)
 
 
-async def _ask(task: str, instruction: str, data: dict) -> dict:
+async def _ask(task: str, instruction: str, data: dict, *, model=None) -> dict:
     # The adapter owns retries and the shared deadline. A malformed answer must
     # not start a second paid generation to repair JSON.
     prompt = _BOUNDARY + "\n" + instruction + "\n" + json.dumps(data, ensure_ascii=False)
-    raw = await generate_with_fallback_budget(prompt, task_type=task, response_format="json")
+    options = {"model":model} if model else {}
+    raw = await generate_with_fallback_budget(prompt, task_type=task, response_format="json", **options)
     return object_response(raw)
 
 
