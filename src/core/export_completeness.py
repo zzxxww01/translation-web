@@ -63,6 +63,10 @@ def _missing_reason(source: str, translated: str | None) -> str | None:
         return None
     if not translated or not translated.strip():
         return "missing_translation"
+    # These standalone engineering labels are retained in the publication's Chinese style.
+    # They are still missing if blank, and a sentence containing a label is never exempt.
+    if source.strip() == translated.strip() and re.fullmatch(r"(?:\d+\.\s+)?(?:High-NA EUV|FLOPs)", source.strip()):
+        return None
     # Exemptions apply to the source only: replacing a sentence with a brand
     # or a number does not make it a Chinese translation.
     if not _CJK.search(_visible_text(translated)):

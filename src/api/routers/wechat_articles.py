@@ -9,12 +9,12 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from src.services import article_sent, review_preparation, wechat_editions as editions, wechat_images as pictures
+from src.services import article_sent, longform_repair, review_preparation, wechat_editions as editions, wechat_images as pictures
 from src.services.review_actions import Conflict, require
-from src.services.semianalysis import digest
+from src.services.semianalysis import digest, slug_of
 from src.services.translation_run_registry import translation_run_registry
 from ..dependencies import get_project_manager
-from . import publications, review
+from . import automation, publications, review
 from .translate_utils import validate_path_component
 
 router = APIRouter()
@@ -75,11 +75,56 @@ def _edited(pm, q, slug, item):
                (pm._project_dir(item["variant"]) / "sections").rglob("*.json"))
 
 
+def _prepare_primary(pm, q, folder, main, pid):
+    if translation_run_registry.get_active_run(pid) or translation_run_registry.is_cancelled(pid):
+        return
+    summary = pm.get_translation_summary(pid)
+    if not longform_repair.eligible(summary):
+        return
+    # Counted-as-translated English text can still fail the export completeness check.
+    # Use the cached QA result on steady state scans; never send a completed draft to a model.
+    if summary.translated_paragraphs == summary.total_paragraphs:
+        rev, load = _project(pm, pid)
+        editions.prepare(folder, pm, pid, rev, load)
+        status = editions.lookup(folder, rev)["state"]
+    else:
+        status = "blocked"
+    if status == "blocked":
+        repair = longform_repair.advance(pm, main.id, pid, automation.get_skill_runner())
+        if repair != "done":
+            return
+        rev, load = _project(pm, pid)
+        editions.prepare(folder, pm, pid, rev, load)
+        status = editions.lookup(folder, rev)["state"]
+    if status != "ready":
+        return
+    job = longform_repair.record(pm, pid)
+    if job.get("state") in {"running", "retry", "attention"}:
+        # A user may have finished editing while the remote task was running.
+        longform_repair.advance(pm, main.id, pid, automation.get_skill_runner())
+        return
+    if job.get("state") not in {"done", "applying"}:
+        return
+    slug = slug_of(main.original_url or "")
+    if not slug or slug in q.items() or article_sent.read(pm, main.id):
+        return
+    text = load()
+    if _project(pm, pid)[0] != rev or (pm.get(main.id).primary_target or main.id) != pid:
+        return
+    published = next((p.post_date for p in publications.get_substack_library().posts() if p.slug == slug),
+                     main.created_at.isoformat())
+    q.repaired(url=main.original_url, project=main.id, variant=pid, date=published,
+               text=text, paragraphs=summary.total_paragraphs, run=job["run"], count=job["count"])
+
+
 def prepare_all():
     pm, q, folder = get_project_manager(), publications.queue(), root()
     pictures.expire(folder)
     managed = set()
+    owners = set()
     for slug, item in q.items().items():
+        if item.get("project") and (item["state"] != "ready" or item.get("hidden") or item.get("done")):
+            owners.add(item["project"])
         if item["state"] != "ready" or item.get("hidden") or item.get("done"):
             continue
         try:
@@ -90,12 +135,13 @@ def prepare_all():
             log.warning("WeChat publication deferred (%s)", type(exc).__name__)
     # This also covers Slack-created and manually imported articles, without a Slack dependency.
     projects = pm.list_summaries(include_variants=True)
-    targets = {p.primary_target or p.id for p in projects if not p.variant_of and not article_sent.read(pm, p.id)}
+    targets = {p.primary_target or p.id: p for p in projects if not p.variant_of
+               and p.id not in owners and not article_sent.read(pm, p.id)}
     for project in projects:
         if project.id not in targets or project.id in managed:
             continue
         try:
-            editions.prepare(folder, pm, project.id, *_project(pm, project.id))
+            _prepare_primary(pm, q, folder, targets[project.id], project.id)
         except (Conflict, FileNotFoundError):
             continue
         except Exception as exc:
@@ -126,6 +172,9 @@ def _current(project, key, output):
 def preview(project: str, response: Response, key: str = "", output: str = "", full: bool = False):
     response.headers["Cache-Control"] = "no-store"
     if not key and not output and not full and validate_path_component(project):
+        job = longform_repair.record(get_project_manager(), project)
+        if job.get("state") in ("running", "retry"):
+            return {"state": "repairing", "total": job["count"]}
         try:
             state = get_project_manager().get_translation_summary(project)
             if (translation_run_registry.get_active_run(project) or not state.total_paragraphs

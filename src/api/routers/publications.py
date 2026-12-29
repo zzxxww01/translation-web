@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from src.api.dependencies import get_project_manager
-from src.services import article_sent, article_variants
+from src.services import article_sent, article_variants, longform_repair
 from src.services.agent_translate import SKILL, find_outputs
 from src.services.semianalysis import MODEL, Queue, digest, slug_of
 from src.settings import settings
@@ -123,6 +123,18 @@ def check(q, slug, item):
             or receipt.get("run_id") != rid or receipt.get("model") != MODEL):
         q.update(slug, state="attention", message="译本校验未通过")
         return
+    if article_sent.read(pm, pid):
+        q.update(slug, state="sent", hidden=True)
+        return
+    progress = longform_repair.advance(pm, pid, variant, client)
+    if progress == "running":
+        q.update(slug, state="running", message="Codex 6.3 Astra 正在补译和润色")
+        return
+    if progress in ("attention", "protected", "paused"):
+        why = {"protected": "缺译位置有人工修改，已保留原稿", "paused": "主译本已切换或翻译已暂停",
+               "attention": "自动补译未通过校验，请查看项目"}
+        q.update(slug, state="attention", message=why[progress])
+        return
     summary = pm.get_translation_summary(variant)
     total = summary.total_paragraphs
     if not total or summary.translated_paragraphs != total:
@@ -134,7 +146,12 @@ def check(q, slug, item):
         return
     # Use the polished Markdown itself. The paragraph editor can omit nested images and tables.
     text = client.read(rid, outputs["zh"]).replace("\r\n", "\n")
-    q.finish(slug, text, variant, total)
+    try:
+        text, count = longform_repair.patched_markdown(pm, variant, rid, text)
+    except ValueError:
+        q.update(slug, state="attention", message="补译后图文校验未通过，已保留原文和译稿")
+        return
+    q.finish(slug, text, variant, total, repair_count=count)
 
 
 async def process(q):

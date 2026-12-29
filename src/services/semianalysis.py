@@ -50,8 +50,10 @@ def timestamp(date):
 def view(slug, item):
     state = item["state"]
     ready = state == "ready"
+    repaired = item.get("repair_count", 0)
     output = dict(key=item.get("revision", digest(slug)), project=item.get("project"), kind="article",
-                  state="pending" if state == "queued" else state, label="Codex · 6.3 Astra",
+                  state="pending" if state == "queued" else state,
+                  label="Codex · 6.3 Astra" + (f" 补译 {repaired} 处" if repaired else ""),
                   message="审核长文" if ready else item.get("message", "已排队"))
     return dict(id="sa-" + digest(slug), version=digest(item), kind="article", author="SemiAnalysis",
                 conversation="SemiAnalysis", postedAt=timestamp(item["date"]), direct=False, url=item["url"],
@@ -119,6 +121,26 @@ class Queue:
                 data["seen"].append(slug)
                 write_json_atomic(self.path, data)
 
+    def repaired(self, *, url, project, variant, date, text, paragraphs, run, count):
+        """An older, already-imported draft can be repaired without scheduling a second full run."""
+        slug = slug_of(url)
+        require(slug and text.strip() and paragraphs and run and count)
+        with _LOCK:
+            data = self._read()
+            if slug in data["items"]:
+                return False
+            revision = digest(text)
+            path = self._file(slug, revision)
+            path.parent.mkdir(exist_ok=True, parents=True)
+            write_text_atomic(path, text)
+            data["items"][slug] = dict(state="ready", project=project, variant=variant, date=date, url=url,
+                                       title=text.strip().splitlines()[0].removeprefix("# ").strip(),
+                                       repair_run=run, repair_count=count, revision=revision, paragraphs=paragraphs)
+            if slug not in data["seen"]:
+                data["seen"].append(slug)
+            write_json_atomic(self.path, data)
+            return True
+
     def present(self, followups):
         items = self.items()
         if not items:
@@ -147,7 +169,7 @@ class Queue:
     def _file(self, slug, revision):
         return self.path.parent / "semianalysis_finals" / f"{digest([slug, revision])}.md"
 
-    def finish(self, slug, text, variant, paragraphs):
+    def finish(self, slug, text, variant, paragraphs, *, repair_count=0):
         require(text.strip() and paragraphs > 0)
         revision = digest(text)
         path = self._file(slug, revision)
@@ -157,6 +179,7 @@ class Queue:
         heading = text.lstrip("\ufeff \n").splitlines()[0]
         title = heading[2:].strip() if heading.startswith("# ") else ""
         return self.update(slug, state="ready", revision=revision, variant=variant, paragraphs=paragraphs,
+                           repair_count=repair_count,
                            **({"title": title} if title else {}))
 
     def result(self, key, revision):
