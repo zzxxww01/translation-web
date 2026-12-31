@@ -71,7 +71,7 @@ def _source(project, key="", output=""):
     pm, q = get_project_manager(), publications.queue()
     if key.startswith("archive-"):
         desk, _ = review._current()
-        return review_shelf.resolve(desk, project, key, output)
+        return review_shelf.resolve(desk, project, key, output, pm=pm)
     if key.startswith("library-"):
         require(validate_path_component(project))
         main = pm.get(project)
@@ -134,8 +134,9 @@ def history(q, followups, *, desk=None):
     pm = get_project_manager()
     covered = {o.get("project") for task in followups for o in task.get("production", [])}
     covered.update(item.get("project") for item in q.items().values())
-    rows = review_shelf.rows(desk, root(), _layout_info) if desk is not None else []
-    for main in pm.list_summaries(include_variants=False):
+    mains = list(pm.list_summaries(include_variants=False))
+    rows = review_shelf.rows(desk, root(), _layout_info, pm=pm, mains=mains) if desk is not None else []
+    for main in mains:
         target = main.primary_target or main.id
         if main.variant_of or main.id in covered or target in covered or article_sent.read(pm, main.id):
             continue

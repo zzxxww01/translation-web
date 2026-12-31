@@ -6,14 +6,14 @@ from pathlib import Path
 import re
 
 from src.core.file_utils import read_json
-from src.services import wechat_editions as editions
+from src.services import article_sent, wechat_editions as editions
 from src.services.review_actions import require
 from src.services.semianalysis import digest, slug_of, timestamp
 
 _REVISION = re.compile(r"[a-f0-9]{32}")
 
 
-def _index(desk):
+def _index(desk, pm, mains=None, *, requested=None):
     if desk is None:
         return
     folder = desk.path / "delivery" / "shelf"
@@ -21,13 +21,34 @@ def _index(desk):
     if not path.is_file() or path.is_symlink() or folder.is_symlink():
         return
     seen = set()
+    originals = None
     for item in read_json(path):
         if not isinstance(item, dict):
             continue
         rev, key = item.get("revision"), item.get("project")
+        if requested is not None and key != requested:
+            continue
         slug = slug_of(item.get("url", ""))
         if (not slug or not isinstance(rev, str) or not _REVISION.fullmatch(rev)
                 or key != "archive-" + digest(slug) or key in seen or not item.get("title")):
+            continue
+        kind = item.get("archiveKind", "saved")
+        if kind == "restored":
+            # A separate, immutable copy must never masquerade as the current
+            # original if the owner unmarks, changes or removes that publication.
+            sent = item.get("sentProject")
+            if not isinstance(sent, str) or not re.fullmatch(r"[\w-]+", sent):
+                continue
+            if originals is None:
+                if mains is None:
+                    mains = pm.list_summaries(include_variants=False)
+                originals = {m.id: slug_of(m.original_url or "") for m in mains if not m.variant_of}
+            if originals.get(sent) != slug:
+                continue
+            record = article_sent.read(pm, sent)
+            if not record or digest(record) != item.get("sentStamp"):
+                continue
+        elif kind not in ("saved", "translated") or "sentProject" in item or "sentStamp" in item:
             continue
         source = folder / (rev + ".md")
         if source.is_file() and not source.is_symlink():
@@ -41,9 +62,9 @@ def _verified(path, rev):
     return text
 
 
-def resolve(desk, project, key, output):
+def resolve(desk, project, key, output, *, pm):
     require(key == project)
-    for current, rev, item, path in _index(desk):
+    for current, rev, item, path in _index(desk, pm, requested=key):
         if current == key and rev == output:
             text = _verified(path, rev)
             return rev, lambda: text
@@ -67,9 +88,9 @@ def _summary(root, rev, path, source_stamp, layout_stamp, describe):
         return describe(edition)
 
 
-def rows(desk, root: Path, describe):
+def rows(desk, root: Path, describe, *, pm, mains):
     result = []
-    for key, rev, item, path in _index(desk):
+    for key, rev, item, path in _index(desk, pm, mains):
         try:
             layout = _summary(root, rev, path, _stamp(path), _stamp(editions._file(root, rev)), describe)
             if not layout or layout["imageCount"] != item.get("images"):
@@ -82,5 +103,6 @@ def rows(desk, root: Path, describe):
                            originalTitle=item.get("originalTitle", ""), draft="", direct=False, historyOnly=True,
                            author="SemiAnalysis", conversation="历史长文", resolvedBy="", note=output["label"],
                            postedAt=timestamp(item.get("date")), url=item["url"], production=[output],
-                           archiveLayout=layout))
+                           archiveLayout=layout, archiveKind=item.get("archiveKind", "saved"),
+                           **({"sentProject": item["sentProject"]} if "sentProject" in item else {})))
     return result

@@ -113,8 +113,11 @@ export interface Output {
 export const preparing = (row: Followup) => row.state === 'open' && !!row.production?.length &&
   row.production.every(p => ['pending', 'running', 'retry'].includes(p.state));
 
+export type ArchiveKind = 'translated' | 'saved' | 'restored';
 export interface Followup {
   historyOnly?: boolean;
+  archiveKind?: ArchiveKind;
+  sentProject?: string;
   originalTitle?: string;
   context?: { mine: boolean; at: number; text: string; author?: string; url: string }[];
   linkedId?: string;

@@ -194,6 +194,7 @@ def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkey
     assert not wa.history(q, [])  # Slack disconnected or a different account.
     row, = wa.history(q, [], desk=desk)
     assert row["id"] == key and row["historyOnly"] and row["production"][0]["key"] == rev
+    assert row["archiveKind"] == "saved" and "sentProject" not in row
     assert wa.layouts([row], {})[key]["heading"] == "这份手改过"
     app = FastAPI()
     app.include_router(wa.router)
@@ -212,6 +213,32 @@ def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkey
     assert client.post("/review/usage", json=change).json()["wechat"]["title"]["stamp"] == rev
     assert client.post("/review/usage", json=dict(change, owner="0"*24)).status_code == 409
     assert not q.items() and article.read_text(encoding="utf-8") == text
+    write_json_atomic(shelf / "index.json", [dict(item, archiveKind="translated")])
+    assert wa.history(q, [], desk=desk)[0]["archiveKind"] == "translated"
+    published = {"at": "2026-12-01T00:00:00+00:00", "digest": "old"}
+    restored = dict(item, archiveKind="restored", sentProject="my-article", sentStamp=semianalysis.digest(published))
+    main = NS(id="my-article", original_url=item["url"], variant_of=None, primary_target=None)
+    pm.list_summaries = lambda **kwargs: [main]
+    monkeypatch.setattr(wa.article_sent, "read", lambda *args: published)
+    for bad in [dict(restored, sentProject="../outside"), dict(restored, archiveKind="saved"),
+                dict(restored, sentStamp="stale"), dict(item, archiveKind="restored")]:
+        write_json_atomic(shelf / "index.json", [bad])
+        assert not wa.history(q, [], desk=desk)
+        assert client.get(link).status_code in (404, 409)
+    write_json_atomic(shelf / "index.json", [restored])
+    copy, = wa.history(q, [], desk=desk)
+    assert copy["archiveKind"] == "restored" and copy["sentProject"] == "my-article"
+    assert "sentStamp" not in copy and client.get(link).json()["text"] == text
+    assert client.post(base + "/copy", params=params, json=payload).status_code == 200
+    main.original_url = item["url"] + "-different"
+    assert not wa.history(q, [], desk=desk)
+    main.original_url = item["url"]
+    published["digest"] = "changed"
+    assert not wa.history(q, [], desk=desk)
+    assert client.post(base + "/copy", params=params, json=payload).status_code == 409
+    assert client.get(link).status_code in (404, 409)
+    write_json_atomic(shelf / "index.json", [item])
+    pm.list_summaries = lambda **kwargs: []
     old = desk
     desk = NS(path=tmp_path / "stranger", lock=Lock())
     assert not wa.history(q, [], desk=desk)
