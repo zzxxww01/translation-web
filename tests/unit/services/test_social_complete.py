@@ -94,6 +94,27 @@ def test_complete_copy_does_not_need_approval_or_a_model_and_uses_no_extractor(e
     assert s.scan() == [ready] and s.scan(s.make()) == [ready]
 
 
+@pytest.mark.parametrize("tail,kind,mime,remove", [
+    ("\n+ viz @Kim", "mention", "video/mp4", True),
+    ("\n+ viz @Kim", "mention", "image/png", True),
+    ("\n+ viz @Kim", "text", "image/png", False),
+    ("\n+ viz @Kim", "mention", "text/plain", False),
+    ("\nVisualization by @Kim", "mention", "image/png", False),
+    (" + viz @Kim", "mention", "image/png", False),
+    ("\n+ viz @Kim\nCredit retained.", "mention", "image/png", False),
+])
+def test_only_a_separate_visual_assignment_with_slack_mention_is_excluded(env, tail, kind, mime, remove):
+    def normalize(c, m):
+        return dict(m, user_name="Test", is_me=False, segments=[
+            dict(type="text", text=POST + tail.split("@")[0]), dict(type=kind, text="@Kim")])
+
+    env.inbox.normalize_message = normalize
+    env.put(msg(0, POST + tail, files=[dict(id="F12345678", mimetype=mime)]))
+    (r,) = env.scan()
+    assert env.desk.rows[r["id"]]["source"] == (POST if remove else POST + tail)
+    assert env.db.thread(C, ts(0))[0]["text"] == POST + tail
+
+
 def test_wait_for_every_reply_and_every_numbered_part(env):
     s = env
     s.put(msg(0, "Thread", reply_count=2, latest_reply=ts(3)), msg(1, "1/3 " + POST))

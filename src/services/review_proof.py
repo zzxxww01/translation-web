@@ -5,7 +5,7 @@ from collections import Counter
 import re
 
 from src.core.protected_terms import preserve_protected_terms, source_mentions_token
-from src.services import review_editor, review_source, review_translation
+from src.services import review_editor, review_source, review_translation, social_changes
 from src.services.proof_guard import defects, urls
 
 _RULES = """
@@ -161,6 +161,16 @@ async def proofread(row, messages):
     """Make targeted repairs and independently check the exact candidate. Retry once with feedback."""
     original = row["source"]
     before = row["body"]
+    # Older automated drafts may include the assignment in both texts. Keep the full
+    # thread and row for the independent reviewer and undo, and check every real paragraph.
+    if not row["manual"] and (row.get("social") or {}).get("completeOnly"):
+        for message in messages:
+            if message.get("is_source"):
+                clean = social_changes.without_visual_note(original, message)
+                if clean != original:
+                    original = clean
+                    before = social_changes.without_visual_note(before, message)
+                    break
     rows = _messages(messages)
     base = _restore_links(original, before)
     data = dict(

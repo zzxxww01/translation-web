@@ -101,6 +101,7 @@ def _figures(text: str) -> Counter:
     # Preserve this first-pass warning, including for previously saved reviews.
     # Only a subsequent local AND model check can dismiss a notation difference.
     text, formulas = review_numbers.CARBON_DIOXIDE.subn(" ", _URL.sub("", text))
+    text = review_numbers.expand_ranges(text)
     figures = Counter(
         (Decimal(value.replace(",", "")) * review_numbers._MONEY_SCALE.get(
             unit, review_numbers.SCALE.get(unit.lower(), 1)), unit in ("%", "％"))
