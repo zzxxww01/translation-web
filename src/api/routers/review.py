@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from src.services import repost_queue, review_editor, review_proof, review_source, review_translation, slack_backfill
 from src.services.review import Desk, Conflict
-from src.services import review_followups, review_preparation
+from src.services import review_delivery, review_followups, review_preparation
 from src.services import monthly_agent, monthly_import, social_archive, social_editor, social_feed, social_reports
 from src.settings import settings
 from . import leaf, leaf_intake, post_drafts, publications
@@ -65,22 +65,79 @@ def _connected():
 def board(response: Response):
     response.headers["Cache-Control"] = "no-store"
     q = publications.queue()
+    def workspace(articles, desk=None, allowed=None, items=(), monthly=None):
+        from .wechat_articles import history, layouts
+
+        result = dict(owner="local", posts={}, articles=[], supplements=[], usage={})
+        try:
+            if desk is not None:
+                result.update(review_delivery.workspace(desk, allowed))
+            result["articles"] = history(q, articles, desk=desk)
+            if desk is not None:
+                keys = _visible(items, articles, result["articles"], monthly)
+                result["usage"] = review_delivery.usage(desk, keys)
+            result["layouts"] = layouts([*articles, *result["articles"]], result.get("headings", {}))
+            for row in result["articles"]:
+                row.pop("archiveLayout", None)
+        except Exception as exc:
+            log.warning("Workbench details deferred (%s)", type(exc).__name__)
+            result["unavailable"] = True
+        return result
+
     def articles_only():
         articles = q.present([])
-        return dict(items=[], enabled=False, **({"followups": articles} if articles else {}),
+        return dict(items=[], enabled=False, workspace=workspace(articles), **({"followups": articles} if articles else {}),
                     sync=dict(conversations=0, history_complete=0, threads=0,
                               threads_complete=0, gaps=0, last_sync=0, retry_after=0, error=""))
     if not _connected():
         return articles_only()
     try:
         desk, allowed = _current()
-        return dict(items=desk.items(allowed), enabled=True, sync=slack_backfill.summary(desk.inbox),
-                    monthly=monthly_agent.summary(desk, allowed),
-                    followups=q.present(review_preparation.present(desk, allowed)))
+        followups = q.present(review_preparation.present(desk, allowed))
+        items, month = desk.items(allowed), monthly_agent.summary(desk, allowed)
+        return dict(items=items, enabled=True, sync=slack_backfill.summary(desk.inbox),
+                    monthly=month, followups=followups, workspace=workspace(followups, desk, allowed, items, month))
     except Exception as exc:
         if q.items():
             return articles_only()
         raise HTTPException(503, "无法读取 Slack，请检查连接和账号") from exc
+
+
+def _visible(items, followups, history, monthly):
+    keys = {x["id"] for rows in (items, followups, history) for x in rows}
+    if monthly:
+        keys.add("month-" + monthly["period"])
+    return keys
+
+
+class TakeStep(BaseModel):
+    model_config = {"strict": True, "extra": "forbid"}
+    owner: str = Field(pattern=r"^[a-f0-9]{24}$")
+    key: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")
+    platform: Literal["xhs", "wechat", "other", "slack"]
+    step: Literal["media", "title", "body", "reply", "published", "later", "view"]
+    stamp: str = Field(pattern=r"^[a-zA-Z0-9_./:-]{0,256}$")
+
+
+@router.post("/usage")
+def save_step(change: TakeStep):
+    from .wechat_articles import history
+
+    try:
+        desk, allowed = _current()
+        rows = desk.items(allowed)
+        if any(r["id"] == change.key for r in rows):
+            keys = {change.key}
+        else:
+            queue = publications.queue()
+            tasks = queue.present(review_preparation.present(desk, allowed))
+            archive = history(queue, tasks, desk=desk) if change.key.startswith(("library-", "archive-")) else []
+            keys = _visible([], tasks, archive, monthly_agent.summary(desk, allowed))
+        return review_delivery.record(desk, keys, **change.model_dump())
+    except KeyError as exc:
+        raise HTTPException(404, "任务已移出工作台，请刷新列表") from exc
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 class FollowupChange(BaseModel):
@@ -96,6 +153,14 @@ def prepared_result(key: str, output: str, response: Response):
 
     response.headers["Cache-Control"] = "no-store"
     try:
+        if key.startswith("archive-"):
+            return review_text(key, key, output)
+        if key.startswith("library-"):
+            from .wechat_articles import history
+            row = next((r for r in history(publications.queue(), []) if r["id"] == key), None)
+            if not row:
+                raise KeyError(key)
+            return review_text(row["production"][0]["project"], key, output)
         if key.startswith("sa-"):
             _, item = publications.queue().ready(key, output)
             return review_text(item["project"], key, output)

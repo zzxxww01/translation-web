@@ -56,6 +56,7 @@ interface PostState {
   // 发布标题
   generatedTitles: string[];
   selectedTitle: string;
+  pickedTitle?: string;
   titleContentIdentity: string;
   // 发布标签（不混入译文正文）
   hashtags: string[];
@@ -79,6 +80,7 @@ export type PostSnapshot = Pick<
   | 'versionMetadata'
   | 'generatedTitles'
   | 'selectedTitle'
+  | 'pickedTitle'
   | 'titleContentIdentity'
 >;
 
@@ -91,6 +93,7 @@ export function postSnapshot(state: PostState): PostSnapshot {
     versionMetadata: state.versionMetadata,
     generatedTitles: state.generatedTitles,
     selectedTitle: state.selectedTitle,
+    pickedTitle: state.pickedTitle ?? '',
     titleContentIdentity: state.titleContentIdentity,
   };
 }
@@ -163,6 +166,7 @@ const initialState: PostState = {
   versionMetadata: {},
   generatedTitles: [],
   selectedTitle: '',
+  pickedTitle: '',
   titleContentIdentity: '',
   hashtags: [],
   customInstruction: '',
@@ -200,6 +204,7 @@ function postStoreCreator(
               sourceRevision: state.sourceRevision + 1,
               generatedTitles: [],
               selectedTitle: '',
+              pickedTitle: '',
               titleContentIdentity: '',
               hashtags: [],
             };
@@ -371,6 +376,7 @@ function postStoreCreator(
             pendingStartedAt: null,
             generatedTitles: [],
             selectedTitle: '',
+            pickedTitle: '',
             titleContentIdentity: '',
             hashtags: [],
             customInstruction: '',
@@ -403,6 +409,7 @@ function postStoreCreator(
             );
             return {
               generatedTitles: normalizedTitles,
+              pickedTitle: state.pickedTitle && normalizedTitles.includes(state.pickedTitle) ? state.pickedTitle : '',
               selectedTitle: normalizedTitles.includes(state.selectedTitle)
                 ? state.selectedTitle
                 : (normalizedTitles[0] ?? ''),
@@ -410,7 +417,7 @@ function postStoreCreator(
             };
           }),
 
-        setSelectedTitle: title => set({ selectedTitle: title }),
+        setSelectedTitle: title => set({ selectedTitle: title, pickedTitle: title }),
 
         setHashtags: hashtags =>
           set({
@@ -530,6 +537,7 @@ export const usePostStore: PostStoreHook = create<PostStore>()(
           versionMetadata: state.versionMetadata,
           generatedTitles: state.generatedTitles,
           selectedTitle: state.selectedTitle,
+          pickedTitle: state.pickedTitle,
           titleContentIdentity: state.titleContentIdentity,
           hashtags: state.hashtags,
           customInstruction: state.customInstruction,

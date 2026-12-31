@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 import pyvips as vips
 
 from src.core.file_utils import atomic_write_with_retry, read_json, write_json_atomic, write_text_atomic
-from src.core.public_resources import fetch_public_bytes
+from src.core.public_resources import UnsafeResourceError, fetch_public_bytes
 
 
 MAX_INPUT = 32 * 1024 * 1024
@@ -23,6 +23,7 @@ _animation_lock = threading.Lock()
 LIFETIME = 48 * 3600
 NAME = re.compile(r"[a-f0-9]{64}\.(?:png|jpg|gif)")
 TICKET = re.compile(r"[a-f0-9]{48}")
+_POST_THUMBNAIL = re.compile(r"https://pbs\.substack\.com/media/([A-Za-z0-9_-]{8,64}\.(?:jpe?g|png|webp|gif))")
 
 
 def _source(pm, project, url):
@@ -33,7 +34,15 @@ def _source(pm, project, url):
         return base64.b64decode(url.partition(",")[2], validate=True)
     parts = urlsplit(url)
     if parts.scheme in ("https", "http"):
-        data, _ = fetch_public_bytes(url, timeout=22, max_bytes=MAX_INPUT)
+        try:
+            data, _ = fetch_public_bytes(url, timeout=22, max_bytes=MAX_INPUT)
+        except UnsafeResourceError as exc:
+            # An embedded post can outlive the newsletter's image mirror. Only
+            # retry its exact public media identifier, with the same fetch limits.
+            media = _POST_THUMBNAIL.fullmatch(url)
+            if not media or not re.fullmatch(r"Resource HTTP status (?:403|404|410)", str(exc)):
+                raise
+            data, _ = fetch_public_bytes("https://pbs.twimg.com/media/" + media[1], timeout=22, max_bytes=MAX_INPUT)
         return data
     if parts.netloc or parts.scheme:
         raise ValueError("Not a project figure")

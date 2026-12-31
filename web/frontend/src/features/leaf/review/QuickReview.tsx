@@ -49,7 +49,7 @@ export function Materials({ item }: { item: ReviewItem }) {
     <div className="qv-assets" aria-label="原帖和素材">
       {quote && <a href={quote} target="_blank" rel="noreferrer"><Repeat2 />引用原帖 <ArrowUpRight /></a>}
       {media && <a href={path(media.id) + '?download=true'} download>
-        <Film />下载{media.kind === 'audio' ? '音频' : '视频'}{media.size > 0 ? ' · ' + (media.size / 1048576).toFixed(1) + ' MB' : ''}
+        <Film />对照原{media.kind === 'audio' ? '音频' : '片（无新增字幕）'}{media.size > 0 ? ' · ' + (media.size / 1048576).toFixed(1) + ' MB' : ''}
       </a>}
       {!!images.length && (
         <div className="qv-images">

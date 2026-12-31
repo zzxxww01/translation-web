@@ -260,6 +260,8 @@ def asset_url(file):
 
 
 def _admit(desk, allowed, c, t, info, folder, doc):
+    if "screensByOwner" in info:
+        info = {k: v for k, v in info.items() if k != "screensByOwner"}
     key = gate.digest([c, t])
     with desk.lock:
         old = desk.rows.get(key, {})
@@ -331,7 +333,7 @@ def _admit(desk, allowed, c, t, info, folder, doc):
         cid=c,
         ts=t,
         slack_url="/slack?" + urlencode(dict(tc=c, t=t)),
-        draft_id=doc.get("id", ""),
+        draft_id=(old.get("postEdition") or {}).get("id", doc.get("id", "")),
         who=msg.get("user_name", ""),
         channel=allowed[c].lstrip("#"),
         updated=updated,
@@ -350,6 +352,17 @@ def _admit(desk, allowed, c, t, info, folder, doc):
     with desk.lock:
         if desk.rows.get(key, {}) != old:
             return
+        if info.get("completeOnly") and source and source != old.get("source"):
+            from src.services.review_delivery import literal_change
+
+            if patch := literal_change(old, source):
+                fields.update(proof_state.reset_by_user())
+                fields.update(title=patch[0], body=patch[1], state="ready", copied_at=None, source=source,
+                              extract=False, warnings=[], changed_parts=changed,
+                              reason="已按 Slack 更正链接或数字", progress="正文已更新",
+                              formattingNote="已同步原文中的链接或数字，其他内容未变")
+                desk._save(old, **fields)
+                return
         if reuse:
             if info.get("savedSource") and not old.get("proof") and old.get("body"):
                 fields.update(proofSkip=True)

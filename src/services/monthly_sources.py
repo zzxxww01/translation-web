@@ -69,6 +69,9 @@ KEYS = {
     "platform": "platform",
     "month": "month",
     "date": "date",
+    "cutoff": "cutoff",
+    "as of": "cutoff",
+    "published": "published",
     "title": "title",
     "followers": "Followers",
     "views": "Views",
@@ -190,10 +193,17 @@ def candidates(rows, observed):
             or (cutoff and len(cutoff) != 10)
         ):
             continue
+        # The last calendar day is inclusive only for an explicit end-of-day
+        # report observed after the period closed. Keep the actual date.
+        last = (dt.date.fromisoformat(mo.deadline(period)) - dt.timedelta(days=1)).isoformat()
+        closed = (observed >= mo.deadline(period) and cutoff == last and bool(re.fullmatch(
+            r"(?:20\d\d[年./-]\d{1,2}[月./-]\d{1,2}日?(?:[ T]23:59:59)?|[345]\d{4}(?:\.0+)?)",
+            str(r.get("cutoff", "")).strip())))
         if r.get("Followers") and (daily or month):
             asof = cutoff or daily or observed
             if (
                 daily
+                and not cutoff
                 and daily == asof
                 and observed >= mo.deadline(period)
                 and asof == (mo.first(mo.deadline(period)[:7]) - dt.timedelta(days=1)).isoformat()
@@ -205,6 +215,8 @@ def candidates(rows, observed):
                 except ValueError:
                     pass
                 else:
+                    if closed:
+                        totals[k + "AsOfClosed"] = cutoff
                     group = groups.setdefault((period, k, "AsOf"), [])
                     group.append((asof, 0, totals))
         primary = "Views" if k == "x" else "Reads"
@@ -240,6 +252,8 @@ def candidates(rows, observed):
                 values.update(mo.clean_fields({k + "Title": title}))
             except ValueError:
                 pass
+        if closed:
+            values[k + "ThroughClosed"] = cutoff
         groups.setdefault((period, k, "Through"), []).append((through, values[k + primary], values))
     for (period, k, kind), items in groups.items():
         cutoff, _, values = max(items, key=lambda x: x[:2])
@@ -263,7 +277,7 @@ def combine(inputs, today, initial=None):
             item = picks.setdefault(period, dict(values={}, sources={}, url="", count=0))
             old = item["values"]
             for field in list(old):
-                if field.startswith(k) and (field[1:] in ("Followers", "New", "AsOf")) == (kind == "AsOf"):
+                if field.startswith(k) and (field[1:] in ("Followers", "New", "AsOf", "AsOfClosed")) == (kind == "AsOf"):
                     del old[field]
             old.update(values)
             item["sources"][k + kind] = dict(count=count, date=rank[0], url=url, stamp=rank[1])

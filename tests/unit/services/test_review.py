@@ -717,3 +717,66 @@ def test_only_selected_nonhistorical_video_gets_a_subtitle_job(feed, monkeypatch
     assert item["reviewId"] == record["id"] and item["messageTs"] == root["ts"]
     follow.mark(o.desk, o.allowed, item["id"], item["version"], True)
     assert not prep._pending(o.desk, o.allowed)
+
+
+def test_reminder_resolves_exact_request_and_acknowledgement_without_claiming_publication(feed, monkeypatch):
+    o, put, _, items = feed
+    o.desk.inbox.auth = lambda: dict(user_id="U1", url="https://team.slack.com")
+    question = put(2, "<@U1> can you check whether all social posts are out?", o.c, user="U3")
+    link = f"https://team.enterprise.slack.com/archives/{o.c}/p{question['ts'].replace('.', '')}"
+    put(4, "<" + link + ">")
+    put(7, "Pls respond!")
+    dm, = [r for r in items() if r["kind"] == "dm"]
+    channel, = [r for r in items() if r["kind"] == "channel"]
+    assert dm["linkedId"] == channel["id"]
+    assert "all social posts" in dm["context"][0]["text"]
+    llm = AsyncMock(return_value="I’ll check the list.")
+    monkeypatch.setattr(producers, "generate_with_fallback_budget", llm)
+    asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
+    receipt = put(80, "<@U3> OK I will work on it", o.c, user="U1")
+    after = prep.present(o.desk, o.allowed)
+    assert all(not x["draft"] and x["state"] == "open" for x in after)
+    updated, = [r for r in after if r["kind"] == "dm"]
+    assert updated["version"] != dm["version"]
+    assert updated["context"][-1]["mine"] and "will work" in updated["context"][-1]["text"]
+    assert not updated["resolvedBy"] and updated["acknowledgedAt"] == float(receipt["ts"])
+    asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
+    assert llm.await_count == 4 and all("will work" in c.args[0] for c in llm.await_args_list[-2:])
+    # Losing access, deleting a link or changing the answer must invalidate both the draft and the evidence.
+    limited, = prep.present(o.desk, {"D12345678": "Lee"})
+    assert not limited.get("linkedId") and not limited["draft"] and not limited.get("context")
+    o.db.mark_deleted(o.c, [receipt["ts"]])
+    assert not any(x.get("acknowledgedAt") for x in items())
+
+
+@pytest.mark.parametrize("wrong", ["other author", "other workspace", "unrelated", "old", "not slack"])
+def test_ambiguous_reminders_do_not_forward_private_conversations(feed, wrong):
+    o, put, _, items = feed
+    o.desk.inbox.auth = lambda: dict(user_id="U1", url="https://team.slack.com")
+    q = put(1, "<@U1> please check the progress", o.c)
+    host = {"other workspace": "other.slack.com", "not slack": "team.slack.com.evil.org"}.get(wrong, "team.slack.com")
+    put(2, f"https://{host}/archives/{o.c}/p{q['ts'].replace('.', '')}", user="U3" if wrong == "other author" else "U2")
+    if wrong == "unrelated":
+        put(3, "This belongs to another topic.")
+    put(160 if wrong == "old" else 5, "Pls respond!")
+    dm, = [x for x in items() if x["kind"] == "dm"]
+    assert not dm.get("linkedId") and not dm.get("context")
+
+
+def test_display_only_slack_formatting_leaves_production_keys_and_edits_alone(feed):
+    o, put, _, items = feed
+    o.desk.inbox.auth = lambda: dict(user_id="U1", url="https://team.slack.com")
+    post = put(1, f"<@U1> please give credentials for the Chinese socials <#{o.c}>", o.c, user="U3")
+    pointer = f"https://team.slack.com/archives/{o.c}/p{post['ts'].replace('.', '')}"
+    put(2, "<" + pointer + ">")
+    put(3, "Pls respond!")
+    put(4, "<@U3> OK I will work on it:technologist:", o.c, user="U1")
+    before = list(prep._pending(o.desk, o.allowed))
+    display = prep.present(o.desk, o.allowed)
+    dm, = [v for v in display if v["kind"] == "dm"]
+    room, = [v for v in display if v["kind"] == "channel"]
+    assert "账号交接" in room["title"]
+    assert "@你" in dm["context"][0]["text"] and "#" + o.allowed[o.c] in dm["context"][0]["text"]
+    assert ":technologist:" not in dm["context"][-1]["text"]
+    assert "<@U1>" in next(v for v in items() if v["kind"] == "dm")["context"][0]["text"]
+    assert before == list(prep._pending(o.desk, o.allowed))

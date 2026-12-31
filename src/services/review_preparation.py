@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import dataclass
 
 from src.core.file_utils import write_json_atomic
 from src.services import review_followups as follow
+from src.services import review_context
 from src.services.leaf_inbox import digest
 from src.services.review_actions import Conflict
 
@@ -23,6 +25,7 @@ class Work:
     target: str
     label: str
     version: str = ""
+    context: str = ""
 
 
 def plan(row, item):
@@ -30,8 +33,13 @@ def plan(row, item):
         return
     kind = item["kind"]
     if kind in ("dm", "channel") and not row.get("draft"):
-        yield Work(digest([item["id"], row["stamp"]]), "reply", row["cid"],
-                   row.get("root") or row["ts"], row["ts"], "回复草稿", row["stamp"])
+        context = json.dumps([{k: m[k] for k in ("mine", "author", "text", "at") if k in m}
+                              for m in item.get("context", [])], ensure_ascii=False)
+        identity = [item["id"], row["stamp"]]
+        if item.get("context"):
+            identity.append(context)
+        yield Work(digest(identity), "reply", row["cid"],
+                   row.get("root") or row["ts"], row["ts"], "回复草稿", row["stamp"], context)
     material = item.get("material")
     if not material:
         return
@@ -72,7 +80,7 @@ def present(desk, allowed):
                                      "state": "pending", "message": "已排队"}, **visible))
             if outputs:
                 view["production"] = outputs
-            values.append(view)
+            values.append(review_context.display(view, desk, allowed))
     return sorted(values, key=lambda v: (not v["direct"], -v["postedAt"]))
 
 

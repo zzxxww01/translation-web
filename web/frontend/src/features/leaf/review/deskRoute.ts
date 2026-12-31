@@ -94,6 +94,14 @@ export function useReviewRoute() {
   function select(id?: string, scope?: ReviewBatch) {
     // A slow save/copy may finish after the user has already returned to the desk.
     if (!here.current || id === selection) return;
+    if (!id && params.get('mode') === 'compare') {
+      const from = state?.fromDesk;
+      const target = new URLSearchParams(from?.search ?? search);
+      target.delete('mode');
+      if (selection) target.set('review', selection);
+      void navigate({ pathname, search: target.toString() }, { replace: true, state: from?.state });
+      return;
+    }
     if (!id && state?.fromList) {
       void navigate(-1);
       return;

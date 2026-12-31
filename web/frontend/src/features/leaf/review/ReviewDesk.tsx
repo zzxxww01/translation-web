@@ -12,6 +12,7 @@ import { Sidebar } from './Sidebar';
 import { Panels, type Modal } from './Panels';
 import { Reader } from './Reader';
 import { Monthly } from './Monthly';
+import { DeliveryDesk } from './DeliveryDesk';
 import {
   boardKey,
   detailKey,
@@ -90,7 +91,10 @@ function TranslationDesk() {
         </div>
       </div>
     );
-  return <Workspace key={new URLSearchParams(location.search).get('review') || ''} board={board.data} fetching={board.isFetching} failed={board.isError} />;
+  const params = new URLSearchParams(location.search);
+  if (board.data.workspace && !(params.get('mode') === 'compare' && params.has('review')))
+    return <DeliveryDesk key={board.data.workspace.owner} board={board.data} fetching={board.isFetching} failed={board.isError} />;
+  return <Workspace key={params.get('review') || ''} board={board.data} fetching={board.isFetching} failed={board.isError} />;
 }
 
 type Editing = { original: ReviewItem; draft: Draft };
@@ -105,7 +109,8 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   const [editing, edit] = useState<Editing | null>(null);
   const [busy, wait] = useState(false);
   const [include, setInclude] = usePreference('leaf.review.includeTitle', false);
-  const [autoNext, setAutoNext] = usePreference('leaf.review.autoNext', true);
+  const [preference, setAutoNext] = usePreference('leaf.review.autoNext', true);
+  const autoNext = !board.workspace && preference;
   const format = include ? 'both' : 'body';
   const lock = useRef(false);
   const selected = tasks.find((t) => t.id === selection);

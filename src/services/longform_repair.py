@@ -100,6 +100,28 @@ def start(runner, meta, gaps, attempt):
 
 _LOCK = threading.Lock()
 _DIGITS = re.compile(r"[0-9]+(?:[.,][0-9]+)*%?")
+_MONTHS = "january february march april may june july august september october november december".split()
+_MONTH_YEAR = re.compile(r"\b(" + "|".join(_MONTHS) + r"),?\s+((?:19|20)\d{2})\b", re.I)
+_ZH_MONTH_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*年\s*0?([1-9]|1[012])\s*月")
+
+
+def _numbers_match(src, text):
+    dates = Counter((year, _MONTHS.index(month.lower()) + 1) for month, year in _MONTH_YEAR.findall(src))
+    if dates:
+        # Pair the year with the month before comparing other figures. A stray
+        # matching number elsewhere in the text must not mask a date change.
+        def consume(match):
+            pair = match[1], int(match[2])
+            if dates[pair]:
+                dates[pair] -= 1
+                return " "
+            return match[0]
+
+        text = _ZH_MONTH_YEAR.sub(consume, text)
+        if any(dates.values()):
+            return False
+        src = _MONTH_YEAR.sub(" ", src)
+    return Counter(_DIGITS.findall(text)) == Counter(_DIGITS.findall(src))
 _URL = re.compile(r"https?://[^\s<>\[\]，。！？、）]+")
 _UNSAFE = re.compile(r"(?i)<[a-z/!]|(?:javascript|https?|data):|!\[|\]\(|[\\\x00-\x08]")
 
@@ -119,7 +141,7 @@ def _check(gap, value, elements):
             or _UNSAFE.search(_URL.sub("", text)) or "[[[" in text or "]]]" in text
             or validate_tokenized_text(value, elements) or _URL.findall(src) != _URL.findall(text)
             or ("\n" in value and "\n" not in gap.source)
-            or Counter(_DIGITS.findall(text)) != Counter(_DIGITS.findall(src))):
+            or not _numbers_match(src, text)):
         raise ValueError("Invalid translation, formatting or number")
     return value
 

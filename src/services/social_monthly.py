@@ -132,7 +132,7 @@ def compose(period, data, baseline, events, today, note=None):
         if total is not None:
             delta = change(total, baseline.get(key))
             observed = data.get(key + "AsOf")
-            dated = observed and observed < deadline(period)
+            dated = observed and observed < deadline(period) and data.get(key + "AsOfClosed") != observed
             suffix = f" as of {label_date(observed)}" if dated else ""
             if dated and not active:
                 missing.append(prefix + "月末粉丝总数")
@@ -146,7 +146,7 @@ def compose(period, data, baseline, events, today, note=None):
             bullets.append(f"New followers (platform count): {data[key + 'New']:,}")
         title = data.get(key + "Title")
         observed = data.get(key + "Through")
-        partial = observed and observed < deadline(period)
+        partial = observed and observed < deadline(period) and data.get(key + "ThroughClosed") != observed
         primary = "xViews" if key == "x" else "wReads"
         if not title or primary not in data or partial:
             missing.append(prefix + ("热门笔记与观看量" if key == "x" else "热门文章与阅读量"))

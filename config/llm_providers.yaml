@@ -308,6 +308,9 @@ task_defaults:
   chat: gemini-4-neon
 # 默认任务遇到可重试故障时依次切换，三次尝试共享总时限。手选模型不切换。
 task_fallbacks:
+  title: [gemini-4-neon, gpt-6.3-astra]
+  metadata: [gemini-4-neon, gpt-6.3-astra]
+  analysis: [gemini-4-neon, gpt-6.3-astra]
   post: [gemini-4-hydrogen, gpt-6.3-astra]
   post_optimize: [gemini-4-hydrogen, gpt-6.3-astra]
   slack: [gemini-4-hydrogen, gpt-6.3-astra]

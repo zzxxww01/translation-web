@@ -48,7 +48,7 @@ def test_catalog_and_defaults(loader):
         cfg = ConfigLoader(str(ROOT / 'config' / filename)).load()
         assert cfg.task_fallbacks == {
             task: ['gemini-4-hydrogen', 'gpt-6.3-astra'] for task in ('post', 'post_optimize', 'slack', 'chat')
-        } | {'longform': ['gemini-4-neon', 'gpt-6.3-astra']}
+        } | {task: ['gemini-4-neon', 'gpt-6.3-astra'] for task in ('longform', 'title', 'analysis', 'metadata')}
         for alias in (MODEL, 'gpt-6.2-sol', 'gpt-6.3-astra'):
             plans = FallbackStrategy(cfg).build_attempt_plan(alias)
             assert plans and all(p.provider.provider_id == 'openai-official' and p.model.real_model == alias for p in plans)

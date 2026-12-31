@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -11,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from src.services import article_sent, longform_repair, review_preparation, wechat_editions as editions, wechat_images as pictures
 from src.services.review_actions import Conflict, require
+from src.services import reading_cards, review_shelf
 from src.services.semianalysis import digest, slug_of
 from src.services.translation_run_registry import translation_run_registry
 from ..dependencies import get_project_manager
@@ -37,15 +40,47 @@ def _project(pm, pid):
     return digest([pid, stats]), lambda: pm.project_export_service.export_markdown(pid, preview_only=True)
 
 
-def _publication(q, slug, item):
+def _immutable(q, slug, item):
     key = "sa-" + digest(slug)
     revision = item["revision"]
     return digest([key, revision]), lambda: q.result(key, revision)["text"]
 
 
+def _publication(pm, q, slug, item):
+    revision, load = reading_cards.edition(root(), *_immutable(q, slug, item))
+    meta = pm._project_dir(item["variant"]) / "meta.json"
+    if not meta.exists() or meta.stat().st_mtime_ns < q._file(slug, item["revision"]).stat().st_mtime_ns:
+        return revision, load
+    title = (pm.get(item["variant"]).title_translation or "").strip()
+    if not title or title == item.get("title", "").strip():
+        return revision, load
+
+    def with_title():
+        # The paragraph editor cannot represent all nested figures in an
+        # imported article. Keep the frozen layout when only its title changed.
+        text = load().lstrip("\ufeff \n")
+        head, sep, body = text.partition("\n")
+        escaped = re.sub(r"([\\\[\]!*_\x60])", r"\\\1", html.escape(" ".join(title.splitlines()), quote=False))
+        return "# " + escaped + (sep + body if head.startswith("# ") else "\n\n" + text)
+
+    return digest([revision, "title", title]), with_title
+
+
 def _source(project, key="", output=""):
     """Re-resolve membership, project and revision at preview AND at copy time."""
     pm, q = get_project_manager(), publications.queue()
+    if key.startswith("archive-"):
+        desk, _ = review._current()
+        return review_shelf.resolve(desk, project, key, output)
+    if key.startswith("library-"):
+        require(validate_path_component(project))
+        main = pm.get(project)
+        require(not main.variant_of and key == "library-" + digest(project)
+                and not article_sent.read(pm, project)
+                and not any(x.get("project") == project for x in q.items().values()))
+        result = _project(pm, main.primary_target or main.id)
+        require(output == result[0])
+        return result
     if key and not key.startswith("sa-"):
         desk, allowed = review._current()
         work, job = review_preparation.resolve(desk, allowed, key, output)
@@ -57,9 +92,15 @@ def _source(project, key="", output=""):
         if key:
             require(key == "sa-" + digest(slug) and not item.get("done")
                     and not item.get("hidden") and output == item["revision"] and project == item["project"])
-        if _edited(pm, q, slug, item):
+        if project == item["project"] and (pm._project_dir(item["project"]) / "meta.json").is_file():
+            selected = pm.get(item["project"]).primary_target or item["project"]
+            if key:
+                require(not article_sent.read(pm, item["project"]))
+            if selected != item["variant"]:
+                return _project(pm, selected)
+        if _body_edited(pm, q, slug, item):
             return _project(pm, item["variant"])
-        source = _publication(q, slug, item)
+        source = _publication(pm, q, slug, item)
         if key:
             source[1]()  # verify the immutable input still exists and matches its revision
         return source
@@ -80,12 +121,76 @@ def review_text(project, key, output):
         raise Conflict("译稿暂时不能导出，请打开项目核对") from exc
 
 
-def _edited(pm, q, slug, item):
+def _body_edited(pm, q, slug, item):
     # The immutable polished copy retains nested images that the paragraph editor cannot represent.
     # After an edit, both views must use the saved version.
     created = q._file(slug, item["revision"]).stat().st_mtime_ns
     return any(p.stat().st_mtime_ns > created for p in
                (pm._project_dir(item["variant"]) / "sections").rglob("*.json"))
+
+
+def history(q, followups, *, desk=None):
+    """Expose an existing primary edition once. No translation, approval or publication from a GET."""
+    pm = get_project_manager()
+    covered = {o.get("project") for task in followups for o in task.get("production", [])}
+    covered.update(item.get("project") for item in q.items().values())
+    rows = review_shelf.rows(desk, root(), _layout_info) if desk is not None else []
+    for main in pm.list_summaries(include_variants=False):
+        target = main.primary_target or main.id
+        if main.variant_of or main.id in covered or target in covered or article_sent.read(pm, main.id):
+            continue
+        try:
+            revision, _ = _project(pm, target)
+            edition = editions.lookup(root(), revision)
+            if edition["state"] != "ready":
+                continue
+            meta = pm.get(target)
+            title = meta.title_translation or meta.title
+        except (Conflict, ValueError, OSError):
+            continue
+        output = dict(kind="article", state="ready", key=revision, project=main.id, label="已保存的主译本",
+                      message="审核公众号图文", imageCount=edition["total"])
+        rows.append(dict(id="library-" + digest(main.id), version=revision, kind="article", state="open",
+                         title=title, originalTitle=main.title, draft="", historyOnly=True, direct=False,
+                         conversation="文章库", author="SemiAnalysis" if slug_of(main.original_url or "") else "手动导入",
+                         postedAt=main.created_at.timestamp(), url=main.original_url or "", resolvedBy="",
+                         production=[output], note="历史未确认 · 已有公众号排版"))
+    return sorted(rows, key=lambda item: -item["postedAt"])
+
+
+def _layout_info(edition, suggestion=None):
+    """Track headline and body separately, without copying article HTML into the task list."""
+    if edition["state"] != "ready":
+        return dict(state=edition["state"])
+    body = edition["html"]
+    heading = ""
+    match = re.match(r"^\s*(?:<section\b[^>]*>\s*)?(<h1\b[^>]*>(.*?)</h1>)", body, re.I | re.S)
+    if match and not re.search(r"<img\b|data-latex", match[1], re.I):
+        heading = html.unescape(re.sub(r"<[^>]+>", "", match[2])).strip()
+        body = body[:match.start(1)] + body[match.end(1):]
+    title = suggestion["title"] if suggestion and suggestion.get("original") == heading else heading
+    return dict(state="ready", version=edition["version"], heading=title, original=heading,
+                titleStamp=digest(title), bodyStamp=digest(body), imageCount=edition["total"])
+
+
+def layouts(rows, headings):
+    details = {}
+    for row in rows:
+        if row.get("state") == "done":
+            continue
+        if row.get("archiveLayout") and row["id"].startswith("archive-"):
+            details[row["id"]] = row["archiveLayout"]
+            continue
+        for output in row.get("production", []):
+            project = output.get("project")
+            if not project or output["kind"] != "article" or output["state"] != "ready":
+                continue
+            try:
+                revision, _ = _source(project, row["id"], output["key"])
+                details[project] = _layout_info(editions.lookup(root(), revision), headings.get(project))
+            except (Conflict, KeyError, OSError, ValueError):
+                details[project] = dict(state="pending")
+    return details
 
 
 def _prepare_primary(pm, q, folder, main, pid):
@@ -141,8 +246,20 @@ def prepare_all():
         if item["state"] != "ready" or item.get("hidden") or item.get("done"):
             continue
         try:
-            editions.prepare(folder, pm, item["project"], *_publication(q, slug, item))
-            if not _edited(pm, q, slug, item):
+            if ((pm._project_dir(item["project"]) / "meta.json").is_file()
+                    and article_sent.read(pm, item["project"])):
+                continue
+            original = not _body_edited(pm, q, slug, item)
+            if original and item.get("run"):
+                try:
+                    current = pm.get(item["project"])
+                    if (current.primary_target or current.id) == item["variant"]:
+                        reading_cards.advance(folder, *_immutable(q, slug, item), lambda: pm.get(item["variant"]),
+                                              automation.get_skill_runner)
+                except Exception as exc:
+                    log.warning("Reading card check deferred (%s)", type(exc).__name__)
+            if original:
+                editions.prepare(folder, pm, item["project"], *_publication(pm, q, slug, item))
                 managed.add(item["variant"])
         except Exception as exc:
             log.warning("WeChat publication deferred (%s)", type(exc).__name__)

@@ -144,3 +144,170 @@ def test_new_manual_and_slack_primary_rebuild_after_edits(tmp_path, monkeypatch)
     monkeypatch.setattr(wa.review, "_current", lambda: (None, {}))
     monkeypatch.setattr(wa.review_preparation, "resolve", lambda *a: (NS(kind="article"), dict(project="v")))
     assert wa._current("v", "review", "key")["state"] == "ready"
+
+
+def test_desk_uses_current_heading_without_requiring_second_body_copy_for_title_only_edits():
+    from src.api.routers.wechat_articles import _layout_info
+
+    def preview(title, change="body", suggested=None):
+        return _layout_info({"state": "ready", "total": 1, "version": title,
+                             "html": '<section style="margin:0">\n<h1><span>' + title +
+                                     '</span></h1><p>' + change + '</p><h1>Second</h1></section>'}, suggested)
+    a = preview("A &amp; B")
+    b = preview("New")
+    c = preview("New", "edited")
+    assert a["heading"] == "A & B" and a["imageCount"] == 1
+    assert a["titleStamp"] != b["titleStamp"] == c["titleStamp"]
+    assert a["bodyStamp"] == b["bodyStamp"] != c["bodyStamp"]
+    suggestion = {"original": "A & B", "title": "Short"}
+    assert preview("A &amp; B", suggested=suggestion)["heading"] == "Short"
+    assert preview("User edit", suggested=suggestion)["heading"] == "User edit"
+    assert _layout_info({"state": "preparing"}) == {"state": "preparing"}
+
+
+def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkeypatch, tmp_path):
+    from threading import Lock
+    from src.core.file_utils import write_json_atomic
+    from src.services import review_delivery
+
+    pm = NS(list_summaries=lambda **kwargs: [])
+    q = semianalysis.Queue(tmp_path / "queue.json")
+    desk = NS(path=tmp_path / "owner", lock=Lock(), rows={}, items=lambda _: [])
+    shelf = desk.path / "delivery" / "shelf"
+    shelf.mkdir(parents=True)
+    monkeypatch.setattr(wa.publications, "queue", lambda: q)
+    monkeypatch.setattr(wa, "get_project_manager", lambda: pm)
+    monkeypatch.setattr(wa.review, "_current", lambda: (desk, {}))
+    monkeypatch.setattr(wa.review.review_preparation, "present", lambda *_: [])
+    monkeypatch.setattr(wa.review.monthly_agent, "summary", lambda *_: None)
+    slug = "example"
+    key = "archive-" + semianalysis.digest(slug)
+    text = "# 这份手改过\n\n保留，作为独立历史副本。"
+    rev = semianalysis.digest(text)
+    article = shelf / (rev + ".md")
+    article.write_text(text, encoding="utf-8")
+    item = dict(project=key, revision=rev, date="2026-12-01", title="这份手改过", images=0,
+                originalTitle="Example", url="https://newsletter.semianalysis.com/p/" + slug, label="留存译稿")
+    write_json_atomic(shelf / "index.json", [item])
+    assert not wa.history(q, [], desk=desk)
+    ed.prepare(wa.root(), pm, key, rev, lambda: text)
+    assert not wa.history(q, [])  # Slack disconnected or a different account.
+    row, = wa.history(q, [], desk=desk)
+    assert row["id"] == key and row["historyOnly"] and row["production"][0]["key"] == rev
+    assert wa.layouts([row], {})[key]["heading"] == "这份手改过"
+    app = FastAPI()
+    app.include_router(wa.router)
+    app.include_router(wa.review.router)
+    client = TestClient(app)
+    params = {"key": key, "output": rev}
+    base = "/api/wechat/articles/" + key
+    assert client.get(base, params=dict(params, key="archive-other")).status_code == 409
+    result = client.get(base, params=dict(params, full="true")).json()
+    assert "手改过" in result["html"]
+    link = f"/review/followups/{key}/result/{rev}"
+    assert client.get(link).json()["text"] == text
+    payload = dict(version=result["version"])
+    assert client.post(base + "/copy", params=params, json=payload).status_code == 200
+    change = dict(owner=review_delivery.digest(desk.path.name), key=key, platform="wechat", step="title", stamp=rev)
+    assert client.post("/review/usage", json=change).json()["wechat"]["title"]["stamp"] == rev
+    assert client.post("/review/usage", json=dict(change, owner="0"*24)).status_code == 409
+    assert not q.items() and article.read_text(encoding="utf-8") == text
+    old = desk
+    desk = NS(path=tmp_path / "stranger", lock=Lock())
+    assert not wa.history(q, [], desk=desk)
+    assert client.post(base + "/copy", params=params, json=payload).status_code == 409
+    desk = old
+    article.write_text("# 别的稿子", encoding="utf-8")
+    assert client.get(base, params=params).status_code == 409
+    assert client.post(base + "/copy", params=params, json=payload).status_code == 409
+    assert client.get(link).status_code in (404, 409)
+    assert not wa.history(q, [], desk=desk)
+    write_json_atomic(shelf / "index.json", [dict(item, revision="../outside")])
+    assert not wa.history(q, [], desk=desk)
+
+
+def test_fix_only_anchored_newsletter_galleries_and_scale_large_images(tmp_path):
+    from urllib.parse import quote
+    from src.services.article_figures import restore
+
+    first, middle, last = [f"https://substack-post-media.s3.amazonaws.com/public/images/{i:08}-1234-abcd-1234-100000000000_"
+                           + ("8200x3600.png" if i == 2 else "800x530.png") for i in range(1, 4)]
+    preview = "https://substackcdn.com/image/fetch/$s_!aa!,w_1456,c_limit,f_auto/" + quote(middle, safe="")
+    source = tmp_path / "source.html"
+    original = f"# 中文\n\n![原图]({first})\n\n*图源：作者*"
+    assert restore(source, original) == original
+    source.write_text(f'<div class="body markup"><figure><img src="{first}"><img src="{preview}">'
+                      f'<img src="{last}"></figure></div>', encoding="utf-8")
+    complete = original.replace("\n\n*图源", f"\n\n![]({preview})\n\n![]({last})\n\n*图源")
+    assert restore(source, original) == complete
+    assert restore(source, complete) == complete
+    assert restore(source, complete.replace(preview, middle)) == complete
+    assert restore(source, original + "\n" + original) == original + "\n" + original
+    for text in ("明确不配图", "行内" + original.splitlines()[2], "~~~\n" + original + "\n~~~"):
+        assert restore(source, text) == text
+    for bad in ("file:///secret.png", "https://substackcdn.com.evil.test/z", "https://elsewhere.test/x"):
+        source.write_text(f'<div class="body markup"><figure><img src="{first}"><img src="{bad}"></figure></div>')
+        assert restore(source, original) == original
+
+
+def test_quoted_post_uses_identical_media_id_only_for_missing_newsletter_thumbnail(monkeypatch, tmp_path):
+    from src.core.public_resources import UnsafeResourceError
+
+    original = "https://pbs.substack.com/media/ABcD0e_a-pQRs1.jpg"
+    canonical = "https://pbs.twimg.com/media/ABcD0e_a-pQRs1.jpg"
+    seen = []
+
+    def fetch(url, *, timeout, max_bytes):
+        assert timeout == 22 and max_bytes == wi.MAX_INPUT
+        seen.append(url)
+        if url == canonical:
+            return raster(), "image/png"
+        raise UnsafeResourceError("Resource HTTP status 403")
+
+    monkeypatch.setattr(wi, "fetch_public_bytes", fetch)
+    asset = wi.cache(tmp_path, None, "project", original)
+    assert wi.cache(tmp_path, None, "project", original) == asset
+    assert seen == [original, canonical]
+    for url in (original + "?file=arb", original.replace("com/", "com.example/"),
+                original.replace("ABcD", "../ABcD"), original.replace("ABcD", "%2fABcD")):
+        seen.clear()
+        with pytest.raises(UnsafeResourceError):
+            wi._source(None, "project", url)
+        assert seen == [url]
+
+
+def test_renaming_a_frozen_article_keeps_the_same_polished_body_and_embedded_gallery(tmp_path, monkeypatch):
+    q = semianalysis.Queue(tmp_path / "jobs.json")
+    q.request("test", "https://newsletter.semianalysis.com/p/test")
+    q.update("test", project="story")
+    body = "\n\n导语\n\n![](https://example.com/a.png)\n\n![](https://example.com/b.png)\n"
+    q.finish("test", "# 原题" + body, "version", 2)
+    version = tmp_path / "version"
+    version.mkdir()
+    (version / "meta.json").write_text("{}")
+    meta = NS(title_translation="原题")
+    pm = NS(get=lambda pid: meta, list_summaries=lambda **kwargs: [], _project_dir=lambda pid: tmp_path / pid,
+            get_translation_summary=lambda pid: NS(total_paragraphs=3, translated_paragraphs=3),
+            project_export_service=NS(export_markdown=lambda *a, **kw: "# 主编改题\n\n段落编辑器的内容"))
+    monkeypatch.setattr(wa, "get_project_manager", lambda: pm)
+    monkeypatch.setattr(wa.publications, "queue", lambda: q)
+    monkeypatch.setattr(wi, "fetch_public_bytes", lambda url, **kw: (raster("red" if "a.png" in url else "blue"), {}))
+    entry, = q.present([])
+    args = ("story", entry["id"], entry["production"][0]["key"])
+    wa.prepare_all()
+    before = wa._layout_info(wa._current(*args))
+    meta.title_translation = "主编改题"
+    assert wa._current(*args)["state"] == "pending"
+    wa.prepare_all()
+    after = wa._layout_info(wa._current(*args))
+    assert after["heading"] == "主编改题" and after["imageCount"] == 2
+    assert after["bodyStamp"] == before["bodyStamp"] and after["titleStamp"] != before["titleStamp"]
+    assert wa.review_text(*args)["text"] == "# 主编改题" + body
+    assert q.result(*args[1:])["text"] == "# 原题" + body
+    (version / "sections").mkdir()
+    section = version / "sections" / "1.json"
+    section.write_text("{}")
+    import os
+    newer = q._file("test", args[2]).stat().st_mtime_ns + 2_000_000_000
+    os.utime(section, ns=(newer, newer))
+    assert wa.review_text(*args)["text"] == "# 主编改题\n\n段落编辑器的内容"

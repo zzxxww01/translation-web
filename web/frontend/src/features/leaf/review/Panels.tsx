@@ -189,10 +189,10 @@ export function Panels({ modal, board, show, autoNext, setAutoNext, refresh, fet
             )}
           </>
         )}
-        <label className="choiceSwitch">
+        {!board.workspace && <label className="choiceSwitch">
           <input type="checkbox" checked={autoNext} onChange={(e) => setAutoNext(e.target.checked)} />
           复制成功后自动打开下一篇
-        </label>
+        </label>}
         <div className="between end wrap">
           <Link to="/slack" className="linkbtn">
             前往 Slack <ArrowUpRight />

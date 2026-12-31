@@ -132,14 +132,18 @@ def get_task_fallback_aliases(task_type: str) -> tuple[str, ...]:
 
 
 def with_longform_fallbacks(provider: LLMProvider) -> LLMProvider:
+    return with_task_fallbacks(provider, "longform")
+
+
+def with_task_fallbacks(provider: LLMProvider, task_type: str) -> LLMProvider:
     """Derive a task-local facade, retaining the phase's configured first choice."""
     from .provider_adapter import ProviderAdapter
 
     adapter = getattr(provider, "_route_adapter", None)
     if not isinstance(adapter, ProviderAdapter) or not hasattr(adapter, "fallback_strategy"):
         return provider
-    primary = get_task_model_alias("longform")
-    backups = get_task_fallback_aliases("longform")
+    primary = get_task_model_alias(task_type)
+    backups = get_task_fallback_aliases(task_type)
     if not backups:
         return provider
     if adapter.model_alias == backups[0]:
@@ -173,7 +177,7 @@ def get_llm_provider_for_task(task_type: str) -> LLMProvider:
     )
 
     provider = create_llm_provider(model_alias)
-    return with_longform_fallbacks(provider) if task_type == "longform" else provider
+    return with_task_fallbacks(provider, task_type)
 
 
 def create_llm_provider(provider: str | None = None, model: str | None = None, **kwargs) -> LLMProvider:

@@ -1,4 +1,5 @@
 import { apiClient, ApiErrorWrapper } from '@/shared/api/client';
+import { localProgress } from './localProgress';
 
 export interface Proof {
   status: 'pending' | 'verified' | 'decision' | 'error';
@@ -73,6 +74,8 @@ export const displayTime = (at: number) =>
     : '';
 
 export interface ReviewItem extends ReviewSummary {
+  delivery?: Delivery;
+  previousEdition?: Draft | null;
   materials?: {
     quote: string;
     files: { id: string; kind: 'image' | 'video' | 'audio'; name: string; size: number }[];
@@ -104,12 +107,18 @@ export interface Output {
   project?: string;
   job?: string;
   files?: string[];
+  imageCount?: number;
 }
 
 export const preparing = (row: Followup) => row.state === 'open' && !!row.production?.length &&
   row.production.every(p => ['pending', 'running', 'retry'].includes(p.state));
 
 export interface Followup {
+  historyOnly?: boolean;
+  originalTitle?: string;
+  context?: { mine: boolean; at: number; text: string; author?: string; url: string }[];
+  linkedId?: string;
+  acknowledgedAt?: number;
   messageTs?: string;
   permalink?: string;
   production?: Output[];
@@ -135,7 +144,49 @@ export interface Followup {
   } | null;
 }
 
+export interface Delivery {
+  titleStamp: string;
+  bodyStamp: string;
+  mediaStamp: string;
+  imageCount: number;
+  origin: string;
+  screens: { id: string; at: number }[];
+  note?: string;
+  aliases?: string[];
+  original?: string;
+  extraLinks?: string[];
+}
+export type Platform = 'xhs' | 'wechat' | 'other' | 'slack';
+export type Step = 'media' | 'body' | 'title' | 'reply' | 'published' | 'later' | 'view';
+export type Usage = Partial<Record<Platform, Partial<Record<Step, { stamp: string; at: number }>>>>;
+export interface Layout {
+  state: string;
+  version?: string;
+  heading?: string;
+  original?: string;
+  titleStamp?: string;
+  bodyStamp?: string;
+  imageCount?: number;
+}
+export interface Supplement {
+  project: string;
+  title: string;
+  model: string;
+  version: string;
+  patches: { source: string; text: string }[];
+  galleries?: { position: number; figures: string[] }[];
+}
+export interface DeliveryWorkspace {
+  owner: string;
+  posts: Record<string, Delivery>;
+  layouts?: Record<string, Layout>;
+  articles: Followup[];
+  supplements?: Supplement[];
+  usage: Record<string, Usage>;
+  unavailable?: boolean;
+}
 export interface ReviewBoard {
+  workspace?: DeliveryWorkspace;
   followups?: Followup[];
   monthly?: MonthlySummary | null;
   items: ReviewSummary[];
@@ -198,6 +249,10 @@ const summary = <T extends ReviewSummary>(item: T): T => ({
 const detail = (item: ReviewItem) => ({ ...summary(item), checks: item.checks?.map(notice) });
 export const loadBoard = async (signal: AbortSignal) => {
   const board = await apiClient.get<ReviewBoard>('/review', { retry: false, signal });
+  if (!board.enabled && board.workspace?.owner === 'local') {
+    const articles = [...(board.followups ?? []), ...board.workspace.articles];
+    board.workspace.usage = Object.fromEntries(articles.map(a => [a.id, localProgress(a.id)]));
+  }
   return { ...board, items: board.items.map(summary) };
 };
 export const loadItem = (id: string, signal?: AbortSignal) =>

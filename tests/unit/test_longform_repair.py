@@ -113,10 +113,10 @@ def test_desk_reader_uses_the_same_saved_edit_as_the_wechat_preview(env, monkeyp
     q.update("chips", project="chips")
     item = q.finish("chips", "# 原定稿\n\n正文", "chips", 2)
     key, rev = "sa-" + digest("chips"), item["revision"]
-    monkeypatch.setattr(wa, "_edited", lambda *args: False)
+    monkeypatch.setattr(wa, "_body_edited", lambda *args: False)
     before = review.prepared_result(key, rev, Response())
     assert "原定稿" in before["text"]
-    monkeypatch.setattr(wa, "_edited", lambda *args: True)
+    monkeypatch.setattr(wa, "_body_edited", lambda *args: True)
     monkeypatch.setattr(pm.project_export_service, "export_markdown",
                         lambda pid, preview_only: "# 人工修改后\n\n最新正文" if preview_only and pid == "chips" else "")
     current = review.prepared_result(key, rev, Response())
@@ -315,3 +315,87 @@ def test_an_unrelated_edit_survives_patching_the_original(env):
     assert count == 2 and "新的人工结论。" in final and "原来的结论。" not in final
     with pytest.raises(ValueError, match="figures"):
         lr.patched_markdown(pm, "chips", "source", raw + "\n\n![](https://example.org/image.png)")
+
+
+def test_month_spelled_in_prose_can_be_localized_but_not_invented():
+    gap = lr.Gap("body", "s", "p", "Prices from August, 2025 for 12 GPUs.", "", "", "", "")
+    text = "12 块 GPU 的价格取自 2025 年 8 月。"
+    assert lr._check(gap, text, []) == text
+    for bad in ("12 块 GPU 的价格取自 2025 年 9 月。", "8 块 GPU 的价格取自 2025 年 12 月。",
+                "12 块 GPU 的价格取自 2026 年 8 月。"):
+        with pytest.raises(ValueError):
+            lr._check(gap, bad, [])
+
+
+def test_historical_completed_primary_is_in_library_once_and_stale_copy_fails(env):
+    pm, q, runner = env
+    section = pm.get_sections("chips")[0]
+    section.title_translation = "芯片是如何工作的"
+    section.paragraphs[0].add_translation("细看 2026 年的市场", "human", tokenized_text=TARGET)
+    pm._save_section("chips", section)
+    wa.prepare_all()
+    assert not q.items() and not runner.jobs
+    row, = wa.history(q, [])
+    output, = row["production"]
+    assert row["historyOnly"] and row["title"] == "芯片展望"
+    assert not wa.history(q, [row])
+    assert wa._current("chips", row["id"], output["key"])["state"] == "ready"
+    pm.merge_meta_fields("chips", fields={"title_translation": "我手改的标题"})
+    with pytest.raises(wa.HTTPException) as exc:
+        wa._current("chips", row["id"], output["key"])
+    assert exc.value.status_code == 409
+    wa.prepare_all()
+    assert wa.history(q, [])[0]["title"] == "我手改的标题"
+    article_sent.mark(pm, "chips", "chips")
+    assert wa.history(q, []) == []
+
+
+def test_publication_edited_heading_wins_over_richer_immutable_copy(env):
+    pm, q, runner = env
+    wa.prepare_all()
+    wa.prepare_all()
+    row, = q.present([])
+    item = q.items()["chips"]
+    assert "补译" in row["production"][0]["label"]
+    key, output = row["id"], item["revision"]
+    assert "芯片展望" in wa.review_text("chips", key, output)["text"]
+    pm.merge_meta_fields("chips", fields={"title_translation": "人工修改的标题"})
+    assert "人工修改的标题" in wa.review_text("chips", key, output)["text"]
+    assert "人工修改的标题" not in q.result(key, output)["text"]
+
+
+def test_polished_reading_card_missing_from_editor_is_repaired_only_once(env):
+    from src.services import reading_cards
+
+    pm, q, runner = env
+    text = "# 人工标题\n\n原有手改。\n\n#### [A closer look at 2026](" + URL + ")\n\n" + \
+        "#### [完整中文](" + URL + ")\n\n[English prose stays here](" + URL + ")\n\n![图片](https://example.org/a.jpg)\n"
+    runner.values = {"g1": "细看 2026 年的市场"}
+    meta = pm.get("chips")
+    root = wa.root()
+    token = digest(text)
+    load = lambda: text
+    reading_cards.advance(root, token, load, lambda: meta, lambda: runner)
+    assert len(runner.jobs) == 1
+    reading_cards.advance(root, token, load, lambda: meta, lambda: runner)
+    rev, get = reading_cards.edition(root, token, load)
+    assert rev != token
+    assert get() == text.replace("A closer look at 2026", "细看 2026 年的市场")
+    reading_cards.advance(root, token, lambda: pytest.fail("already checked"), lambda: meta, lambda: runner)
+    assert len(runner.jobs) == 1
+    assert reading_cards.edition(root, digest("manual"), lambda: "manual")[1]() == "manual"
+    with pytest.raises(ValueError):
+        reading_cards.edition(root, token, lambda: "manual")[1]()
+
+
+def test_reading_cards_never_change_link_destinations_or_technical_tokens(env):
+    from src.services import reading_cards
+
+    pm, q, runner = env
+    links = ["High-NA EUV", "Claude 4", "AI GPU CPU", "完整中文", "Cerebras — Faster Tokens Please"]
+    source = "\n".join(f"#### [{name}]({URL})" for name in links)
+    source += "\n\n#### [Outside newsletter reference](https://example.com/p/abc)"
+    assert [g.source for g in reading_cards.gaps(source)] == [links[-1]]
+    for invalid in ("注入](https://wrong.com)[", "正文[链接]", "换成 5 个"):
+        with pytest.raises(ValueError):
+            reading_cards.replace(source, [invalid])

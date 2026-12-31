@@ -1,0 +1,146 @@
+import { expect, test, type Page } from './fixtures';
+
+const article = 'archive-' + '6'.repeat(32);
+const figure = 'c'.repeat(64) + '.jpg';
+const grant = { version: 'v1', ticket: 'a'.repeat(48), total: 1 };
+const clipboard = (page: Page) => page.evaluate(() => document.documentElement.dataset.paste);
+const byName = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+async function setup(page: Page) {
+  const meta = { original: 'New forecast', origin: '手改稿', aliases: ['旧标题'], imageCount: 0,
+    titleStamp: 'title', bodyStamp: 'body', mediaStamp: '', screens: [] };
+  const item = { id: 'p', version: '1', title: '气象周报', body: '周五有雨', state: 'ready', kind: '帖子',
+    taskType: '图文帖', platform: '小红书', postedAt: 44, chars: 4, delivery: meta, completeOnly: true, manual: true,
+    who: 'A', warnings: [], checks: [], thread: [], reason: '', materials: { files: [] } };
+  const note = { version: '1', state: 'open', author: 'B', postedAt: 40, draft: '', note: 'Any news?' };
+  const usage: Record<string, Record<string, Record<string, unknown>>> = {};
+  const workspace = {
+    owner: 'desk', posts: { p: meta }, usage,
+    articles: [{ ...note, id: article, kind: 'article', historyOnly: true, title: '一周回顾',
+      production: [{ project: article, key: 'revision', kind: 'article', state: 'ready', imageCount: 1, label: '补译' }] }],
+    layouts: { [article]: { state: 'ready', version: grant.version, imageCount: 1,
+      heading: '一周回顾', original: '一周回顾', titleStamp: 'heading', bodyStamp: 'article' } },
+  };
+  const board = { workspace, enabled: true, items: [item], sync: { last_sync: 101 },
+    followups: [
+      { ...note, id: 'dm', kind: 'dm', linkedId: 'room', title: '回复进度', draft: 'I will check.' },
+      { ...note, id: 'room', kind: 'channel', direct: true, title: '同步进度', draft: 'Thanks, team.' },
+    ] };
+  const writes: string[] = [];
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { document.documentElement.dataset.paste = text; },
+      write: async ([clip]: ClipboardItem[]) => {
+        const type = clip.types.includes('text/html') ? 'text/html' : 'text/plain';
+        document.documentElement.dataset.paste = await (await clip.getType(type)).text();
+      },
+    } });
+  });
+  const permit = { ...grant };
+  await page.route('**/api/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname.slice(4);
+    if (path === '/skills/me') return route.fallback();
+    const json = (data: unknown) => route.fulfill({ json: data });
+    if (req.method() === 'GET') {
+      if (path === '/review') return json(board);
+      if (path === '/review/p') return json(item);
+      if (path === '/wechat/articles/' + article) return json({
+        state: 'ready', version: grant.version, total: 1, processed: 1,
+        html: '<section><h1>一周回顾</h1><h2>图表</h2><p>保留<a href="https://example.com/">链接</a></p>' +
+          '<img src="/api/wechat/figures/' + figure + '"></section>',
+      });
+      if (path.startsWith('/wechat/figures/')) return route.fulfill({ contentType: 'image/png', body: '' });
+      return json({});
+    }
+    const data = req.postDataJSON();
+    writes.push(path + (data.op || data.step || ''));
+    if (path === '/review/usage') {
+      const log = usage[data.key] ??= {};
+      (log[data.platform] ??= {})[data.step] = { stamp: data.stamp, at: 50 };
+      return json(log);
+    }
+    if (path === '/review/p' && data.version === item.version) {
+      if (data.op === 'edit') {
+        Object.assign(item, { title: data.title, body: data.body });
+        meta.bodyStamp = 'revised';
+      } else if (data.op === 'copy') item.state = 'done';
+      item.version = String(Number(item.version) + 1);
+      return json(item);
+    }
+    if (path === '/wechat/articles/' + article + '/copy' && data.version === grant.version) return json(permit);
+    return route.fulfill({ status: 400 });
+  });
+  return { writes, usage, permit, errors };
+}
+
+test('progress stays with the edited text and destination, even after leaving and reloading', async ({ page }) => {
+  const { writes, errors } = await setup(page);
+  await page.goto('/workbench?review=p');
+  await byName(page, '微调').click();
+  await page.locator('.dl-editing textarea').fill('周五有雨，记得带伞。');
+  await byName(page, '保存手改').click();
+  await byName(page, '复制正文').click();
+  await expect.poll(() => clipboard(page)).toBe('周五有雨，记得带伞。');
+  await expect(page.locator('.dl-reader h2')).toHaveText('气象周报');
+  await expect(byName(page, '复制正文')).toHaveAttribute('data-style', 'done');
+  await page.getByLabel('取用平台').selectOption('wechat');
+  await expect(page.getByLabel('取用平台')).toBeEnabled();
+  await expect(byName(page, '复制正文')).not.toHaveAttribute('data-style', 'done');
+  await page.reload();
+  await page.getByLabel('取用平台').selectOption('xhs');
+  await expect(byName(page, '复制正文')).toHaveAttribute('data-style', 'done');
+  await byName(page, '复制标题').click();
+  await expect.poll(() => clipboard(page)).toEqual('气象周报');
+  await expect(page.locator('.dl-steps [data-style=done]')).toHaveCount(2);
+  expect(writes).toEqual(['/review/pedit', '/review/pcopy', '/review/usagebody',
+    '/review/usageview', '/review/usageview', '/review/usagetitle']);
+  expect(errors).toEqual([]);
+});
+
+test('linked Slack requests share a task but keep two independent reply drafts', async ({ page }) => {
+  const { writes, usage, errors } = await setup(page);
+  await page.goto('/workbench?task=room');
+  const reply = page.locator('.wk-reply');
+  await expect(reply).toHaveCount(2);
+  await reply.first().locator('.wk-copy').click();
+  await expect.poll(() => clipboard(page)).toEqual('I will check.');
+  await expect.poll(() => usage.dm?.slack?.reply).toBeTruthy();
+  expect(usage.room).toBeUndefined();
+  await reply.last().locator('.wk-copy').click();
+  await expect.poll(() => clipboard(page)).toEqual('Thanks, team.');
+  await expect.poll(() => usage.room?.slack?.reply).toBeTruthy();
+  expect(writes).toEqual(['/review/usagereply', '/review/usagereply']);
+  expect(errors).toEqual([]);
+});
+
+test('mobile historical article keeps links and images, refuses a stale image grant', async ({ page }) => {
+  const { permit, usage, errors, writes } = await setup(page);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto('/workbench');
+  await expect(page.locator('.dl-row')).toHaveCount(2);
+  await byName(page, '历史长文').click();
+  await page.locator('.dl-row').getByText('一周回顾').click();
+  await byName(page, '复制标题').click();
+  await expect.poll(() => clipboard(page)).toBe('一周回顾');
+  permit.total = 2;
+  await byName(page, '复制带图正文').click();
+  await expect(page.getByText('正文版本或图片有变动，请重新审核')).toBeVisible();
+  expect(await clipboard(page)).toBe('一周回顾');
+  expect(usage[article]?.wechat?.body).toBeUndefined();
+  permit.total = 1;
+  await byName(page, '复制带图正文').click();
+  await expect.poll(() => usage[article]?.wechat?.body).toBeTruthy();
+  const html = await clipboard(page);
+  expect(html).not.toContain('一周回顾');
+  expect(html).toContain('<h2>图表</h2>');
+  expect(html).toContain('href="https://example.com/"');
+  expect(html).toContain('/wx-media/' + grant.ticket + '/' + figure);
+  expect(await page.locator('.dl-steps').evaluate(x => x.scrollWidth <= x.clientWidth)).toBe(true);
+  expect(writes.filter(w => w.includes('usage'))).toEqual(['/review/usagetitle', '/review/usagebody']);
+  await byName(page, '任务列表').click();
+  await expect(page.locator('.dl-row')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});

@@ -59,6 +59,21 @@ def _no_comma(text):
     return " ".join(re.sub(r",(?=\s)", "", text).split())
 
 
+def _relay(raw, owner):
+    """Only a numbered series posted by one app under a human-authored thread header."""
+    root = raw[0]
+    if (root.get("bot_id") or not root.get("user") or root["user"] == owner
+            or not re.search(r"(?i):thread:|\bthread\b|串文", root.get("text") or "")
+            or len(root["text"]) >= 100 or gate.files(root)):
+        return set()
+    candidates = [m for m in raw[1:] if m.get("user") and m["user"] != owner
+                  and (NUMBER.match((m.get("text") or "").strip()) or OPEN_NUMBER.match((m.get("text") or "").strip()))]
+    if (len(candidates) < 2 or not candidates[0].get("bot_id")
+            or len({(m.get("bot_id"), m["user"]) for m in candidates}) != 1):
+        return set()
+    return {m["ts"] for m in candidates}
+
+
 def body(raw, owner, focus):
     """Collect the author's copy or an explicit numbered series, never requiring release signals."""
     snippets = []
@@ -66,11 +81,12 @@ def body(raw, owner, focus):
     author = raw[0].get("user")
     header = raw[0].get("text") or ""
     cue = focus or HINT.search(header)
+    relayed = _relay(raw, owner)
     chatting = False
     pending = False
     for m in raw:
         user = m.get("user")
-        if not user or user == owner or m.get("bot_id"):
+        if not user or user == owner or (m.get("bot_id") and m["ts"] not in relayed):
             continue
         text = (m.get("text") or "").strip()
         if SCHEDULE.fullmatch(" ".join(text.split())):
@@ -346,6 +362,8 @@ def scan(desk, allowed, channel, linked, folder, owner, rules, since):
 
     def inspect(c):
         roots = [t for cid, t in existing if cid == c]
+        # Once per existing desk. Keep the incremental index for all other threads.
+        db.seed_topics(c, {"source-attachments-v3:" + owner: roots})
         # Repair only previously parked drafts, once. Do not invalidate the channel's index.
         parked = [t for t in roots if existing[c, t].get("parked") == "等待补齐 Slack 原稿"]
         if parked:
@@ -379,6 +397,10 @@ def scan(desk, allowed, channel, linked, folder, owner, rules, since):
                         )
                 if (c,t) in existing and result.get("state") in ("missing_source", "gap"):
                     result["watchDraft"] = True
+                if result.get("state") in ("go", "wait"):
+                    from src.services.review_delivery import returned
+                    if shots := returned(raw, owner):
+                        result["screensByOwner"] = shots
                 db.social_checked(c, t, rev, result)
             except Exception as exc:
                 log.warning("Slack completeness check deferred (%s)", type(exc).__name__)

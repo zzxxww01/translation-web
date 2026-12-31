@@ -7,7 +7,7 @@ from threading import RLock
 import pytest
 
 from src.api.routers import review
-from src.core.file_utils import write_json_atomic
+from src.core.file_utils import read_json, write_json_atomic
 from src.services import social_editor, social_archive, social_evidence, social_feed
 from src.services.review import Desk
 from src.services.slack_store import SlackStore
@@ -601,3 +601,276 @@ def test_reply_target_is_available_separately_without_the_internal_instruction(e
     row = env.desk.rows[v["id"]]
     assert row["source"] == POST
     assert materials(row, env.db.thread(C, ts(0)))["quote"] == "https://x.com/example/status/123"
+
+
+def test_curated_app_parts_have_images_not_unselected_bots_or_owner_replies(env):
+    from src.services import social_changes
+
+    def shot(n, user=AUTHOR, **kwargs):
+        return msg(n, f"{n}/5 {POST}", user=user, files=[dict(id=f"F1234567{n}", mimetype="image/png")],
+                   **kwargs)
+
+    parts = [shot(i, bot_id="B12345678") for i in range(1, 6)]
+    raw = [msg(0, "Original post"), *parts, shot(6, bot_id="B12345678"), shot(7, user=ME)]
+    files, _, missing, videos = social_changes.attachments(raw, parts, ME)
+    assert files == [f"F1234567{n}" for n in range(1, 6)] and not videos and not missing
+
+
+def test_admitted_illustration_takes_precedence_over_initial_text(env):
+    env.put(msg(0, POST), msg(1, "thank you", user="OPS"),
+            msg(2, "additional images", files=[dict(id="F12345678", mimetype="image/png")]))
+    (item,) = env.scan()
+    assert env.desk.rows[item["id"]]["social"]["imageIds"] == ["F12345678"]
+    assert item["taskType"] == "图文帖"
+
+
+def post_version(env, original, *, key=None, title="帖子页选中", body="编辑选定的版本\n\n#保留话题", updated=BASE+10,
+                 raw=None, kind="manual"):
+    from src.services.post_drafts import PostDraftStore, slack_draft_id
+
+    store = PostDraftStore(env.path / "test-posts")
+    env.desk.drafts = store
+    key = key or slack_draft_id(C, ts(0))
+    doc = store.put_system(dict(
+        id=key, source="manual" if key.startswith("m_") else "slack", auto=False,
+        state=dict(originalText=original, selectedTitle=title, generatedTitles=["未选标题"], currentVersionId="v1",
+                   versions=[dict(id="v1", type=kind, content=body), dict(id="v2", type="optimization", content="别的版本")])))
+    doc["updated_at"] = updated
+    if raw:
+        doc.update(raw)
+    write_json_atomic(store._path(key), doc)
+    return store._path(key)
+
+
+def first_final(env, text=POST):
+    env.put(msg(0, text))
+    (item,) = env.scan()
+    r = env.desk.rows[item["id"]]
+    return env.desk._save(r, state="ready", title="初始标题", body="已校对的旧正文", assessed=True)
+
+
+def test_user_copy_is_pulled_by_selected_version_after_slack_stops_changing(env):
+    from src.services.review_actions import Conflict
+
+    first = first_final(env, "1/ " + POST)
+    f = post_version(env, POST)
+    before = f.read_bytes()
+    (item,) = env.scan()
+    current = env.desk.detail(item["id"], env.allowed)
+    assert item["title"] == "帖子页选中" and item["manual"] and current["body"] == "编辑选定的版本\n\n#保留话题"
+    assert current["previousEdition"]["body"] == first["body"]
+    assert f.read_bytes() == before and env.scan() == [item]
+    local = env.desk.detail(item["id"], env.allowed, dict(op="edit", version=item["version"], body="我亲自改的"))
+    assert env.scan()[0]["version"] == local["version"]
+    assert env.desk.detail(item["id"], env.allowed)["body"] == "我亲自改的"
+    post_version(env, POST, body="另一版", updated=BASE + 15)
+    assert env.desk.detail(item["id"], env.allowed)["body"] == "我亲自改的"
+    with pytest.raises(Conflict):
+        env.desk.detail(item["id"], env.allowed, dict(op="copy", version=first["version"]))
+
+
+def test_copy_gets_blocked_when_a_previously_linked_post_changed(env):
+    from src.services.review_actions import Conflict
+
+    r = first_final(env)
+    post_version(env, POST)
+    (current,) = env.scan()
+    post_version(env, POST, updated=BASE+30, body="新手改")
+    with pytest.raises(Conflict):
+        env.desk.detail(r["id"], env.allowed, dict(op="copy", version=current["version"]))
+    assert env.desk.detail(r["id"], env.allowed)["body"] == "新手改"
+
+
+def test_standalone_draft_matches_only_unique_full_copy_never_a_candidate_title(env):
+    r = first_final(env)
+    post_version(env, POST, key="m_123456789abc", title="")
+    (item,) = env.scan()
+    assert item["title"] == r["title"] and item["draft_id"] == "m_123456789abc"
+    assert env.desk.rows[item["id"]]["body"].endswith("#保留话题")
+
+
+@pytest.mark.parametrize("mismatch", ["duplicate", "link", "short", "other", "automatic"])
+def test_cannot_attach_an_ambiguous_or_stale_post(env, mismatch):
+    text = "New devices arrived yesterday." if mismatch == "short" else POST
+    r = first_final(env, text)
+    if mismatch == "duplicate":
+        post_version(env, POST, key="m_fedcba987654")
+    post_version(env, text + (" https://not-original.test" if mismatch == "link" else ""),
+                 key="s_C22222222_" + ts(0).replace(".", "_") if mismatch == "other" else "m_123456789abc",
+                 kind="translation" if mismatch == "automatic" else "manual",
+                 raw={"auto": True} if mismatch == "automatic" else None)
+    assert env.scan()[0]["title"] == r["title"]
+
+
+def test_handoff_guidance_does_not_publish_or_turn_returned_images_into_artwork(env):
+    r = first_final(env)
+    env.put(msg(1, "Preview", user=ME, files=[dict(id="F12345678", mimetype="image/png")]))
+    (item,) = env.scan()
+    assert item["version"] == r["version"] and item["state"] == "ready"
+    detail = env.desk.detail(r["id"], env.allowed)
+    assert detail["materials"]["files"] == []
+    assert detail["delivery"]["screens"][0]["id"] == "F12345678"
+    assert not detail["delivery"].get("published")
+
+
+def test_clean_final_does_not_strip_link_labels_or_alter_original_dates():
+    from src.services.review_delivery import clean
+
+    original = "Renewals in January of next year."
+    body = ("许可证将在明年 1 月续期。\nexample.org/a?b=1 (https://example.org/a?b=1)\n"
+            "a@b.cn (mailto:a@b.cn)\n报告 (https://x.org/a)\n"
+            "b.cn/w (https://b.cn/w?x=1)\n#保留")
+    final = clean(original, body, ts(0))
+    assert final == ("许可证将在 2027 年 1 月续期。\nhttps://example.org/a?b=1\n"
+                     "a@b.cn\n报告 (https://x.org/a)\nb.cn/w (https://b.cn/w?x=1)\n#保留")
+    assert clean(original, final, ts(0)) == final
+    assert clean(POST, "明年 1 月", ts(0)) == "明年 1 月"
+
+
+def test_link_and_number_change_retains_a_custom_caption_and_title(env):
+    s = env
+    source = POST + " We installed 17 units. https://example.com/a"
+    r = first_final(s, source)
+    edited = s.desk.detail(r["id"], s.allowed, dict(op="edit", version=r["version"], title="实测",
+                           body="我们装了 17 台。https://example.com/a\n\n#实验"))
+    s.put(msg(0, source.replace("17", "18").replace("/a", "/b"), edited=dict(ts=ts(2))))
+    (item,) = s.scan()
+    updated = s.desk.detail(r["id"], s.allowed)
+    assert item["state"] == "ready" and updated["title"] == "实测"
+    assert updated["body"] == "我们装了 18 台。https://example.com/b\n\n#实验"
+    assert updated["previousEdition"]["body"] == edited["body"]
+    assert updated["version"] != edited["version"] and updated["manual"]
+
+
+def test_app_relay_must_be_a_single_numbered_series_under_a_human_thread_header():
+    from src.services.social_complete import body
+
+    header = msg(0, ":thread: Foundry earnings")
+    parts = [msg(i, f"{i}/ " + POST, user="U93210401", bot_id="B88888888",
+                 files=[dict(id=f"F1234567{i}", mimetype="image/png")]) for i in range(1, 4)]
+    noise = msg(5, "Generated by an app.", user="U93210402", bot_id="B99999999")
+    assert body([header, *parts, noise], ME, False) == (parts, None)
+    assert body([header, parts[0], parts[2]], ME, False)[0] == []
+    assert not body([header, *parts[:2], dict(parts[-1], bot_id="B99999999")], ME, False)[0]
+    assert not body([header, parts[0]], ME, False)[0]
+    assert not body([parts[0], *parts[1:]], ME, False)[0]
+    regular = msg(0, POST)
+    assert body([regular, *parts], ME, False)[0] == [regular]
+
+
+def test_user_steps_survive_restart_are_scoped_and_never_approve_or_send(env):
+    from src.services import review_delivery as delivery
+    from src.services.review_actions import Conflict
+
+    row = first_final(env)
+    key = row["id"]
+    meta = delivery.workspace(env.desk, env.allowed)
+    ver = meta["posts"][key]["bodyStamp"]
+    store = lambda **kwargs: delivery.record(env.desk, {key}, **dict(
+        owner=meta["owner"], key=key, stamp=ver, platform="xhs", step="body") | kwargs)
+    with pytest.raises(Conflict):
+        store(owner="other")
+    with pytest.raises(KeyError):
+        store(key="hidden")
+    store()
+    store(platform="wechat", step="title", stamp="abc")
+    usage = delivery.usage(env.make(), {key})
+    assert usage[key]["xhs"]["body"]["stamp"] == ver
+    assert usage[key]["wechat"]["title"]["stamp"] == "abc"
+    assert "published" not in usage[key]["xhs"] and "title" not in usage[key]["xhs"]
+    assert not delivery.usage(env.desk, set())
+    assert env.desk.rows[key] == row
+    store(step="published")
+    store(step="published", stamp="")
+    assert "published" not in delivery.usage(env.desk, {key})[key]["xhs"]
+    assert env.desk.rows[key]["state"] == "ready"
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_new_source_merges_unrelated_paragraphs_but_does_not_replace_manual_rewrites(env, conflict):
+    source = POST + "\n\nThe prototype is still under test."
+    first = first_final(env, source)
+    key = first["id"]
+    baseline = "我们发布了首个开放硬件设计。\n\n样机仍在测试中。"
+    row = env.desk._save(first, body=baseline, title="开放硬件设计")
+    mine = baseline.replace("我们发布了", "实验室推出了") + "\n\n#硬件"
+    env.desk.detail(key, env.allowed, dict(op="edit", version=row["version"], body=mine, title="我改的标题"))
+    changed = source.replace("open hardware", "open software") if conflict else source.replace("still under test", "now shipping")
+    env.put(msg(0, changed, edited=dict(ts=ts(5))))
+    (item,) = env.scan()
+    assert item["state"] == "working"
+    new = "首个开源软件已发布。\n\n样机仍在测试中。" if conflict else "首个开源硬件设计已发布。\n\n样机现已发货。"
+
+    async def produce(text, **kwargs):
+        assert text == changed
+        return dict(stages=[new] * 4, title="另一个标题", checks=[], warnings=[])
+
+    asyncio.run(env.desk.process(key, env.allowed, None, produce))
+    saved = env.desk.detail(key, env.allowed)
+    assert saved["manual"] and saved["title"] == "我改的标题"
+    if conflict:
+        assert saved["state"] == "check" and saved["body"] == mine and saved["suggestion"] == new
+    else:
+        assert saved["state"] == "ready" and not saved["suggestion"]
+        assert saved["body"] == mine.replace("仍在测试中", "现已发货")
+        assert saved["previousEdition"]["body"] == mine
+        assert env.scan()[0]["version"] == saved["version"]
+
+
+def test_editing_a_taken_draft_commits_only_on_save(env):
+    row = first_final(env)
+    taken = env.desk.detail(row["id"], env.allowed, dict(op="copy", version=row["version"]))
+    edited = env.desk.detail(row["id"], env.allowed, dict(op="edit", version=taken["version"], body="我的新稿"))
+    assert edited["body"] == "我的新稿" and edited["previousEdition"]["body"] == taken["body"]
+    assert edited["state"] == "ready" and not edited["copied_at"]
+
+
+@pytest.mark.parametrize("keep", ["title", "body"])
+def test_only_the_field_changed_on_posts_can_replace_a_saved_desk_edit(env, keep):
+    r = first_final(env)
+    raw = dict(title="帖子页标题", body="帖子页正文")
+    post_version(env, POST, **raw)
+    current, = env.scan()
+    desk_copy = env.desk.detail(r["id"], env.allowed, dict(op="edit", version=current["version"],
+                                      **{keep: "工作台单独改过的" + keep}))
+    changed = "body" if keep == "title" else "title"
+    raw[changed] = "帖子页刚改的" + changed
+    newer = env.desk.rows[r["id"]]["deskEditedAt"] + 2
+    post_version(env, POST, updated=newer, **raw)
+    result = env.desk.detail(r["id"], env.allowed)
+    assert result[changed] == raw[changed]
+    assert result[keep] == desk_copy[keep] and result["previousEdition"][keep] == desk_copy[keep]
+    assert result["delivery"]["origin"] == "合并两处手改"
+    assert env.scan()[0]["version"] == result["version"]
+    raw[keep] = "另一次手动修改" + keep
+    post_version(env, POST, updated=newer + 10, **raw)
+    updated = env.desk.detail(r["id"], env.allowed)
+    assert updated[keep] == raw[keep] and updated["previousEdition"][keep] == desk_copy[keep]
+    assert updated["delivery"]["origin"] == "帖子页保存稿"
+
+
+def test_earlier_user_title_is_not_replaced_by_automatic_formatting(env):
+    first = first_final(env)
+    post_version(env, POST, title="我选择的标题", body="account.example (https://account.example)")
+    env.scan()
+    item = env.desk.detail(first["id"], env.allowed)
+    assert item["body"] == "https://account.example"
+    assert item["previousEdition"]["body"] == first["body"]
+    local = env.desk.detail(first["id"], env.allowed, dict(op="edit", version=item["version"], body="手动补充的另一段"))
+    post_version(env, POST, title="改了标题", body="account.example (https://account.example)",
+                 updated=env.desk.rows[first["id"]]["deskEditedAt"] + 1)
+    updated = env.desk.detail(first["id"], env.allowed)
+    assert updated["body"] == local["body"] and updated["title"] == "改了标题"
+
+
+def test_explicit_choice_on_auto_post_only_updates_its_title(env):
+    r = first_final(env)
+    f = post_version(env, POST, title="选定标题", body="自动生成的翻译", kind="translation", raw={"auto": True})
+    doc = read_json(f)
+    doc["state"].update(pickedTitle="选定标题")
+    write_json_atomic(f, doc)
+    current = env.desk.detail(r["id"], env.allowed)
+    assert current["title"] == "选定标题" and current["body"] == r["body"]
+    post_version(env, POST, title="另外生成的", body="自动补写", kind="translation", raw={"auto": True}, updated=BASE+80)
+    new = env.desk.detail(r["id"], env.allowed)
+    assert new["title"] == current["title"] and new["body"] == current["body"]

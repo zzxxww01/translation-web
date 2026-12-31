@@ -1192,3 +1192,40 @@ it('puts the Slack reply destination next to the checked copy without marking it
   expect(btn('标为已处理')).toBeTruthy();
   expect(apiClient.post).not.toHaveBeenCalled();
 });
+
+
+it('keeps the delivery reader on the same draft after copying, even when a post changes lanes', async () => {
+  const data = { ...board(), workspace: {
+    owner: 'account', articles: [], usage: {} as Record<string, unknown>,
+    posts: { a: { titleStamp: 't1', bodyStamp: 'b1', mediaStamp: 'm1', imageCount: 0, origin: '手改稿',
+      aliases: ['Old title'], screens: [] } },
+  } };
+  vi.mocked(apiClient.get).mockImplementation(async path => path === '/review' ? { ...data, items } :
+    items.find(i => path === '/review/' + i.id));
+  const old = vi.mocked(apiClient.post).getMockImplementation()!;
+  const progress: Record<string, Record<string, unknown>> = {};
+  vi.mocked(apiClient.post).mockImplementation(async (path, body, config) => {
+    if (path !== '/review/usage') return old(path, body, config);
+    const { key, step, stamp, platform } = body as Record<string, string>;
+    (progress[platform] ??= {})[step] = { stamp, at: 1 };
+    data.workspace.usage[key] = structuredClone(progress);
+    return data.workspace.usage[key];
+  });
+  await act(async () => { client.setQueryData(boardKey, data); });
+  await renderUpdates(() => btn('标题 a').click());
+  await waitForButton('复制正文');
+  await renderUpdates(() => btn('复制正文').click());
+  expect(writeText).toHaveBeenCalledWith('译文 a');
+  expect(container.querySelector('.dl-reader h2')?.textContent).toBe('标题 a');
+  expect(progress.xhs.body).toMatchObject({ stamp: 'b1' });
+  expect(progress.xhs.published).toBeUndefined();
+  await renderUpdates(() => btn('复制标题').click());
+  expect(writeText).toHaveBeenLastCalledWith('标题 a');
+  expect(progress.xhs.title).toMatchObject({ stamp: 't1' });
+  expect(container.querySelector('.dl-reader h2')?.textContent).toBe('标题 a');
+  await renderUpdates(() => btn('下一项').click());
+  await vi.waitFor(() => expect(container.querySelector('.dl-reader h2')?.textContent).toBe('标题 b'));
+  await search('Old title');
+  expect(container.querySelectorAll('.dl-row')).toHaveLength(1);
+  expect(container.querySelector('.dl-row')?.textContent).toContain('标题 a');
+});

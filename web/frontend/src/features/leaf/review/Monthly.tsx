@@ -18,7 +18,7 @@ import { boardKey, CopyFailure, writeValidated, type MonthlySummary } from './ap
 import './monthly.css';
 
 type Fields = Record<string, string | number | null>;
-type Report = MonthlySummary & {
+export type Report = MonthlySummary & {
   today: string;
   months: string[];
   sent: string[];

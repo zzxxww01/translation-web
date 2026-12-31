@@ -127,11 +127,12 @@ def _inspect(desk, cid, root, auth, since):
         answer = mine and re.search(r"[\w\u4e00-\u9fff]", re.sub(r":[\w+-]+:", "", text)) and not _PENDING.search(text)
         cancelled = bool(_CANCEL.fullmatch(text) or re.match(
             r"^(?:please\s+)?(?:hold off|pause this|stop translating|先别翻|暂停制作|先等一下)", text, re.I))
-        if not (cid.startswith("D") or candidate or links or answer or cancelled):
+        if not (cid.startswith("D") or candidate or links or answer or cancelled or mine):
             continue
         events.append(dict(root=root, ts=t, user=user, candidate=candidate, links=links,
                            answer=bool(answer), cancel=cancelled, own=mine,
-                           text=text[:500] if links or (mine and cid.startswith("D")) else ""))
+                           raw=raw[:120] if mine and not cid.startswith("D") else "",
+                           text=text[:500] if links or mine else ""))
     return events
 
 
@@ -321,6 +322,8 @@ def _entries(desk, allowed):
             view = _view(row, msg, root, events.get(c, []), changes, allowed[c])
             view["permalink"] = message_permalink(base, c, t, root)
             result[view["id"]] = row, view
+        from src.services.review_context import enrich
+        enrich(desk, allowed, auth, events, result)
         _add_media(desk, videos, changes, result, allowed, base)
         desk.followup_snapshot = stamp, result
         return result
@@ -329,6 +332,7 @@ def _entries(desk, allowed):
 def source(desk, allowed, key, version):
     """Resolve the actual question and its image evidence only on a deliberate open."""
     from src.services.review_materials import materials
+    from src.services.review_context import readable
 
     row, item = _entries(desk, allowed)[key]
     if item["kind"] not in ("dm", "channel") or item["state"] != "open":
@@ -352,7 +356,8 @@ def source(desk, allowed, key, version):
     messages = [desk.inbox.normalize_message(c, m) for m in inputs]
     selected = {"ts": root, "social": {"parts": [m["ts"] for m in inputs]}}
     pack = materials(selected, messages)
-    return {"text": messages[-1].get("text", "")[:1200], "images": [f["id"] for f in pack["files"]][:6]}
+    return {"text": readable(messages[-1].get("text", "")[:1200], desk, allowed),
+            "images": [f["id"] for f in pack["files"]][:6]}
 
 
 def items(desk, allowed):

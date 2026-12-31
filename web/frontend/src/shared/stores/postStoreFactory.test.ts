@@ -19,3 +19,17 @@ it('each Slack post gets its own store with the same version logic, and snapshot
   b.getState().clear();
   expect([b.getState().draftId, b.getState().versions.length]).toEqual([null, 0]);
 });
+
+
+it('distinguishes the default candidate from the title the user explicitly took', () => {
+  const store = createPostStore();
+  store.getState().setGeneratedTitles(['默认标题', '另一个'], 'first');
+  expect(postSnapshot(store.getState()).pickedTitle).toBe('');
+  store.getState().setSelectedTitle('另一个');
+  const saved = postSnapshot(store.getState());
+  expect(saved.pickedTitle).toBe('另一个');
+  store.getState().loadSnapshot(saved, 's_C1_1_2', 2);
+  expect(postSnapshot(store.getState()).pickedTitle).toBe('另一个');
+  store.getState().setGeneratedTitles(['第三个标题'], 'second');
+  expect(postSnapshot(store.getState()).pickedTitle).toBe('');
+});

@@ -31,12 +31,13 @@ export async function wechatPasteHtml(rawHtml: string, css: string, rendered?: s
 export async function writeRichClipboard(content: RichText | Promise<RichText>): Promise<void> {
   const ready = Promise.resolve(content);
   if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        'text/html': ready.then(({ html }) => new Blob([html], { type: 'text/html' })),
-        'text/plain': ready.then(({ text }) => new Blob([text], { type: 'text/plain' })),
-      }),
-    ]);
+    const formats = {
+      'text/html': ready.then(({ html }) => new Blob([html], { type: 'text/html' })),
+      'text/plain': ready.then(({ text }) => new Blob([text], { type: 'text/plain' })),
+    };
+    // A rejected grant must fail the write, even if the browser only requests one format.
+    for (const format of Object.values(formats)) void format.catch(() => {});
+    await navigator.clipboard.write([new ClipboardItem(formats)]);
     return;
   }
   const { html } = await ready;
@@ -50,8 +51,10 @@ export async function writeRichClipboard(content: RichText | Promise<RichText>):
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
-  const success = document.execCommand('copy');
-  selection?.removeAllRanges();
-  document.body.removeChild(container);
-  if (!success) throw new Error('Copy command failed');
+  try {
+    if (!document.execCommand('copy')) throw new Error('Copy command failed');
+  } finally {
+    selection?.removeAllRanges();
+    container.remove();
+  }
 }
