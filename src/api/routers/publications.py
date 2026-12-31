@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from src.api.dependencies import get_project_manager
-from src.services import article_sent, article_variants, longform_repair
+from src.services import article_figures, article_sent, article_variants, longform_repair
 from src.services.agent_translate import SKILL, find_outputs
 from src.services.semianalysis import MODEL, Queue, digest, slug_of
 from src.settings import settings
@@ -150,6 +150,7 @@ def check(q, slug, item):
     except ValueError:
         q.update(slug, state="attention", message="补译后图文校验未通过，已保留原文和译稿")
         return
+    text = article_figures.restore(pm._project_dir(pid) / "source.html", text)
     q.finish(slug, text, variant, total, repair_count=count)
 
 

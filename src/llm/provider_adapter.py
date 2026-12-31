@@ -438,6 +438,10 @@ class ProviderAdapter:
                         if idx == 2 and phase_attempt_timeout:
                             reserve = left / 2  # long chapter review
                         route_timeout = min(route_timeout or left, left - min(reserve, left / 2))
+                        if len(attempt_plan) == 3 and not phase_attempt_timeout and total_timeout and total_timeout <= 180:
+                            # Three interactive attempts share one deadline. Leave at least half
+                            # of the remaining time after attempt 2 for the official last resort.
+                            route_timeout = min(route_timeout, 70 if idx == 1 else min(50, left / 2))
                 with route_scope(attempt.provider.provider_id, getattr(attempt.provider, "rate_limit", None)):
                     generate = provider.generate_with_web_search if web_search else provider.generate
                     result = generate(

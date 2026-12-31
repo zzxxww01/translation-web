@@ -159,8 +159,8 @@ def test_two_timeouts_leave_time_for_official_openai(three_routes, task):
     meta = {}
     assert run(task, result_metadata=meta) == "third"
     assert [m for m, _ in state.calls] == [NEON, HYDROGEN, OPENAI]
-    assert state.calls[0][1] == 120
-    assert state.calls[1][1] >= 20 and state.calls[2][1] >= 20
+    assert state.calls[0][1] == 70
+    assert 45 <= state.calls[1][1] <= 50 and state.calls[2][1] >= 45
     assert sum(t for _, t in state.calls) + 1.5 <= 170
     assert meta == {"model_used": OPENAI, "real_model_used": OPENAI,
                     "provider_used": "openai-official", "fallback_used": True, "attempt": 3}
@@ -250,12 +250,14 @@ def test_longform_dependency_keeps_explicit_and_other_task_providers_isolated(th
     try:
         auto = get_longform_llm_provider()
         pinned = llm_factory.get_llm_provider(HYDROGEN)
-        assert get_analysis_llm_provider() is pinned
+        analysis = get_analysis_llm_provider()
+        assert analysis is not pinned
         three_routes.hydrogen_error = LLMTimeoutError("timeout")
         assert auto.generate("test") == "ok"
+        assert analysis.generate("test") == "ok"
         with pytest.raises(LLMTimeoutError):
             pinned.generate("test")
-        assert [m for m, _ in three_routes.calls] == [HYDROGEN, NEON, HYDROGEN, HYDROGEN]
+        assert [m for m, _ in three_routes.calls] == [HYDROGEN, NEON, HYDROGEN, NEON, HYDROGEN, HYDROGEN]
     finally:
         llm_factory.get_llm_provider.cache_clear()
 
@@ -302,3 +304,27 @@ def test_search_block_is_permanent(three_routes, monkeypatch):
     with pytest.raises(LLMConfigurationError):
         run("chat", web_search=True)
     assert calls == [NEON]
+
+
+@pytest.mark.parametrize("task", ["analysis", "title", "metadata"])
+def test_auxiliary_failover_works_for_direct_calls_and_service_providers(three_routes, task):
+    from src.llm.factory import get_llm_provider_for_task
+
+    state = three_routes
+    state.error = state.hydrogen_error = TimeoutError("read timeout")
+    state.use_full_budget = True
+    for path in ("direct", "service"):
+        state.calls.clear()
+        meta = {}
+        if path == "direct":
+            assert run(task, result_metadata=meta) == "third"
+        else:
+            provider = get_llm_provider_for_task(task)
+            assert provider.generate("test", timeout=80, total_timeout=170, result_metadata=meta) == "third"
+        assert [m for m, _ in state.calls] == [HYDROGEN, NEON, OPENAI]
+        assert sum(t for _, t in state.calls[:2]) <= 120
+        assert meta["attempt"] == 3 and meta["real_model_used"] == OPENAI
+    state.calls.clear()
+    with pytest.raises(LLMTimeoutError):
+        run(task, model=HYDROGEN)
+    assert [m for m, _ in state.calls] == [HYDROGEN, HYDROGEN]

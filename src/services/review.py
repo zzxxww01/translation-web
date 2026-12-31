@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 
 from src.core.file_utils import write_json_atomic
 from src.services import leaf_inbox as triage, proof_state, review_types, social_feed, social_intake
-from src.services import review_actions as actions
+from src.services import review_actions as actions, review_delivery
 from src.services.review_actions import Conflict, require as _require
 from src.services.post_drafts import current_translation, sent_view, slack_draft_id
 from src.services.slack_inbox import TS_RE, article_links
@@ -112,6 +112,7 @@ class Desk:
         self.guard = guard
         self.lock = RLock()
         self.rows = {}
+        self.post_cache = {}
         self._task_types = {}
         self.followup_cache = {}
         self.followup_snapshot = None
@@ -132,6 +133,7 @@ class Desk:
                 new.update(prepared)
                 bump = True
         new["version"] = str(int(row.get("version", "0")) + int(bump))
+        review_delivery.remember(self, row, new)
         write_json_atomic(self.path / (new["id"] + ".json"), new, indent=None)
         self.rows[new["id"]] = new
         return new
@@ -163,6 +165,8 @@ class Desk:
             else:
                 with self.lock:
                     self._task_types[row["id"]] = (stamp, label)
+        if label in ("文字帖", "图文帖") and "imageIds" in row.get("social", {}):
+            label = "图文帖" if row["social"]["imageIds"] else "文字帖"
         if label == "内部提醒":
             summary.update(platform="Slack 内部", selection="查看催稿名单，确认是否涉及你", topic="")
         return dict(summary, taskType=label)
@@ -197,6 +201,7 @@ class Desk:
             self.social_channels = set(allowed).intersection(repost)
             social_feed.scan(self, allowed, self.social_channels, skipped, busy,
                              mentions=discover, proactive=proactive)
+            review_delivery.sync(self, allowed)
             allowed = {k:v for k,v in allowed.items() if k not in self.social_channels}
             if not allowed:
                 return
@@ -248,6 +253,9 @@ class Desk:
                 return previous, social_feed.messages(self, previous)
             _require(not skipped and previous.get("social") and previous["social"].get("viaCid",c) in allowed
                      and social_feed.latest(self.inbox.db,previous))
+            if previous["social"].get("completeOnly"):
+                review_delivery.sync(self, allowed, key)
+                previous = self._row(key, allowed)
             return previous, social_feed.messages(self, previous)
         doc = self.drafts.get(slack_draft_id(c, t)) or {}
         ext = doc.get("extraction") or {}
@@ -363,6 +371,8 @@ class Desk:
             return self._save(r, **request)
         if op in actions.EDIT_OPS:
             changes = actions.edit_changes(r, cmd)
+            if op in ("accept_revision", "undo_revision"):
+                changes.update(deskEditedAt=time.time(), deliveryOrigin="工作台保存稿")
             if op == "accept_revision" and proof_state.status(r):
                 changes.update(proof_state.reset_by_user())
                 changes.update(state="ready", reason="已采用改稿", warnings=[], suggestion="")
@@ -374,11 +384,15 @@ class Desk:
             return self._save(r, **proof_state.RESET, state="ignored", reason="已收起")
         if op == "edit":
             body = cmd.get("body", r["body"]).strip()
-            _require(state in ("check", "ready") and body)
+            _require((state in ("check", "ready") or
+                      state == "done" and r.get("social", {}).get("completeOnly") and not r["blocked"]) and body)
             changes = actions.EDIT_DEFAULTS | proof_state.reset_by_user()
+            if state == "done":
+                changes.update(state="ready", copied_at=None, previousCopy={k: r[k] for k in ("copied_at", "body", "title", "source")})
             if proof_state.status(r) == "decision" and not r["blocked"]:
                 changes.update(state="ready", warnings=[], suggestion="")
             return self._save(r, **changes,
+                              deskEditedAt=time.time(), deliveryOrigin="工作台手改稿", formattingNote="",
                               title=cmd.get("title", r["title"]).strip(), body=body, manual=True, failed=False,
                               reason="已保存手改" if changes.get("state", state) == "ready" else r["reason"])
         _require(not r["blocked"])
@@ -419,6 +433,8 @@ class Desk:
         from src.services.review_materials import materials
 
         return self._typed_summary(r) | {k: r[k] for k in DETAIL} | {
+            **({"delivery": review_delivery.info(r, review_delivery.screens(self, r)),
+                "previousEdition": r.get("previousEdition")} if (r.get("social") or {}).get("completeOnly") else {}),
             "materials": materials(r, msgs),
             "beforeProof": {k: old[k] for k in ("body", "title")} if old else None,
             "thread": _context(msgs), "reason": r["brief"], "revision": r.get("revision"),
@@ -543,6 +559,11 @@ class Desk:
             warnings = r["source_warnings"] + output["warnings"]
             if r["recheck"]:
                 warnings = ["原帖或版本有更新，请对照讨论核对最新表述。"] + warnings
+            if keep and not warnings and (merged := review_delivery.merge_paragraphs(r, body)):
+                await save(**proof_state.reset_by_user(), **merged, state="ready", progress="已保留手改",
+                           reason=merged["formattingNote"], suggestion="", warnings=[], checks=output["checks"],
+                           stages=output["stages"], auto_title=output["title"], attempts=0, failed=False, recheck=False)
+                return
             if keep and r["body"] != body:
                 warnings.insert(0, "已保留之前的译文，请比较新建议稿。")
             await save(state="check" if warnings else "ready", progress="已完成 4/4",

@@ -107,7 +107,7 @@ def collect(desk, allowed, today=None):
     )
     books, inputs = exports(desk.inbox, channels, owner, stamp(start))
     local = stats.local_books(path / "imports")
-    rev = digest(["metrics-v2", identity, today, receipts, rows, [b[:5] for b in books], inputs, local])
+    rev = digest(["metrics-v3", identity, today, receipts, rows, [b[:5] for b in books], inputs, local])
     filename = path / "sources.json"
     current = read(filename)
     if current.get("rev") == rev and not current.get("failed"):
@@ -118,7 +118,7 @@ def collect(desk, allowed, today=None):
         if fid in seen:
             continue
         seen.add(fid)
-        key = digest(["metrics-v2", identity, fid, updated, name])
+        key = digest(["metrics-v3", identity, fid, updated, name])
         try:
             cache = path / f"book-{key}.json"
             if cache.exists():

@@ -2,6 +2,20 @@ import type { RichText } from './copy';
 
 export type Grant = { ticket: string; version: string; total: number };
 
+export interface Edition {
+  state: 'translating' | 'repairing' | 'pending' | 'preparing' | 'retry' | 'blocked' | 'ready';
+  processed: number;
+  total: number;
+  version?: string;
+  html?: string;
+}
+
+export async function renderEdition(data: Edition) {
+  if (!data.html?.includes('data-latex')) return data;
+  const { renderFormulas } = await import('./formulaRenderer');
+  return { ...data, html: (await renderFormulas(data.html)).html };
+}
+
 export function pasteArticle(html: string, grant: Grant, version: string, count: number): RichText {
   const template = document.createElement('template');
   template.innerHTML = html;

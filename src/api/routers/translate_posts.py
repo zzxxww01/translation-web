@@ -112,6 +112,7 @@ async def generate_hashtags(request: Request, body: PostHashtagRequest):
                 prompt,
                 task_type="title",
                 timeout=attempt_timeout_s,
+                total_timeout=total_timeout_s,
                 model=body.model,
                 result_metadata=model_metadata,
             ),

@@ -150,7 +150,7 @@ export function useDraftList(q: string, sent: SentFilter = '') {
 const SAVE_DELAY_MS = 800;
 const SNAPSHOT_FIELDS = [
   'originalText', 'sourceRevision', 'versions', 'currentVersionId', 'versionMetadata',
-  'generatedTitles', 'selectedTitle', 'titleContentIdentity',
+  'generatedTitles', 'selectedTitle', 'pickedTitle', 'titleContentIdentity',
 ] as const;
 
 /**

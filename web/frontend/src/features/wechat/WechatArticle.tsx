@@ -4,24 +4,10 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Check, Copy, Newspaper, X } from 'lucide-react';
 import { apiClient } from '@/shared/api/client';
 import { writeRichClipboard } from './copy';
-import { pasteArticle, type Grant } from './pasteArticle';
+import { pasteArticle, renderEdition, type Edition, type Grant } from './pasteArticle';
 import './wechatArticle.css';
 
-interface Edition {
-  state: 'translating' | 'repairing' | 'pending' | 'preparing' | 'retry' | 'blocked' | 'ready';
-  processed: number;
-  total: number;
-  version?: string;
-  html?: string;
-}
-
 type Props = { project: string; review?: string; output?: string; unsaved?: () => boolean };
-
-async function renderEdition(data: Edition) {
-  if (!data.html?.includes('data-latex')) return data;
-  const { renderFormulas } = await import('./formulaRenderer');
-  return { ...data, html: (await renderFormulas(data.html)).html };
-}
 
 function Reader({ path, params, close, unsaved }: {
   path: string; params: Record<string, string>; close: () => void; unsaved?: () => boolean;

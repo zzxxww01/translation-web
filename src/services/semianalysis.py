@@ -53,9 +53,14 @@ def timestamp(date):
 def view(slug, item):
     state = item["state"]
     ready = state == "ready"
+    repaired = item.get("repair_count", 0)
+    label = "Codex · 6.3 Astra"
+    if item.get("repair_run"):
+        base = "Claude 译本" if item.get("variant", "").endswith("--claude") else "原译本"
+        label = f"{base} · Astra 补译 {repaired} 处"
     output = dict(key=item.get("revision", digest(slug)), project=item.get("project"), kind="article",
                   state="pending" if state == "queued" else state,
-                  label="Codex · 6.3 Astra",
+                  label=label,
                   message="审核长文" if ready else item.get("message", "已排队"))
     return dict(id="sa-" + digest(slug), version=digest(item), kind="article", author="SemiAnalysis",
                 conversation="SemiAnalysis", postedAt=timestamp(item["date"]), direct=False, url=item["url"],

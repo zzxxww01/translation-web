@@ -430,3 +430,23 @@ def test_unnamed_leader_does_not_promote_the_runner_up():
     ]
     values = stats.combine([(1, "2026-12-06", "", rows)], "2026-12-10")["2026-11"]["values"]
     assert values["xViews"] == 15100 and "xTitle" not in values
+
+
+def test_explicit_inclusive_month_end_is_not_a_missing_report(tmp_path):
+    from src.services import monthly_sources as stats
+
+    for end, observed, ready in [
+        ("2026-12-31", "2027-01-01", True),
+        ("2026-12-31 08:00", "2027-01-01", False),
+        ("2026-12-06", "2027-01-01", False),
+        ("2026-12-31", "2026-12-31", False),
+    ]:
+        path = tmp_path / "XHS-WeChat.csv"
+        path.write_text("platform,month,cutoff,followers,title,views,reads\n"
+                        f"XHS,2026-12,{end},123,Alpha,45,\nWeChat,2026-12,{end},100,Beta,,65\n")
+        rows = stats.read_table(path, path.name)
+        pick = stats.combine([(1, observed, "", rows)], "2027-01-01")["2026-12"]
+        values = pick["values"]
+        assert all(s["date"] == end[:10] for s in pick["sources"].values())
+        report = mo.compose("2026-12", values, {}, [], "2027-01-01")
+        assert len(report["missing"]) == (0 if ready else 4)

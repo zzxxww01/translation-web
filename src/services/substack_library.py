@@ -282,16 +282,16 @@ def parse_digest_response(raw: str) -> Dict[str, Dict[str, str]]:
 
 
 def make_llm_digest_fn(task_type: str = "metadata") -> DigestFn:
-    """用任务默认模型（metadata 任务走最便宜的 flash 档）批量生成，不带术语表。"""
+    """按摘要任务的默认顺序切换模型，批量生成，不带术语表。"""
     llm = None
 
     def digest(posts: Sequence[LibraryPost]) -> Dict[str, Dict[str, str]]:
         nonlocal llm
-        from src.llm.factory import create_llm_provider, get_task_model_alias
+        from src.llm.factory import get_llm_provider_for_task
         from src.prompts import get_prompt_manager
 
         if llm is None:
-            llm = create_llm_provider(provider=get_task_model_alias(task_type))
+            llm = get_llm_provider_for_task(task_type)
         articles = [
             {
                 "slug": post.slug,
@@ -304,6 +304,7 @@ def make_llm_digest_fn(task_type: str = "metadata") -> DigestFn:
         prompt = get_prompt_manager().render(
             "substack_digest", articles_json=json.dumps(articles, ensure_ascii=False, indent=1)
         )
-        return parse_digest_response(llm.generate(prompt, response_format="json", temperature=0.3))
+        return parse_digest_response(llm.generate(prompt, response_format="json", temperature=0.3,
+                                                  timeout=80, total_timeout=170))
 
     return digest

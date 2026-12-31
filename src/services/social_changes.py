@@ -189,7 +189,9 @@ def attachments(raw, snippets, owner):
     superseded = redistributed(snippets)
     for m in raw:
         text = (m.get("text") or "").strip()
-        if m.get("user") not in authors or m.get("bot_id"):
+        # A curated source can be a Slack app relay. Do not extend that trust
+        # to the app's other replies (or the reviewer's own screenshots).
+        if m.get("user") not in authors or (m.get("bot_id") and m["ts"] not in parts):
             continue
         packs = gate.files(m)
         if not packs:
