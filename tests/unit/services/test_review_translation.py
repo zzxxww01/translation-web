@@ -175,6 +175,28 @@ def test_carbon_dioxide_is_not_a_missing_quantity(formula):
     assert review._inspect(source, body.replace("二氧化碳", "CO3"))[1]
 
 
+@pytest.mark.parametrize("dash", ["-", "–", " 至 "])
+def test_shared_percentage_and_currency_ranges_keep_both_endpoints(dash):
+    from src.services.proof_guard import defects
+
+    source = "A B300 needs $5.60-5.80/hr for a 10-15% IRR at 25%."
+    body = f"B300 的费率为每小时 5.60{dash}5.80 美元，内部收益率为 10%{dash}15%，占比为 25%。"
+    assert not review._inspect(source, body)[1]
+    assert not defects(source, body, body, "租用 B300")
+    for bad in [body.replace("10%", "11%"), body.replace("15%", "15 个百分点"),
+                body.replace("5.60", "5.06"), body.replace("美元", "欧元"), body.replace("25%", "25")]:
+        assert review._inspect(source, bad)[1]
+        assert defects(source, body, bad, "租用 B300")
+
+
+def test_ranges_do_not_change_signs_scales_models_or_unrelated_counts():
+    from src.services.review_numbers import expand_ranges
+
+    for raw in ["AB10-15%", "2026-01-15", "3-5 years", "-10-15%", "$3-5M", "4-5 万美元",
+                "10% - 15", "$5-6%", "$5-€6", "USD5-6k", "between 10 and 15%", "10 – -15%"]:
+        assert expand_ranges(raw) == raw
+
+
 def test_equivalent_model_sizes_and_reciprocal_but_not_a_different_divisor():
     from src.services.proof_guard import defects
 

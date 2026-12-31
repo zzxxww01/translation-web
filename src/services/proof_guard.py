@@ -85,6 +85,7 @@ def _facts(text: str) -> _Facts:
         # A repeated hashtag or the English plural of a model is not another quantity.
         facts.products.add(re.sub(r"(?<=\d)s$", "", product).upper())
     text = numbers.PRODUCT.sub(" ", text)
+    text = numbers.expand_ranges(text)
     # ISO dates and unspaced numeric ranges use the hyphen as punctuation, not a minus.
     text = re.sub(r"(?<=[\d%])-(?=\d)", " ", text)
     dates, text = numbers._dates(text)

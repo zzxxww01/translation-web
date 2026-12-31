@@ -43,6 +43,31 @@ _AMOUNT = re.compile(
 )
 
 
+_ENDPOINT = r"\d+(?:,\d{3})*(?:\.\d+)?"
+_SEPARATOR = r"[ \t]*[-–—~～至到][ \t]*"
+_RANGE = re.compile(
+    r"(?<![a-zA-Z0-9_.$€£+\-−])(?:"
+    rf"(?P<money>US\$|\$|USD|CNY|RMB|EUR|GBP|€|£)[ \t]*(?P<lo>{_ENDPOINT})"
+    rf"{_SEPARATOR}(?:(?P=money)[ \t]*)?(?P<hi>{_ENDPOINT})"
+    rf"|(?P<a>{_ENDPOINT})(?:[ \t]*(?P<first>[%％]|美元|人民币|欧元|英镑))?"
+    rf"{_SEPARATOR}(?P<b>{_ENDPOINT})[ \t]*(?P<unit>[%％]|美元|人民币|欧元|英镑)"
+    r")(?![a-zA-Z0-9_%％]|[.,]\d|[ \t]*[万亿千百])"
+)
+
+
+def expand_ranges(text: str) -> str:
+    """Compare both endpoints of unsigned price/rate ranges. Never modify the copy."""
+    def expand(m):
+        if prefix := m["money"]:
+            return f"{prefix}{m['lo']} ~ {prefix}{m['hi']}"
+        unit = m["unit"].replace("％", "%")
+        if m["first"] and m["first"].replace("％", "%") != unit:
+            return m[0]
+        return f"{m['a']}{unit} ~ {m['b']}{unit}"
+
+    return _RANGE.sub(expand, text)
+
+
 def reciprocal(source: str, body: str) -> str:
     """Map a supported reduction by N× to a Chinese fraction without inventing a new 1."""
     factors = Counter(re.findall(
@@ -61,6 +86,7 @@ def reciprocal(source: str, body: str) -> str:
 
 
 def _amounts(text: str):
+    text = expand_ranges(text)
     for match in _AMOUNT.finditer(text):
         prefix, unit, scale = match["prefix"], match["unit"], match["scale"]
         if bool(prefix) == bool(unit) or (not prefix and scale in _MONEY_SCALE):

@@ -315,11 +315,11 @@ def source(inbox, c, raw, item):
         if not item.get("card") and (addition := APPEND.fullmatch((m.get("text") or "").strip())):
             # Rich blocks contain the same instruction as the unfiltered message.
             m = dict(m, text=addition[1].strip(), blocks=[])
-        line = (
-            social_editor.official_card(m)
-            if m["ts"] == item.get("card")
-            else inbox.normalize_message(c, m)["text"]
-        )
+        if m["ts"] == item.get("card"):
+            line = social_editor.official_card(m)
+        else:
+            message = inbox.normalize_message(c, m)
+            line = delta.without_visual_note(message["text"], message)
         if not item.get("card"):
             from src.services.proof_guard import urls
             target_id,line = delta.quoted(delta.without_attribution(line))

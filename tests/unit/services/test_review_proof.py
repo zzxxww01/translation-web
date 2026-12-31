@@ -47,6 +47,40 @@ def test_missing_link_is_restored_before_tags_and_rechecked(monkeypatch):
     assert len(calls) == 2 and calls[-1]["body"] == result["body"]
 
 
+def test_old_visual_assignment_is_removed_before_proof_with_undo(monkeypatch):
+    note = "\n+ viz @Kim 帆"
+    source, body = "Power costs are rising.", "用电成本正在上涨。"
+    row = dict(body=body + note, title="电费", source=source + note, warnings=[], manual=False,
+               suggestion="", brief="", social=dict(completeOnly=True))
+    message = dict(text=row["source"], is_source=True, files=[dict(mimetype="video/mp4")],
+                   segments=[dict(type="text", text=source + "\n+ viz "), dict(type="mention", text="@Kim 帆")])
+    calls = ask(monkeypatch, suggestion(), verdict())
+    result = asyncio.run(proof.proofread(row, [message]))
+    assert calls[0]["source"] == source and calls[0]["body"] == body
+    assert calls[1]["messages"][0]["text"] == row["source"]
+    assert result["body"] == body and result["source"] == source and result["proof"]["canUndo"]
+    assert result["beforeProof"]["body"] == row["body"] and result["beforeProof"]["source"] == row["source"]
+    assert message["text"] == row["source"]
+    row["manual"] = True
+    calls = ask(monkeypatch, suggestion(), verdict())
+    asyncio.run(proof.proofread(row, [message]))
+    assert calls[0]["body"] == row["body"]
+
+
+def test_a_visual_assignment_does_not_excuse_dropping_a_qualification(monkeypatch):
+    note = "\n+ viz @Kim"
+    source = "Operating costs are rising in our network.\nPreliminary data only."
+    body = "公司整个网络的运营成本正在逐步上涨。\n仅为初步数据。"
+    row = dict(body=body + note, title="成本", source=source + note, warnings=[], manual=False,
+               suggestion="", brief="", social=dict(completeOnly=True))
+    message = dict(text=row["source"], is_source=True, files=[dict(mimetype="image/png")],
+                   segments=[dict(type="text", text=source + "\n+ viz "), dict(type="mention", text="@Kim")])
+    cut = suggestion(edits=[dict(old="\n仅为初步数据。", new="")])
+    ask(monkeypatch, cut, cut)
+    with pytest.raises(ValueError, match="缺失整段"):
+        asyncio.run(proof.proofread(row, [message]))
+
+
 def test_explicit_correction_is_grounded_and_audited(monkeypatch):
     ask(monkeypatch, suggestion(edits=[dict(old="2019", new="2020")],
                                 corrections=[dict(old="2019", new="2020", i=1)]), verdict(evidence=[1]))

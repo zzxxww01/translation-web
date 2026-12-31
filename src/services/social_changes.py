@@ -268,6 +268,23 @@ def linked_parts(raw, source, owner):
     return matched if len(covered) >= 0.45 * len(wanted) else []
 
 
+def without_visual_note(text, message):
+    """Only strip a final '+ viz' assignment backed by a real Slack mention and visual."""
+    parts = message.get("segments") or []
+    if not parts or parts[-1].get("type") != "mention":
+        return text
+    handle = parts[-1].get("text") or ""
+    if not handle.startswith("@") or not any(
+        (f.get("mimetype") or "").startswith(("video/", "image/")) for f in message.get("files") or []
+    ):
+        return text
+    _, _, last = (message.get("text") or "").rstrip().rpartition("\n")
+    if not re.fullmatch(r"[ \t]*\+[ \t]*viz[ \t]+" + re.escape(handle), last, re.I):
+        return text
+    head, _, tail = text.rstrip().rpartition("\n")
+    return head.rstrip() if head.strip() and tail == last else text
+
+
 def without_attribution(text):
     return re.sub(
         r"(?im)(?:^|\n)[ \t]*(?:sent by\s+)?@?[\w .()（）-]{1,80}['’]s\s+Computer\s*"
