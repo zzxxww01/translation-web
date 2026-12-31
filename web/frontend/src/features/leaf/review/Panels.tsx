@@ -134,7 +134,7 @@ export function Panels({ modal, board, show, autoNext, setAutoNext, refresh, fet
         </div>
         <div className="row meta">
           <SlackMark />
-          {enabled ? '最近同步 · ' + stamp(sync.last_sync) : '尚未连接 Slack'}
+          {enabled ? '最近检查新消息 · ' + stamp(sync.recent_sync ?? sync.last_sync) : '尚未连接 Slack'}
         </div>
         {!enabled && <div className="notice">请先到 Slack 页面连接账号。</div>}
         {enabled && (
@@ -151,6 +151,12 @@ export function Panels({ modal, board, show, autoNext, setAutoNext, refresh, fet
               </div>
             </div>
             <div className="detailsList">
+              {sync.recent_sync !== undefined && (
+                <div>
+                  <b>最近补齐历史</b>
+                  <span>{stamp(sync.last_sync)}</span>
+                </div>
+              )}
               <div>
                 <b>历史消息完整</b>
                 <span>

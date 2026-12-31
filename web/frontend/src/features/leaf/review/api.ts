@@ -147,6 +147,8 @@ export interface ReviewBoard {
     threads_complete: number;
     gaps: number;
     last_sync: number;
+    recent_sync?: number;
+    recent_delayed?: boolean;
     retry_after: number;
     error: string;
     legacy_pending?: number;

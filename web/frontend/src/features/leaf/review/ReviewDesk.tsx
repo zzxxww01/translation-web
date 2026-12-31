@@ -161,9 +161,10 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
   }, [blocker]);
   const filling =
     enabled && (sync.history_complete < sync.conversations || sync.threads_complete < sync.threads);
-  const unsynced = failed || !enabled || !sync.last_sync || !!sync.error || !!sync.gaps || filling;
+  const checked = sync.recent_sync ?? sync.last_sync;
+  const unsynced = failed || !enabled || !checked || sync.recent_delayed || !!sync.error || !!sync.gaps || filling;
   const syncLabel = !enabled ? '连接 Slack' : failed || sync.error || sync.gaps
-    ? '检查同步' : filling ? 'Slack 补齐中' : unsynced ? '等待同步' : 'Slack 已同步';
+    ? '检查同步' : sync.recent_delayed ? 'Slack 同步延迟' : filling ? 'Slack 补齐中' : unsynced ? '等待同步' : 'Slack 已同步';
   const refresh = () => {
     void client.invalidateQueries({ queryKey: boardKey });
     if (selected) void client.invalidateQueries({ queryKey: ['review-detail', selected.id] });
@@ -332,10 +333,10 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
         <button
           className="leaf-sync"
           aria-label={syncLabel + '，同步与审核设置'}
-          title={sync.last_sync ? '上次同步 ' + displayTime(sync.last_sync) + ' · 同步与审核设置' : '同步与审核设置'}
+          title={checked ? '最近检查新消息 ' + displayTime(checked) + ' · 同步与审核设置' : '同步与审核设置'}
           onClick={() => show({ type: 'scope' })}
         >
-          {filling && !failed && !sync.error && !sync.gaps ? (
+          {filling && !failed && !sync.error && !sync.gaps && !sync.recent_delayed ? (
             <Clock3 />
           ) : unsynced ? (
             <CircleAlert className="text-amber-700" />
@@ -346,6 +347,12 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           <SlidersHorizontal aria-hidden />
         </button>
       </PageActions>
+      {!failed && enabled && sync.recent_delayed && (
+        <div role="status" className="warning">
+          Slack 新消息同步延迟，当前显示已保存的任务。后台会自动重试。
+          <button type="button" className="linkbtn" onClick={() => show({ type: 'scope' })}>查看同步状态</button>
+        </div>
+      )}
       {failed && (
         <div role="alert" className="warning">
           列表暂时无法刷新，正在显示上次的结果。
