@@ -60,6 +60,20 @@ def test_store_saves_with_rev_check_lists_and_indexes(tmp_path):
         store.get("../../etc/passwd")
 
 
+def test_editing_a_draft_keeps_the_slack_time_until_the_source_is_reselected(tmp_path):
+    store = PostDraftStore(tmp_path)
+    key = slack_draft_id(CID, TS)
+    scheduled = {"shanghai": "2026-12-31T20:00:00+08:00", "text": "post at 8 pm Shanghai"}
+    doc = store.put_system({"id": key, "source": "slack", "slack": {"channel_id": CID, "thread_ts": TS},
+                            "state": state("Post"), "send_time": scheduled})
+    edited = store.save(key, {"state": state("Post"), "send_time": None}, rev=doc["rev"])
+    assert store.get(key)["send_time"] == scheduled
+    assert store.slack_index()[f"{CID}:{TS}"]["send_time"]["text"] == scheduled["text"]
+    cleared = store.put_system({**edited, "send_time": None})
+    assert store.save(key, {"state": state("Post"), "send_time": scheduled}, rev=cleared["rev"])["send_time"] is None
+    assert not store.slack_index()[f"{CID}:{TS}"]["send_time"]
+
+
 def test_sent_is_separate_from_done_and_survives_saves_and_reruns(tmp_path):
     store = PostDraftStore(tmp_path)
     v1 = [{"id": "v1", "content": "第一版译文", "versionNumber": 1}]

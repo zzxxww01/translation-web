@@ -138,6 +138,10 @@ def clean_doc(doc: Dict[str, Any], existing: Optional[Dict[str, Any]]) -> Dict[s
     extraction = doc.get("extraction", (existing or {}).get("extraction"))
     if isinstance(extraction, dict):
         out["extraction"] = extraction
+    # Editing the Chinese draft cannot change scheduling advice from the source.
+    # A fresh Slack extraction uses put_system and may explicitly replace or clear it.
+    if existing and "send_time" in existing:
+        out["send_time"] = existing["send_time"]
     out.update(_kept_sent(existing))
     return out
 
