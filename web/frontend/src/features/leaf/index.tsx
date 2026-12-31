@@ -14,6 +14,8 @@ import { Editor } from './Editor';
 import './leaf.css';
 import { isClassicDesk } from '@/components/layout/navItems';
 import { ReviewDesk } from './review/ReviewDesk';
+import { DeskReturn } from '@/components/layout/DeskLinks';
+import { useDeskReturn } from '@/components/layout/deskLinksRoute';
 
 export default function Leaf() {
   const [params] = useSearchParams();
@@ -21,8 +23,20 @@ export default function Leaf() {
   return pathname === '/media' || isClassicDesk(params) ? <ClassicDesk /> : <ReviewDesk />;
 }
 
+function useProjectParams() {
+  const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const set = (next: Record<string, string>) => {
+    const job = params.get('job');
+    const sameProject = next.p && next.p === params.get('p');
+    setParams(job && sameProject ? { job, ...next } : next, state?.fromDesk ? { replace: true, state } : undefined);
+  };
+  return [params, set] as const;
+}
+
 function ClassicDesk() {
-  const [params, set] = useSearchParams();
+  const [params, set] = useProjectParams();
+  const { contextual } = useDeskReturn();
   const media = useLocation().pathname === '/media';
   const [busy, wait] = useState(false);
   const client = useQueryClient();
@@ -70,10 +84,11 @@ function ClassicDesk() {
       ) : (
         <div className="leaf opened">
           <header className="leaf-top">
+            {contextual ? <DeskReturn className="return-home"><ArrowLeft size={16} />返回工作台</DeskReturn> :
             <button className="return-home" onClick={() => set({})}>
               <ArrowLeft size={16} />
               {media ? '音视频' : '工作台'}
-            </button>
+            </button>}
             <SourcesMenu />
             <button className="primary" onClick={() => set({ pick: '1', p: id })}>
               <Slack size={16} />
@@ -85,11 +100,12 @@ function ClassicDesk() {
               <Editor
                 key={current.id}
                 p={current}
+                jobId={params.get('job')}
                 assets={board.data.assets}
                 deliveries={board.data.deliveries}
                 busy={busy}
                 edit={edit}
-                next={visible.length > 1 ? () => select(visible[nextIndex % visible.length].id) : undefined}
+                next={!contextual && visible.length > 1 ? () => select(visible[nextIndex % visible.length].id) : undefined}
               />
             ) : (
               <div className="empty">
@@ -98,7 +114,7 @@ function ClassicDesk() {
                   : board.isError
                     ? '项目暂时不可用，请稍后重试'
                     : '找不到该项目'}{' '}
-                <Link to="/workbench">返回工作台</Link>
+                <DeskReturn />
               </div>
             )}
           </section>
@@ -128,7 +144,7 @@ function Picker({
   busy: boolean;
   submit: (x: object) => Promise<boolean>;
 }) {
-  const [params, set] = useSearchParams();
+  const [params, set] = useProjectParams();
   const channel = params.get('channel') ?? '';
   const thread = params.get('thread') ?? '';
   const [project, choose] = useState(params.get('p') ?? '');

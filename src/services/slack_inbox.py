@@ -206,6 +206,24 @@ _TOKEN_RE = re.compile(r"<([^<>]+)>")
 BROADCAST_MENTIONS = ("<!here", "<!channel", "<!everyone")
 
 
+def conversation_permalink(base: str, channel_id: str) -> str:
+    if not (re.fullmatch(r"https://(?:[a-z0-9-]+\.)+slack\.com/?", base or "", re.I)
+            and CONVERSATION_ID_RE.fullmatch(channel_id)):
+        return ""
+    return f"{base.rstrip('/')}/archives/{channel_id}"
+
+
+def message_permalink(base: str, channel_id: str, ts: str, thread_ts: Optional[str] = None) -> str:
+    """Build the native link from the authenticated workspace and exact Slack IDs only."""
+    channel = conversation_permalink(base, channel_id)
+    if not channel or not TS_RE.fullmatch(ts) or (thread_ts and not TS_RE.fullmatch(thread_ts)):
+        return ""
+    link = f"{channel}/p{ts.replace('.', '')}"
+    if thread_ts and thread_ts != ts:
+        link += f"?thread_ts={thread_ts}&cid={channel_id}"
+    return link
+
+
 class SlackInboxError(Exception):
     """带错误码的用户可读错误；code 供前端分支处理（如弹出凭证输入框）。"""
 
@@ -947,10 +965,7 @@ class SlackInbox:
 
     def _permalink(self, channel_id: str, ts: str, thread_ts: Optional[str] = None) -> str:
         base = self.auth().get("url") or "https://app.slack.com"
-        link = f"{base}/archives/{channel_id}/p{ts.replace('.', '')}"
-        if thread_ts and thread_ts != ts:
-            link += f"?thread_ts={thread_ts}&cid={channel_id}"
-        return link
+        return message_permalink(base, channel_id, ts, thread_ts)
 
     def normalize_message(self, channel_id: str, msg: Dict[str, Any]) -> Dict[str, Any]:
         ts = str(msg.get("ts", ""))
@@ -1116,12 +1131,22 @@ class SlackInbox:
         conv = next((c for c in self.conversations() if c["id"] == channel_id), None)
         return (conv or {}).get("latest_ts")
 
-    def messages(self, channel_id: str, limit: int = 50, cursor: Optional[str] = None) -> Dict[str, Any]:
+    def messages(self, channel_id: str, limit: int = 50, cursor: Optional[str] = None,
+                 at: Optional[str] = None) -> Dict[str, Any]:
         """从本地副本读，新→旧；cursor 是上一页最早那条的 ts。本地不够时才去 Slack 往前补。"""
         self._require_conversation(channel_id)
         limit = max(1, min(int(limit), 200))
         if cursor and not TS_RE.match(cursor):
             raise SlackInboxError("BAD_CURSOR", "分页游标格式不对", 400)
+        if at is not None:
+            if not TS_RE.fullmatch(at) or cursor:
+                raise SlackInboxError("BAD_CURSOR", "原消息定位参数不正确", 400)
+            rows = self.db.history_around(channel_id, at, limit)
+            if not rows:
+                raise SlackInboxError("MESSAGE_NOT_FOUND", "找不到这条原消息，可能已撤回。", 404)
+            older = self.db.history(channel_id, before=rows[-1]["ts"], limit=1)
+            return {"messages": [self.normalize_message(channel_id, m) for m in rows],
+                    "next_cursor": rows[-1]["ts"] if older else None}
         self.sync_conversation(channel_id, self._latest_hint(channel_id))
         rows = self.db.history(channel_id, before=cursor, limit=limit)
         if len(rows) < limit and not self.db.conv_state(channel_id)["complete"]:

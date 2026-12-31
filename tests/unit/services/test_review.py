@@ -65,6 +65,39 @@ def test_followups_use_verified_sources_own_state_and_never_mutate_the_review(of
     assert follow.items(desk, o.allowed) == []
 
 
+def test_followup_jump_uses_precise_question_and_verified_workspace(office):
+    o = office
+    folder = o.desk.path / "followups"
+    folder.mkdir()
+    dm = "D12345678"
+    root = o.t
+    question = f"{float(root) + 5:.6f}"
+    # Neither the thread root nor the latest DM is the message to answer.
+    text = "Could you confirm the dates, <@U1>?"
+    rows = []
+    for c in (dm, o.c):
+        msg = dict(user="U2", ts=question, text=text)
+        if c == o.c:
+            msg["thread_ts"] = root
+        o.db.upsert(c, [msg], c == dm)
+        rows.append(dict(cid=c, ts=question, stamp=follow.signature(msg),
+                         kind="dm" if c == dm else "channel", title="确认日期", note="需要回复"))
+    (folder / "sources.json").write_text(json.dumps({"since": time.time(), "entries": rows}))
+    auth = {"user_id": "U1", "url": "https://team.slack.com/"}
+    o.desk.inbox.auth = lambda: auth
+    allowed = {**o.allowed, dm: "Lee"}
+    by_kind = {row["kind"]: row for row in follow.items(o.desk, allowed)}
+    assert by_kind["channel"]["messageTs"] == question
+    assert by_kind["channel"]["permalink"] == (
+        f"https://team.slack.com/archives/{o.c}/p{question.replace('.', '')}?thread_ts={root}&cid={o.c}"
+    )
+    assert by_kind["dm"]["permalink"] == f"https://team.slack.com/archives/{dm}/p{question.replace('.', '')}"
+    assert by_kind["dm"]["url"] == "/slack?c=" + dm
+    auth["url"] = "https://team.slack.com.example.org"
+    assert not any(row.get("permalink") for row in follow.items(o.desk, allowed))
+    assert not follow.items(o.desk, {})
+
+
 def test_new_asks_use_local_threads_and_do_not_promote_a_mention_into_a_reply(office, monkeypatch):
     o = office
     now = time.time() - 250
@@ -641,6 +674,15 @@ def test_audio_and_video_work_reuse_project_and_publish_only_validated_files(fee
     work, saved = prep.resolve(o.desk, o.allowed, item["id"], key)
     assert saved["files"] == ["中文.srt"]
     assert producers.read_result(o.desk, work, saved)["text"] == "音频译文"
+    o.ws.data["projects"]["p"]["rows"] = [
+        {"en": "First", "zh": "第一句"}, {"en": "Next", "zh": "第二句"},
+    ]
+    assert producers.read_result(o.desk, work, saved)["text"] == "First\n第一句\n\nNext\n第二句"
+    from dataclasses import replace
+    assert producers.read_result(o.desk, replace(work, kind="subtitle"), saved)["text"] == "第一句\n第二句"
+    job["stale"] = True
+    with pytest.raises(Conflict):
+        producers.read_result(o.desk, work, saved)
     o.ws.request.assert_called_once()
 
 
@@ -672,5 +714,6 @@ def test_only_selected_nonhistorical_video_gets_a_subtitle_job(feed, monkeypatch
     record["social"]["historyOnly"] = False
     item, = items()
     assert item["kind"] == "media" and item["material"]["media"][0]["file_id"] == "F1234567"
+    assert item["reviewId"] == record["id"] and item["messageTs"] == root["ts"]
     follow.mark(o.desk, o.allowed, item["id"], item["version"], True)
     assert not prep._pending(o.desk, o.allowed)

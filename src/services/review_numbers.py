@@ -7,6 +7,10 @@ from collections import Counter
 from decimal import Decimal
 
 
+# Compare the formula independently so a stray quantity of 2 cannot replace it.
+CARBON_DIOXIDE = re.compile(r"(?<![A-Za-z0-9_])CO[2₂](?![A-Za-z0-9_])|二氧化碳")
+
+
 # A product code such as AB123 in "AB123 chips" is not a quantity of 123 chips.
 PRODUCT = re.compile(
     r"(?<![A-Za-z0-9_-])(?!(?:USD|GBP|CNY|EUR|RMB)\d)"

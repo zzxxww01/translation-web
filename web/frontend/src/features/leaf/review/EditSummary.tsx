@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { DeskLink as Link } from '@/components/layout/DeskLinks';
 import { ChevronDown, MessageSquareQuote, Feather } from 'lucide-react';
 import { list } from '../api';
 import type { ReviewItem } from './api';

@@ -442,6 +442,22 @@ class SlackStore:
         with self._lock:
             return [json.loads(r["raw"]) for r in self._db.execute(sql, args)]
 
+    def history_around(self, channel_id: str, ts: str, limit: int) -> List[Dict[str, Any]]:
+        """A bounded window for an exact visible message, in the same order as history()."""
+        with self._lock:
+            found = self._db.execute(
+                "SELECT raw FROM messages WHERE channel_id=? AND ts=? AND in_history=1 AND deleted=0",
+                (channel_id, ts),
+            ).fetchone()
+            if not found:
+                return []
+            sql = "SELECT raw FROM messages WHERE channel_id=? AND in_history=1 AND deleted=0 AND ts_num "
+            newer = self._db.execute(sql + "> ? ORDER BY ts_num ASC LIMIT ?",
+                                     (channel_id, _num(ts), (limit - 1) // 2)).fetchall()
+            older = self._db.execute(sql + "< ? ORDER BY ts_num DESC LIMIT ?",
+                                     (channel_id, _num(ts), limit - len(newer) - 1)).fetchall()
+            return [json.loads(r["raw"]) for r in [*reversed(newer), found, *older]]
+
     def history_since(self, channel_id: str, since: float) -> List[Dict[str, Any]]:
         """主消息流里 since 之后的（含已删除标记，供刷新比对用），新→旧。"""
         with self._lock:

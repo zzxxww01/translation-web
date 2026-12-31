@@ -6,6 +6,7 @@ import { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } fro
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '@/shared/api/client';
 import { ReviewDesk } from './ReviewDesk';
+import { DeskReturn } from '@/components/layout/DeskLinks';
 import { boardKey, type ReviewItem } from './api';
 
 const notice = vi.hoisted(() => vi.fn());
@@ -42,6 +43,7 @@ const createItem = (id: string): ReviewItem => ({
   thread: [],
 });
 let root: Root, container: HTMLDivElement, client: QueryClient, items: ReviewItem[];
+let router: ReturnType<typeof createMemoryRouter>;
 const writeText = vi.fn();
 const board = () => ({
   enabled: true,
@@ -147,7 +149,12 @@ beforeEach(async () => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  const router = createMemoryRouter([{ path: '/', element: <ReviewDesk /> }]);
+  router = createMemoryRouter([
+    { path: '/', element: <ReviewDesk /> },
+    { path: '/workbench', element: <ReviewDesk /> },
+    { path: '/articles/:id', element: <DeskReturn /> },
+    { path: '/media', element: <DeskReturn /> },
+  ]);
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -937,10 +944,11 @@ it('offers processing, copied and shelved records separately without inflating m
 });
 
 it('reviews a final inline, uses only its source assets and rechecks before recording the copy', async () => {
-  items = [{ ...createItem('inline'), completeOnly: true, materials: {
+  items = [{ ...createItem('inline'), completeOnly: true, platform: '小红书', materials: {
     quote: 'https://x.com/user/status/123',
     files: [{ id: 'F1234567', name: 'chart.png', kind: 'image', size: 231 }],
   } }];
+  vi.mocked(apiClient.get).mockImplementation(async path => path === '/review' ? { ...board(), followups: [] } : items[0]);
   await renderUpdates(() => client.setQueryData(boardKey, { ...board(), followups: [] }));
   await renderUpdates(() => btn('标题 inline').click());
   await waitForButton('确认并复制');
@@ -957,6 +965,11 @@ it('reviews a final inline, uses only its source assets and rechecks before reco
     '/review/inline', { op: 'copy', version: '1' }, expect.anything(),
   );
   expect(container.querySelector('.qv-final')).toBeNull();
+  expect(container.querySelector('.wk-site')?.getAttribute('href')).toBe('https://creator.xiaohongshu.com/');
+  await renderUpdates(() => btn('查看刚复制').click());
+  await waitForButton('再次复制');
+  expect(container.querySelector('a[download]')).toBeTruthy();
+  expect(apiClient.post).toHaveBeenCalledTimes(1);
 });
 
 it('never copies a replaced inline draft or auto-enters a new version', async () => {
@@ -1036,5 +1049,128 @@ it('shows progress without a start button, then reviews a finished subtitle with
   expect(container.querySelector('.wk-output a[download]')?.getAttribute('href')).toContain('/api/leaf/exports/p/j/');
   await renderUpdates(() => btn('复制中文字幕').click());
   expect(writeText).toHaveBeenCalledWith('中文字幕内容');
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+const clip = {
+  id: 'clip', version: '1', kind: 'media', title: '视频字幕 · A', note: '与配文共用指定素材',
+  author: 'A', conversation: 'B', state: 'open', url: '/slack?tc=C1&t=1', draft: '', postedAt: 99,
+  production: [{ key: 'cut', kind: 'subtitle', label: 'clip.mp4', state: 'ready', message: '审核字幕',
+    project: 'project-42', job: 'job', files: ['中文.srt'] }],
+};
+
+it('keeps internal reminder lists in follow-ups and out of public post review', async () => {
+  items = [createItem('post'), { ...createItem('roster'), taskType: '内部提醒', completeOnly: true }];
+  await renderUpdates(() => client.setQueryData(boardKey, { ...board(), followups: [] }));
+  expect(container.querySelector('.wk-menu [data-kind="post"] b')?.textContent).toBe('1');
+  expect(container.querySelector('.wk-menu [data-kind="other"] b')?.textContent).toBe('1');
+  expect(container.querySelector('[data-task="roster"]')?.textContent).toContain('内部');
+  await renderUpdates(() => container.querySelector<HTMLButtonElement>('.ag-start')!.click());
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.sidebar')?.textContent).not.toContain('roster');
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('keeps individual refinement in its work family and a shared single-item link out of all batches', async () => {
+  items = [createItem('p1'), createItem('p2'), { ...createItem('video'), taskType: '视频配文' }];
+  const data = { ...board(), followups: [] };
+  await renderUpdates(() => client.setQueryData(boardKey, data));
+  await renderUpdates(() => container.querySelector<HTMLButtonElement>('[data-task="p1"] .qv-open')!.click());
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.sidebar')?.textContent).toContain('标题 p2');
+  expect(container.querySelector('.sidebar')?.textContent).not.toContain('标题 video');
+  await act(async () => { await router.navigate('/?review=video'); });
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.sidebar')?.textContent).not.toContain('标题 p1');
+  await renderUpdates(() => btn('确认并复制').click());
+  expect(searchField()).toBeTruthy();
+  expect(writeText.mock.calls).toEqual([['译文 video']]);
+});
+
+it('uses scoped shortcuts, finds follow-up actions globally and restores the selected type', async () => {
+  await renderUpdates(() => client.setQueryData(boardKey, { ...board(), followups: [clip] }));
+  await renderUpdates(() => btn('长文翻译').click());
+  expect(container.querySelector('a.wk-library')?.getAttribute('href')).toBe('/articles');
+  await renderUpdates(() => btn('帖子翻译').click());
+  await selectType('帖子');
+  await search('clip.mp4');
+  expect(btn('审核字幕')).toBeTruthy();
+  await search('');
+  expect(typeFilter().value).toBe('帖子');
+  expect(visibleIds()).toEqual(['a', 'b']);
+});
+it('pairs only the exact caption and export, counts it once, and retains the independent subtitle after copy', async () => {
+  items = ['a', 'b'].map(id => ({ ...createItem(id), title: 'A', taskType: '视频配文' }));
+  const data = () => ({ ...board(), followups: [{ ...clip, reviewId: 'b' }] });
+  vi.mocked(apiClient.get).mockImplementation(async path => path === '/review' ? data() : items[1]);
+  await renderUpdates(() => client.setQueryData(boardKey, data()));
+  await renderUpdates(() => btn('音视频').click());
+  expect(container.querySelector('.ag-heading > span')?.textContent).toBe('2');
+  expect(container.querySelector('.wk-menu [data-kind="media"] b')?.textContent).toBe('2');
+  expect(container.querySelector('[data-task="a"] .wk-output')).toBeNull();
+  expect(container.querySelector('[data-task="b"] a[download]')?.getAttribute('href')).toContain('project-42/job/');
+  await renderUpdates(() => container.querySelector<HTMLButtonElement>('[data-task="b"] .ag-open')!.click());
+  await waitForButton('确认并复制');
+  await renderUpdates(() => btn('确认并复制').click());
+  expect(btn('审核字幕')).toBeTruthy();
+  expect(btn('查看已复制配文')).toBeTruthy();
+  expect(apiClient.post).toHaveBeenCalledTimes(1);
+});
+
+it('opens an exact project, returns to its filtered row and restores scroll on browser back too', async () => {
+  const snapshot = { ...board(), followups: [clip] };
+  vi.mocked(apiClient.get).mockResolvedValue(snapshot);
+  await renderUpdates(() => client.setQueryData(boardKey, snapshot));
+  await renderUpdates(() => btn('音视频').click());
+  expect(router.state.location.search).toContain('work=media');
+  const list = () => container.querySelector<HTMLDivElement>('.ag-list')!;
+  const project = () => container.querySelector<HTMLAnchorElement>('.wk-output a:not([download])')!;
+  expect(project().getAttribute('href')).toBe('/media?p=project-42&job=job');
+  list().scrollTop = 410;
+  await renderUpdates(() => project().click());
+  expect(router.state.location.pathname).toBe('/media');
+  await renderUpdates(() => container.querySelector<HTMLAnchorElement>('a')!.click());
+  expect(container.querySelector('h1')?.textContent).toBe('音视频');
+  expect(list().scrollTop).toBe(410);
+  await renderUpdates(() => project().click());
+  await act(async () => { await router.navigate(-1); });
+  expect(container.querySelector('.wk-menu [aria-pressed="true"]')?.textContent).toContain('音视频');
+  expect(list().scrollTop).toBe(410);
+  await search('clip.mp4');
+  expect(router.state.location.search).not.toContain('clip');
+  expect(btn('审核字幕')).toBeTruthy();
+  await search('');
+  expect(container.querySelector('h1')?.textContent).toBe('音视频');
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('supports browser back and forward from a scoped review and keeps search text out of links', async () => {
+  await search('标题 b');
+  await openTask('标题 b');
+  expect(router.state.location.search).toMatch(/review=b/);
+  expect(router.state.location.search).not.toContain(encodeURIComponent('标题'));
+  await act(async () => { await router.navigate(-1); });
+  expect(searchField().value).toBe('标题 b');
+  expect(visibleIds()).toEqual(['b']);
+  await act(async () => { await router.navigate(1); });
+  await waitForButton('确认并复制');
+  expect(container.querySelector('.headline')?.textContent).toContain('标题 b');
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+
+it('puts the Slack reply destination next to the checked copy without marking it as answered', async () => {
+  const permalink = 'https://team.slack.com/archives/D00000001/p1780000000000021';
+  const dm = { id: 'dm', kind: 'dm', state: 'open', messageTs: '1780000000.000021', version: '1',
+    author: 'Ava', conversation: 'Ava', url: '/slack?c=D00000001', permalink, title: '回复时间',
+    draft: 'Is Friday good?', postedAt: 123, note: 'What day?' };
+  const data = { ...board(), followups: [dm] };
+  vi.mocked(apiClient.get).mockImplementation(async path => path === '/review' ? data : { text: 'What day?', images: [] });
+  await renderUpdates(() => client.setQueryData(boardKey, data));
+  expect(container.querySelector('.wk-actions a')?.getAttribute('href')).toBe(dm.url + '&at=' + dm.messageTs);
+  await renderUpdates(() => btn('回复时间').click());
+  expect(container.querySelector('.wk-reply a')).toBeNull();
+  await renderUpdates(() => btn('复制回复').click());
+  expect(container.querySelector('.wk-reply a')?.getAttribute('href')).toBe(permalink);
+  expect(btn('标为已处理')).toBeTruthy();
   expect(apiClient.post).not.toHaveBeenCalled();
 });

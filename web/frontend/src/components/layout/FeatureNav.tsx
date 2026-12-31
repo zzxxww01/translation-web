@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { DeskReturn } from './DeskLinks';
+import { useDeskOrigin } from './deskLinksRoute';
 import { BookOpen, ChevronDown, ListChecks, Pin, Plus } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { NAV_ITEMS, type NavItem } from './navItems';
@@ -32,11 +34,15 @@ export function FeatureNav({ glossaryPath, atHome }: { glossaryPath: string; atH
   const [editing, setEditing] = useState(false);
   const [paths, setPaths] = useState(readShortcuts);
   const { pathname, search } = useLocation();
+  const origin = useDeskOrigin();
   const shortcuts = paths.map(path => tools.find(item => item.path === path)!);
   const others = tools.filter(item => !paths.includes(item.path));
   const current = others.find(item => item.path === pathname);
 
   useEffect(() => {
+    // A one-off task link must not replace the user's last regular conversation or project.
+    const params = new URLSearchParams(search);
+    if (pathname === '/slack' && params.has('at') || pathname === '/media' && params.has('job')) return;
     if (tools.some(item => item.remember && pathname === item.path)) {
       lastLocation.set(pathname, pathname + search);
     }
@@ -60,6 +66,7 @@ export function FeatureNav({ glossaryPath, atHome }: { glossaryPath: string; atH
       <Link
         key={path}
         to={target}
+        state={origin}
         onClick={() => setOpen(false)}
         aria-label={label}
         aria-current={path === pathname ? 'page' : undefined}
@@ -73,10 +80,10 @@ export function FeatureNav({ glossaryPath, atHome }: { glossaryPath: string; atH
 
   return (
     <nav className="leaf-shortcuts" aria-label="常用功能">
-      <Link to="/workbench" aria-label="回到工作台" className="leaf-home" aria-current={atHome ? 'page' : undefined}>
+      <DeskReturn aria-label="回到工作台" className="leaf-home" aria-current={atHome ? 'page' : undefined}>
         <ListChecks aria-hidden />
         工作台
-      </Link>
+      </DeskReturn>
       {shortcuts.map(item => link(item, true))}
       <Popover open={open} onOpenChange={toggleMenu}>
         <PopoverTrigger asChild>

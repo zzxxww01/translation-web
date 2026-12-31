@@ -2,8 +2,8 @@ import { Delivery } from './Delivery';
 import { jobName, jobProgress, jobSubject, textSubject, staleOutputs } from './workflow';
 import type { DeliveryMap } from './api';
 import { TermCheck } from '@/features/glossary/TermCheck';
-import { useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useBeforeUnload, useBlocker } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { slackInboxApi } from '../slack/inbox/api';
@@ -38,6 +38,7 @@ function Thread({ c, t }: { c: string; t: string }) {
 }
 export function Editor({
   p,
+  jobId,
   assets,
   deliveries,
   busy,
@@ -45,6 +46,7 @@ export function Editor({
   next,
 }: {
   p: Project;
+  jobId?: string | null;
   assets: Record<string, Asset>;
   deliveries?: DeliveryMap;
   busy: boolean;
@@ -64,6 +66,26 @@ export function Editor({
   const blocked = !!(p.hold || p.attention || p.correction);
   const text = textSubject(p);
   const dirty = title !== p.title || body !== p.body || skip.join() !== p.skip.join();
+  const [scriptDirty, setScriptDirty] = useState(false);
+  const blocker = useBlocker(({ nextLocation, currentLocation }) =>
+    (dirty || scriptDirty) &&
+    (nextLocation.pathname !== currentLocation.pathname || new URLSearchParams(nextLocation.search).get('p') !== p.id) &&
+    !window.confirm('还有未保存的项目修改，确定离开吗？'));
+  useEffect(() => {
+    if (blocker.state === 'blocked') blocker.reset();
+  }, [blocker]);
+  useBeforeUnload(event => {
+    if (dirty || scriptDirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+  const destination = p.jobs.find(j => j.id === jobId);
+  const jobRef = useRef<HTMLDivElement>(null);
+  const scriptRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (jobId && destination?.state !== 'done') jobRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [jobId, destination?.state]);
   const stale = staleOutputs(p);
 
   return (
@@ -75,8 +97,15 @@ export function Editor({
           ))}
         </div>
         {next && <button onClick={next}>下一条 →</button>}
+        {destination && <div className="buttons">
+          {a && <button onClick={() => scriptRef.current?.scrollIntoView({ block: 'start' })}>逐句校对</button>}
+          <button onClick={() => jobRef.current?.scrollIntoView({ block: 'center' })}>
+            {destination.state === 'done' ? '定位本次成品' : '定位制作进度'}
+          </button>
+        </div>}
       </div>
       <h1>{p.title}</h1>
+      {jobId && !destination && <p className="warn" role="alert">原制作记录已不可用，请返回工作台刷新任务。</p>}
       {stale.length > 0 && (
         <div className="warn card">
           <strong>{stale.length} 版需更新</strong>
@@ -125,6 +154,8 @@ export function Editor({
               busy={busy}
               title={title}
               body={body}
+              scriptRef={scriptRef}
+              onDirty={setScriptDirty}
             />
           )}
           {!a && <Link to={'/workbench?pick=1&p=' + p.id}>补关联音视频或英文稿 +</Link>}
@@ -182,7 +213,8 @@ export function Editor({
               .slice()
               .reverse()
               .map((j) => (
-                <div className="job" id={'job-' + j.id} key={j.id}>
+                <div className="job" id={'job-' + j.id} key={j.id} data-current={j.id === jobId || undefined}
+                  ref={j.id === jobId ? jobRef : undefined}>
                   <div className="line">
                     <b>
                       {ACTION_LABEL[j.action as keyof typeof ACTION_LABEL] ??
@@ -320,6 +352,8 @@ function Studio({
   busy,
   title,
   body,
+  scriptRef,
+  onDirty,
 }: {
   p: Project;
   assets: Record<string, Asset>;
@@ -327,6 +361,8 @@ function Studio({
   busy: boolean;
   title: string;
   body: string;
+  scriptRef: React.RefObject<HTMLDivElement | null>;
+  onDirty: (value: boolean) => void;
 }) {
   const [aid, select] = useState(p.primary);
   const [playing, setPlaying] = useState(false);
@@ -352,6 +388,10 @@ function Studio({
   const duration = base.duration || 0;
   const finish = end || Math.max(0, Math.min(duration, (a.duration || duration) - (offset ?? 0)));
   const dirty = (rows !== p.rows && JSON.stringify(rows) !== JSON.stringify(p.rows)) || p.mode !== mode;
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
   const active = rows.find((r) => r.start <= position && position < r.end);
   const update = (i: number, values: Partial<Cue>) => {
     set(rows.map((r, k) => (k === i ? { ...r, ...values } : r)));
@@ -659,7 +699,7 @@ function Studio({
           </div>
         </div>
       </div>
-      <div className="card script">
+      <div className="card script" ref={scriptRef}>
         <div className="line">
           <h3>逐句校对 · v{p.rev}</h3>
           <button onClick={() => only(!zh)}>{zh ? '中英对照' : '只看中文'}</button>

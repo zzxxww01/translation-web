@@ -1,15 +1,10 @@
 .review-desk .wk-menu .wk-record { color: var(--muted); }
-.review-desk .wk-menu :not(.wk-record) + .wk-record {
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  margin-top: 7px;
-}
 @media (max-width: 1320px) {
   .review-desk .footnote.qv-keys { display: none; }
 }
-@media (max-width: 900px) {
-  .review-desk .wk-menu :not(.wk-record) + .wk-record { border: 0; margin-top: 0; }
-}
+.review-desk .qv-original { margin-block: 9px; color: var(--muted); }
+.review-desk .qv-original summary { width: fit-content; cursor: pointer; padding-block: 6px; font-weight: 550; }
+.review-desk .qv-original p { background: #f8f7f9; padding: 10px 14px; white-space: pre-wrap; line-height: 1.75; overflow-wrap: anywhere; }
 .review-desk .wk-category .ag-open[aria-expanded='true'] .ag-prompt { display: none; }
 .review-desk .ag-open[aria-expanded='true'] .ag-link svg { transform: rotate(180deg); }
 .review-desk .ag-more.qv-open {

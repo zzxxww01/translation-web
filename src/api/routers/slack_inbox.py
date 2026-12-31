@@ -163,8 +163,9 @@ async def list_messages(
     channel_id: str,
     limit: int = Query(50, ge=1, le=200),
     cursor: Optional[str] = Query(None, max_length=200),
+    at: Optional[str] = Query(None, max_length=20),
 ):
-    return await _run(get_slack_inbox().messages, channel_id, limit, cursor)
+    return await _run(get_slack_inbox().messages, channel_id, limit, cursor, at)
 
 
 @router.get("/conversations/{channel_id}/replies/{thread_ts}")

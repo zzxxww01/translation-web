@@ -161,6 +161,20 @@ def test_exact_existing_presentations_stay_clear(original, correct):
     assert not review._inspect(original, correct)[1]
 
 
+@pytest.mark.parametrize("formula", ["CO2", "CO₂"])
+def test_carbon_dioxide_is_not_a_missing_quantity(formula):
+    from src.services.proof_guard import defects
+
+    source = f"RTX 5090: {formula} emissions increased by 2%."
+    body = "RTX 5090 的二氧化碳排放增加了 2%。"
+    assert not review._inspect(source, body)[1]
+    assert not defects(source, body, body.replace("二氧化碳", "CO₂"), "显卡排放")
+    assert defects(source, body, body.replace("二氧化碳", ""), "显卡排放")
+    assert review._inspect(source, body.replace("2%", "3%"))[1]
+    assert review._inspect(source, body.replace("二氧化碳", "2"))[1]
+    assert review._inspect(source, body.replace("二氧化碳", "CO3"))[1]
+
+
 def test_equivalent_model_sizes_and_reciprocal_but_not_a_different_divisor():
     from src.services.proof_guard import defects
 

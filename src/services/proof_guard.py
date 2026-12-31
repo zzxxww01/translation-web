@@ -79,6 +79,7 @@ class _Facts:
 
 def _facts(text: str) -> _Facts:
     text = unicodedata.normalize("NFKC", _URL.sub("", text))
+    text = numbers.CARBON_DIOXIDE.sub(" CO2 ", text)
     facts = _Facts()
     for product in numbers.PRODUCT.findall(text):
         # A repeated hashtag or the English plural of a model is not another quantity.

@@ -1,7 +1,9 @@
 import { TermCheck } from '@/features/glossary/TermCheck';
 import { WechatArticle } from '@/features/wechat/WechatArticle';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { DeskReturn } from '@/components/layout/DeskLinks';
+import { useDeskReturn } from '@/components/layout/deskLinksRoute';
 import { useQueryClient } from '@tanstack/react-query';
 import { ClipboardCopy, Download, ExternalLink, FileText, Minimize2, Newspaper, RefreshCw, Star } from 'lucide-react';
 import { toast } from 'sonner';
@@ -66,6 +68,7 @@ function typingOrDialog(target: EventTarget | null): boolean {
  * 不请求浏览器全屏：用户要保留浏览器标签页。不在编辑、没有弹出层时按 Esc 退出。
  */
 function useImmersive() {
+  const { state } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const immersive = searchParams.get('immersive') === '1';
   const setParam = useCallback((on: boolean) => setSearchParams(current => {
@@ -73,7 +76,7 @@ function useImmersive() {
     if (on) next.set('immersive', '1');
     else next.delete('immersive');
     return next;
-  }, { replace: true }), [setSearchParams]);
+  }, { replace: true, state }), [setSearchParams, state]);
   const enter = useCallback(() => setParam(true), [setParam]);
   const exit = useCallback(() => setParam(false), [setParam]);
 
@@ -102,6 +105,7 @@ interface WorkbenchProps {
 
 export function Workbench({ projectId, onShowList }: WorkbenchProps) {
   const query = useWorkbench(projectId);
+  const { contextual } = useDeskReturn();
   if (query.isPending) {
     return <div className="flex h-full items-center justify-center text-sm text-text-muted">读取文章…</div>;
   }
@@ -110,11 +114,28 @@ export function Workbench({ projectId, onShowList }: WorkbenchProps) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-text-muted">
         <p>打不开这篇文章：{query.error?.message ?? '未知错误'}</p>
+        {contextual && <DeskReturn className="text-primary-700 underline" />}
         <Link to="/articles" className="text-primary-700 underline">回到文章列表</Link>
       </div>
     );
   }
   return <WorkbenchView key={projectId} data={query.data} onShowList={onShowList} />;
+}
+
+function SaveOnReturn() {
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    currentLocation.pathname !== nextLocation.pathname && unsavedEdits.any());
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    let cancelled = false;
+    void flushEdits().then(saved => {
+      if (cancelled) return;
+      if (saved || window.confirm('有段落还没保存，离开会丢失修改。仍要离开吗？')) blocker.proceed();
+      else blocker.reset();
+    });
+    return () => { cancelled = true; };
+  }, [blocker]);
+  return null;
 }
 
 function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?: () => void }) {
@@ -123,7 +144,9 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const { immersive, enter: enterImmersive, exit: exitImmersive } = useImmersive();
-  const [collapsed, setCollapsed] = useState<Collapsed>(loadCollapsed);
+  const { contextual } = useDeskReturn();
+  const [collapsed, setCollapsed] = useState<Collapsed>(() => contextual
+    ? { source: false, main: false, compare: true } : loadCollapsed());
   const [mobilePane, setMobilePane] = useState<PaneId>('main');
   const [compareId, setCompareId] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<DrawerState>(null);
@@ -218,7 +241,7 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
   const toggle = (pane: PaneId) => {
     setCollapsed(current => {
       const next = togglePane(current, pane);
-      saveCollapsed(next);
+      if (!contextual) saveCollapsed(next);
       return next;
     });
   };
@@ -661,6 +684,7 @@ function WorkbenchView({ data, onShowList }: { data: WorkbenchData; onShowList?:
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg-primary">
+      {contextual && <SaveOnReturn />}
       {!immersive && (
         <WorkbenchTopBar projectId={project.id} title={title} original={title !== project.title ? project.title : null}
           onShowList={onShowList} imageCount={images.length} onShowImages={() => setGalleryOpen(true)}

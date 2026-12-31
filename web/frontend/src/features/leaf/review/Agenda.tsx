@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { DeskLink as Link } from '@/components/layout/DeskLinks';
+import { useAgendaView, useDeskPanel, useListPosition, usePanelPosition, type Filter } from './deskRoute';
 import {
   Archive,
   CalendarDays,
@@ -38,7 +40,9 @@ import {
   workFor,
   kindOf,
   orderByKind,
-  type WorkFilter,
+  kindOrder,
+  workNames,
+  hasCaption,
   taskType,
   actionLabel,
   groupOf,
@@ -83,41 +87,32 @@ const cues: Record<Group, string> = {
 type Props = {
   board: ReviewBoard;
   tasks: Task[];
-  active: boolean;
   open: (item: Task, batch?: ReviewBatch) => void;
   scope: () => void;
   actions: QuickActions;
 };
-type Filter = Group | 'all' | 'mine' | 'history';
 
 function RecordLinks({ count, select }: { count: (key: Group) => number; select: (key: Group) => void }) {
-  return (['working', 'done', 'ignored'] as const).map(key => {
+  return (['retry', 'working', 'paused', 'done', 'ignored'] as const).map(key => {
     const Icon = icons[key];
     const n = count(key);
     if (!n) return null;
     return (
-      <button className="wk-record" key={key} onClick={() => select(key)}>
+      <button className="wk-record" data-status={key} key={key} onClick={() => select(key)}>
         <Icon aria-hidden /><span>{titles[key]}</span><b>{n}</b>
       </button>
     );
   });
 }
 
-function Row({ task: t, open, asset, quick }: {
-  task: Task; open: (task: Task) => void; asset?: Followup;
-  quick?: { actions: QuickActions; active: boolean; toggle: () => void };
+function Row({ task: t, open, asset, quick, companions }: {
+  task: Task; open: (task: Task) => void; asset?: Followup; companions?: Followup[];
+  quick?: QuickActions;
 }) {
   const [details, toggle] = useState(false);
-  const expanded = quick ? quick.active : details;
-  const row = useRef<HTMLLIElement>(null);
-  useLayoutEffect(() => {
-    if (!quick?.active || !row.current) return;
-    const top = row.current.getBoundingClientRect().top;
-    const list = row.current.closest('.ag-list')?.getBoundingClientRect();
-    if (list && (top < list.top || top > list.top + list.height * 0.32)) {
-      row.current.scrollIntoView?.({ block: 'start', behavior: 'instant' });
-    }
-  }, [quick?.active]);
+  const panel = useDeskPanel('draft:' + t.id + ':' + t.version);
+  const expanded = quick ? panel.expanded : details;
+  const row = usePanelPosition<HTMLLIElement>(expanded);
   const group = groupOf(t);
   const work = workFor(t);
   const TypeIcon = typeIcons[taskType(t)] ?? FileText;
@@ -134,8 +129,8 @@ function Row({ task: t, open, asset, quick }: {
   return (
     <li ref={row} data-task={t.id} className="ag-task" data-expanded={expanded} data-group={group} data-quick={!!quick}>
       <div className="ag-entry">
-        <button className="ag-open" onClick={() => quick ? quick.toggle() : open(t)}
-          aria-expanded={quick ? expanded : undefined} disabled={quick?.actions.busy}>
+        <button className="ag-open" onClick={() => quick ? panel.toggle() : open(t)}
+          aria-expanded={quick ? expanded : undefined} disabled={quick?.busy}>
           <span className="ag-job" data-family={work.family}>
             <span className="ag-symbol"><TypeIcon aria-hidden /></span>
             <span>
@@ -182,11 +177,11 @@ function Row({ task: t, open, asset, quick }: {
             </time>
           </span>
           <span className="ag-link">
-            {quick ? <>{expanded ? '收起' : '看全文'}<ChevronDown /></> : <>{actionLabel(t)}<ArrowRight /></>}
+            {quick ? <>{expanded ? '收起' : companions?.length ? '看配文' : '看全文'}<ChevronDown /></> : <>{actionLabel(t)}<ArrowRight /></>}
           </span>
         </button>
         {quick ? (
-          <button type="button" className="ag-more qv-open" onClick={() => open(t)} disabled={quick.actions.busy}
+          <button type="button" className="ag-more qv-open" onClick={() => open(t)} disabled={quick.busy}
             aria-label={'精修 · ' + t.title} title="进入审稿页，查看原文、改稿和润色记录">
             精修
           </button>
@@ -203,7 +198,7 @@ function Row({ task: t, open, asset, quick }: {
       {asset?.url.startsWith('/slack?') && (
         <div className="ag-attachment wk-asset">
           <AudioLines aria-hidden /> {asset.note}
-          <Link to={asset.url} target="_blank" rel="noopener noreferrer">{asset.title}<ChevronRight /></Link>
+          <Link to={asset.url}>{asset.title}<ChevronRight /></Link>
         </div>
       )}
       {!!t.missingFiles && (
@@ -214,7 +209,12 @@ function Row({ task: t, open, asset, quick }: {
           )}
         </div>
       )}
-      {quick?.active && <QuickReview task={t} actions={quick.actions} open={() => open(t)} />}
+      {quick && expanded && <QuickReview task={t} actions={quick} open={() => open(t)} />}
+      {!!companions?.length && (
+        <ul className="wk-companions">
+          {companions.map(note => <FollowupRow compact key={note.id} item={note} />)}
+        </ul>
+      )}
       {!quick && expanded && (
         <div className="ag-extra">
           <div>
@@ -251,30 +251,13 @@ function Row({ task: t, open, asset, quick }: {
   );
 }
 
-export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
-  const [preview, setPreview] = useState('');
-  const [category, setCategory] = useState<Filter>('mine');
-  const [kind, setKind] = useState<WorkFilter>('any');
-  const [query, setQuery] = useState('');
+export function Agenda({ tasks, board, open, scope, actions }: Props) {
+  const { query, category, kind, selectedType, beforeSearch, direct, issue, collapsed, filterBy } = useAgendaView();
+  const scroller = useListPosition();
+  const client = useQueryClient();
+  const receipt = client.getQueryData<{ id: string; version: string }>(['last-review-copy']);
+  const recent = tasks.find(t => t.id === receipt?.id && t.version === receipt.version && groupOf(t) === 'done');
   const filter = query.trim() ? 'all' : category;
-  const [selectedType, setType] = useState('');
-  const [direct, setDirect] = useState(false);
-  const [issue, setIssue] = useState('');
-  const [collapsed, collapse] = useState<Group[]>([]);
-  const scroller = useRef<HTMLDivElement>(null);
-  const position = useRef(0);
-  const lastTask = useRef('');
-  useLayoutEffect(() => {
-    const list = scroller.current;
-    if (!list || !active) return;
-    list.scrollTop = position.current;
-    if (lastTask.current)
-      Array.from(list.querySelectorAll<HTMLElement>('[data-task]'))
-        .find((e) => e.dataset.task === lastTask.current)
-        ?.querySelector('button')
-        ?.focus({ preventScroll: true });
-  }, [active]);
-  if (!active) return null;
   // Stage counts follow the chosen type. Type counts follow the current stage and search.
   const inType = (t: Task) => !selectedType || taskType(t) === selectedType || t.topic === selectedType;
   const inScope = tasks.filter(inType);
@@ -303,76 +286,73 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
   const forWork = (id: string) => work === 'any' || work === id;
   const followups = (board.followups ?? []).filter(r => r.kind !== 'asset');
   const current = (workView || filter === 'all') && !selectedType && !issue
-    ? followups.filter(r => [r.title, r.note, r.author, r.conversation, r.draft]
+    ? followups.filter(r => [r.title, r.note, r.author, r.conversation, r.draft, workNames[r.kind === 'asset' ? 'media' : r.kind],
+        ...r.production?.flatMap(p => [p.label, p.message, ...(p.files ?? [])]) ?? []]
         .join(' ').toLowerCase().includes(query.trim().toLowerCase())) : [];
-  const notes = current.filter(r => !direct || r.direct);
+  const notes = current.filter(r => !direct || r.direct || (workView && hasCaption(r, typed)));
   const noteMatches = notes.filter(r => work === 'handled' ? r.state === 'done' :
     forWork(r.kind) && (filter === 'all' || (r.state === 'open' && !preparing(r))));
-  const monthly = (filter === 'mine' || filter === 'all') && !query && !direct && !selectedType ? board.monthly : null;
+  const monthly = (filter === 'mine' || filter === 'all') && !direct && !selectedType &&
+    ('michelle 社媒月报 公众号 小红书 ' + board.monthly?.period).includes(query.trim().toLowerCase()) ? board.monthly : null;
   const monthDue = board.monthly?.status === 'ready' || board.monthly?.status === 'due';
-  const openCount = selectedType ? 0 : followups.filter(r => r.state === 'open' && !preparing(r)).length + Number(monthDue);
+  const openCount = selectedType ? 0 : followups.filter(r => r.state === 'open' && !preparing(r) && !hasCaption(r, mine)).length + Number(monthDue);
   const results = issue ? checks.filter(t => issues(t).includes(issue)) : typed;
   const matched = workView ? orderByKind(results.filter(t => forWork(kindOf(t)))) : results;
-  const amount = matched.length + noteMatches.length + Number(!!monthly && monthDue && forWork('report'));
+  const amount = matched.length + noteMatches.filter(r => !workView || !hasCaption(r, matched)).length +
+    Number(!!monthly && (monthDue || filter === 'all' || work === 'report') && forWork('report'));
   const mentions = mentioned.filter(t => forWork(kindOf(t))).length +
-    current.filter(t => t.direct && forWork(t.kind) && t.state === 'open' && !preparing(t)).length;
+    current.filter(t => t.direct && forWork(t.kind) && t.state === 'open' && !preparing(t) && !hasCaption(t, mentioned)).length;
   function renderRow(t: Task) {
-    const token = t.id + ':' + t.version;
     return <Row key={t.id} task={t} open={enter}
-      quick={workView && groupOf(t) === 'ready' ? {
-        actions, active: preview === token, toggle: () => setPreview(preview === token ? '' : token),
-      } : undefined}
+      quick={workView && groupOf(t) === 'ready' ? actions : undefined}
+      companions={workView && kindOf(t) === 'media' ? notes.filter(r =>
+        r.kind === 'media' && r.state !== 'done' && r.reviewId === t.id) : undefined}
       asset={board.followups?.find(r => r.kind === 'asset' && r.reviewId === t.id)} />;
   }
-  const finals = matched.filter(t => groupOf(t) === 'ready');
-  const start = finals[0] ?? matched.find(actionable);
-  const resetScroll = () => {
-    if (scroller.current) scroller.current.scrollTop = 0;
-    lastTask.current = '';
-    setPreview('');
-  };
+  const finals = matched.filter(t => groupOf(t) === 'ready' && taskType(t) !== '内部提醒');
+  const unit = finals.every(t => kindOf(t) === 'media') ? ' 条配文'
+    : finals.every(t => kindOf(t) === 'post') ? ' 条帖文' : ' 份译稿';
+  const start = finals[0] ?? matched.find(t => actionable(t) && taskType(t) !== '内部提醒');
   function applyFilters(text: string) {
-    setKind('any');
-    setQuery(text);
-    setIssue('');
-    setDirect(false);
-    collapse([]);
-    resetScroll();
+    const saved = query.trim() ? beforeSearch : selectedType;
+    filterBy({ query: text, issue: '', direct: false, beforeSearch: saved,
+      selectedType: text.trim() ? '' : saved }, true);
   }
   function chooseType(value: string) {
-    setKind('any');
-    setType(value);
-    setIssue('');
-    collapse([]);
-    resetScroll();
+    filterBy({ kind: 'any', selectedType: value, issue: '' });
   }
-  function select(key: Filter) {
-    setCategory(key);
-    applyFilters('');
+  function select(key: Filter, resetType = false) {
+    filterBy({ category: key, kind: 'any', query: '', selectedType: resetType ? '' : selectedType, issue: '', direct: false });
   }
   function enter(t: Task, finalsOnly = false, subset?: Task[]) {
-    position.current = scroller.current?.scrollTop ?? 0;
-    lastTask.current = t.id;
-    const batch = subset ?? (finalsOnly ? finals : matched);
+    const batch = subset ?? (finalsOnly ? finals : workView
+      ? matched.filter(other => kindOf(t) === kindOf(other)) : matched);
     const narrowed = finalsOnly || selectedType || issue || filter !== 'all' || direct || query.trim();
     open(t, narrowed ? { ids: new Set(batch.map(row => row.id)), type: selectedType, finalsOnly } : undefined);
   }
 
-  const heading = filter === 'all' ? '全部任务' : filter === 'mine' ? '我的待办'
+  const heading = query.trim() ? '搜索结果' : filter === 'all' ? '全部任务' : filter === 'mine' ? workNames[work]
     : filter === 'history' ? '历史稿件' : titles[filter];
   const monthLink = monthly && (
+    <div className="wk-report" data-report={monthly.period}>
     <Link className="month-link" to="/workbench?report=monthly" data-state={monthly.status}>
       <CalendarDays aria-hidden />
       <b>{Number(monthly.period.slice(5))} 月社媒月报</b>
       <span>
-        {monthly.status === 'sent' ? '已提交' : monthly.status === 'preparing'
-          ? '汇总中' : monthly.missing.length ? '待补 ' + monthly.missing.length + ' 项数据' : '数据已齐'}
+        {monthly.status === 'sent' ? '已提交' : monthly.missing.length ? '待补 ' + monthly.missing.length + ' 项数据'
+          : monthly.status === 'preparing' ? '汇总中' : '数据已齐'}
         {' · '}{Number(monthly.due.slice(5,7))} 月 {Number(monthly.due.slice(8))} 日交给 Michelle
       </span>
       <strong>{monthly.status === 'ready' ? '审核月报' : monthly.status === 'sent'
-        ? '查看月报' : monthly.status === 'due' ? '补齐数据' : '查看进展'}</strong>
+        ? '查看月报' : '查看进展'}</strong>
       <ArrowRight aria-hidden />
     </Link>
+    {!!monthly.missing.length && monthly.status !== 'sent' && (
+      <Link className="wk-import" to="/workbench?report=monthly&focus=data">
+        <span>还缺{monthly.missing.join('、')}</span><strong>导入报表 <ChevronRight /></strong>
+      </Link>
+    )}
+    </div>
   );
   const emptyInbox = filter === 'mine' && !direct && !mine.length;
   const retry = count('retry');
@@ -388,23 +368,29 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
               <h1>{heading}</h1>
               <span>{amount}</span>
               <ChevronDown aria-hidden />
-              <select aria-label="切换任务分类" value={filter} onChange={e => select(e.target.value as Filter)}>
+              <select aria-label="切换任务分类" value={work !== 'any' ? 'work-' + work : filter}
+                onChange={e => {
+                  const key = e.target.value;
+                  const target = [...kindOrder, 'handled' as const].find(k => key === 'work-' + k);
+                  if (!target) select(key as Filter);
+                  else filterBy({ category: 'mine', kind: target, issue: '', query: '', selectedType: '', direct: false });
+                }}>
                 <option value="mine">我的待办 · {mine.length + openCount}</option>
+                {board.followups !== undefined && <optgroup label="按工作类型">
+                  {[...kindOrder, 'handled' as const].map(k => <option value={'work-' + k} key={k}>{workNames[k]}</option>)}
+                </optgroup>}
                 {history.length > 0 && <option value="history">历史稿件 · {history.filter(inType).length}</option>}
-                <option value="all">全部任务 · {inScope.length + (selectedType ? 0 : followups.length + Number(monthDue))}</option>
+                <option value="all">全部任务 · {inScope.length + (selectedType ? 0 : followups.length + Number(!!board.monthly))}</option>
                 <optgroup label="需要我处理">{groups.slice(0, 3).map(statusOption)}</optgroup>
                 <optgroup label="进度与记录">{groups.slice(3).map(statusOption)}</optgroup>
               </select>
             </div>
-            {((filter !== 'mine' && !query) || (history.length > 0 && filter === 'mine')) && (
-              <button className="ag-history" onClick={() => {
-                setType('');
-                select(filter === 'mine' ? 'history' : 'mine');
-              }}>
+            {((filter !== 'mine' && !query) || (!workView && history.length > 0 && filter === 'mine')) && (
+              <button className="ag-history" onClick={() => select(filter === 'mine' ? 'history' : 'mine', true)}>
                 {filter === 'mine' ? <>历史稿件 {history.length}</> : '返回待办'}
               </button>
             )}
-            {retry > 0 && filter === 'mine' && (
+            {!workView && retry > 0 && filter === 'mine' && (
               <button className="ag-retry" onClick={() => select('retry')}>
                 <CircleAlert />处理异常 {retry}
               </button>
@@ -417,6 +403,7 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
                 value={query}
                 aria-label="搜索全部任务"
                 placeholder="搜索任务   /"
+                title="搜索标题、人员、讨论、素材和月报"
                 aria-keyshortcuts="/"
                 onChange={(e) => applyFilters(e.target.value)}
                 onKeyDown={(e) => {
@@ -429,7 +416,7 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
                 </button>
               )}
             </div>
-            <label className="ag-type-select" data-active={!!selectedType}>
+            {(!workView || work === 'any' || matched.length > 0) && <label className="ag-type-select" data-active={!!selectedType}>
               <Files />
               <span>{selectedType || (workView ? '筛选译稿' : topics.size ? '类型与主题' : '任务类型')}</span>
               <ChevronDown />
@@ -450,24 +437,22 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
                   ))}
                 </optgroup>}
               </select>
-            </label>
-            <button
+            </label>}
+            {(!workView || direct || mentions > 0) && <button
               className="ag-direct"
               aria-pressed={direct}
-              onClick={() => {
-                setDirect(!direct);
-                setIssue('');
-                collapse([]);
-                resetScroll();
-              }}
+              onClick={() => filterBy({ direct: !direct, issue: '' })}
             >
               <AtSign />
               提到我 <b>{mentions}</b>
-            </button>
+            </button>}
           </div>
           {start && (
             <button className="ag-start" onClick={() => enter(start, finals.length > 0)}>
-              {finals.length ? workView ? '审核译稿 ' + finals.length : '开始审核' : '开始处理'}
+              {finals.length ? workView ? (finals.length > 1 ? <>
+                <span className="ag-wide-label">连续审核 {finals.length}{unit}</span>
+                <span className="ag-short-label">连审 {finals.length} 条</span>
+              </> : kind === 'media' ? '审核配文' : '审核译稿') : '开始审核' : '开始处理'}
               <ArrowRight />
             </button>
           )}
@@ -475,13 +460,17 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
         <div className="ag-list" ref={scroller}>
           {workView ? (
             <WorkTypes tasks={results} followups={notes} value={kind}
+              copied={tasks.filter(t => groupOf(t) === 'done')} recent={recent}
+              reviewCopy={t => enter(t, false, [t])}
               monthLink={monthLink} monthly={monthly}
-              records={<RecordLinks count={count} select={select} />}
+              records={<>
+                <RecordLinks count={count} select={select} />
+                {history.length > 0 && <button className="wk-record" onClick={() => select('history')}>
+                  <Archive aria-hidden /><span>历史稿件</span><b>{history.length}</b>
+                </button>}
+              </>}
               start={rows => enter(rows[0], true, rows)}
-              change={k => {
-                setKind(k);
-                resetScroll();
-              }}
+              change={k => filterBy({ kind: k, direct: false })}
               renderTask={renderRow}
             />
           ) : <>
@@ -505,7 +494,7 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
                     <button
                       aria-expanded={!folded}
                       onClick={() =>
-                        collapse(folded ? collapsed.filter(k => k !== key) : [...collapsed, key])
+                        filterBy({ collapsed: folded ? collapsed.filter(k => k !== key) : [...collapsed, key] }, true)
                       }
                     >
                       <Icon />
@@ -520,11 +509,7 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
                       <select
                         aria-label="按核对问题筛选"
                         value={issue}
-                        onChange={e => {
-                          setIssue(e.target.value);
-                          collapse([]);
-                          resetScroll();
-                        }}
+                        onChange={e => filterBy({ issue: e.target.value })}
                       >
                         <option value="">所有问题</option>
                         {issue && !tags.includes(issue) && <option value={issue}>{issue} · 0</option>}
@@ -558,7 +543,7 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
               </section>
             );
           })}
-          {!matched.length && !noteMatches.length && (
+          {!matched.length && !noteMatches.length && !monthLink && (
             <div className="empty">
               <Inbox />
               <h2>
@@ -579,7 +564,7 @@ export function Agenda({ tasks, board, active, open, scope, actions }: Props) {
                   前往 Slack <ArrowRight />
                 </Link>
               ) : issue ? (
-                <button className="sub" onClick={() => setIssue('')}>查看所有问题</button>
+                <button className="sub" onClick={() => filterBy({ issue: '' })}>查看所有问题</button>
               ) : selectedType ? (
                 <button className="sub" onClick={() => chooseType('')}>查看全部类型</button>
               ) : emptyInbox || tasks.length ? (

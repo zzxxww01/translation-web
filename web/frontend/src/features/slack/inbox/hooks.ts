@@ -39,14 +39,15 @@ export function useSlackConversations(enabled: boolean) {
   });
 }
 
-export function useSlackMessages(channelId: string | null) {
+export function useSlackMessages(channelId: string | null, at?: string) {
+  const base = slackInboxKeys.messages(channelId ?? '');
   return useInfiniteQuery({
-    queryKey: slackInboxKeys.messages(channelId ?? ''),
-    queryFn: ({ pageParam }) => slackInboxApi.messages(channelId!, pageParam || undefined),
+    queryKey: at ? [...base, at] : base,
+    queryFn: ({ pageParam }) => slackInboxApi.messages(channelId!, pageParam || undefined, at),
     initialPageParam: '',
     getNextPageParam: page => page.next_cursor ?? undefined,
     enabled: !!channelId,
-    refetchInterval: POLL_MS,
+    refetchInterval: at ? false : POLL_MS,
     staleTime: 20_000,
     retry: READ_RETRY,
   });

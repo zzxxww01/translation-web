@@ -35,9 +35,9 @@ export const slackInboxApi = {
       params: refresh ? { refresh: true } : undefined,
     }),
 
-  messages: (channelId: string, cursor?: string) =>
+  messages: (channelId: string, cursor?: string, at?: string) =>
     apiClient.get<SlackMessagePage>(`/slack-inbox/conversations/${channelId}/messages`, {
-      params: cursor ? { limit: 50, cursor } : { limit: 50 },
+      params: cursor ? { limit: 50, cursor } : at ? { limit: 50, at } : { limit: 50 },
     }),
 
   replies: (channelId: string, threadTs: string) =>

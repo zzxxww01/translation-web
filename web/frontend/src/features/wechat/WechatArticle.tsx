@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Check, Copy, Newspaper, X } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Newspaper, X } from 'lucide-react';
 import { apiClient } from '@/shared/api/client';
 import { writeRichClipboard } from './copy';
 import { pasteArticle, type Grant } from './pasteArticle';
@@ -88,6 +88,9 @@ function Reader({ path, params, close, unsaved }: {
           </div>}
       <footer>
         <span role="status">{status || (edition?.total ? '复制包含全部配图，取图链接有效期 48 小时' : '保留标题和正文排版')}</span>
+        {copied && <a className="wx-paste" href="https://mp.weixin.qq.com/" target="_blank" rel="noreferrer">
+          前往公众号后台<ArrowUpRight size={15} />
+        </a>}
         {result.isError || stale ?
           <button type="button" onClick={() => { setStale(false); setStatus(''); void result.refetch(); }}>重新读取</button> :
           <button type="button" onClick={copy} disabled={!ready || busy || result.isFetching}>
@@ -102,12 +105,15 @@ export function WechatArticle({ project, review, output, unsaved }: Props) {
   const path = '/wechat/articles/' + encodeURIComponent(project);
   const params: Record<string, string> = review && output ? { key: review, output } : {};
   const [open, show] = useState(false);
-  const { data } = useQuery({
+  const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ['wechat-state', path, params],
     queryFn: () => apiClient.get<Edition>(path, { params, retry: false }),
     retry: false, refetchInterval: q => q.state.data?.state === 'ready' || q.state.error ? false : 12000,
   });
-  if ((!data?.state || data.state === 'translating') && !open) return null;
+  if (isError && review && !open) return <button type="button" className="wx-open" disabled={isFetching}
+    onClick={() => void refetch()}>{isFetching ? '正在读取排版…' : '重新读取公众号排版'}</button>;
+  if ((!data?.state || data.state === 'translating') && !open)
+    return review ? <span className="wx-progress">{data ? '译稿更新中' : '正在检查公众号排版…'}</span> : null;
   if (data?.state === 'repairing' && !open) {
     return <span className="wx-progress">Codex 6.3 Astra 补译润色中 · {data.total} 处</span>;
   }

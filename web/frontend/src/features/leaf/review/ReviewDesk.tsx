@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { PageActions } from '@/components/layout/HeaderSlot';
 import { ApiErrorWrapper } from '@/shared/api/client';
 import { Agenda, type ReviewBatch } from './Agenda';
+import { useReviewRoute } from './deskRoute';
 import { orderedTasks, nextAction, groupOf, titles, taskType, actionable } from './taskGroups';
 import { Sidebar } from './Sidebar';
 import { Panels, type Modal } from './Panels';
@@ -68,7 +69,7 @@ function TranslationDesk() {
     retry: false,
     staleTime: 0,
     refetchInterval: (q) =>
-      q.state.data?.items.some((i) => i.revising || i.proof?.status === 'pending') ? 3500 : 12000,
+      q.state.data?.items.some((i) => !i.blocked && (i.revising || i.proof?.status === 'pending')) ? 3500 : 12000,
     refetchOnWindowFocus: true,
   });
   if (!board.data)
@@ -89,7 +90,7 @@ function TranslationDesk() {
         </div>
       </div>
     );
-  return <Workspace key={location.key} board={board.data} fetching={board.isFetching} failed={board.isError} />;
+  return <Workspace key={new URLSearchParams(location.search).get('review') || ''} board={board.data} fetching={board.isFetching} failed={board.isError} />;
 }
 
 type Editing = { original: ReviewItem; draft: Draft };
@@ -97,8 +98,7 @@ type Editing = { original: ReviewItem; draft: Draft };
 function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: boolean; failed: boolean }) {
   const client = useQueryClient();
   const { items, sync, enabled } = board;
-  const [selection, select] = useState<string>();
-  const [batch, setBatch] = useState<ReviewBatch>();
+  const { selection, select, batch } = useReviewRoute();
   const tasks = orderedTasks(items);
   const [modal, show] = useState<Modal | null>(null);
 
@@ -118,14 +118,15 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           // Preserve the selected on-screen order, but skip a draft if it now needs a decision.
           (!batch.finalsOnly || t.id === selection || groupOf(t) === 'ready'),
       )
-    : tasks.filter(t => !t.historyOnly || !actionable(t));
+    : selection ? tasks.filter(t => t.id === selection)
+      : tasks.filter(t => !t.historyOnly || !actionable(t));
   const rows = batchTasks.filter((t) => groupOf(t) === category);
   const detail = useQuery({
     queryKey: detailKey(selected?.id ?? '', selected?.version ?? ''),
     enabled: !!selected && !editing,
     queryFn: ({ signal }) => loadItem(selected!.id, signal),
     refetchInterval: (q) =>
-      q.state.data?.revising || q.state.data?.proof?.status === 'pending' ? 3500 : 12000,
+      !q.state.data?.blocked && (q.state.data?.revising || q.state.data?.proof?.status === 'pending') ? 3500 : 12000,
     retry: false,
     staleTime: 10000,
     gcTime: 60000,
@@ -173,9 +174,9 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
     return true;
   };
   function choose(t?: ReviewSummary, scope?: ReviewBatch) {
-    if (lock.current || !leaveEdit()) return;
-    setBatch(scope ?? (selection && t && batch?.ids.has(t.id) ? batch : undefined));
-    select(t?.id);
+    if (lock.current) return;
+    // Router navigation also goes through the dirty-edit blocker (including browser Back).
+    select(t?.id, scope);
   }
   const next = nextAction(batchTasks, selection);
   function skip() {
@@ -276,6 +277,7 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
         toast.success('已再次复制');
         return;
       }
+      client.setQueryData(['last-review-copy'], { id: updated.id, version: updated.version });
       await store(updated);
       if (selection) select(autoNext ? next?.id : updated.id);
       toast.success('已确认并复制' + (f === 'both' ? '标题和正文' : '正文'), {
@@ -352,14 +354,13 @@ function Workspace({ board, fetching, failed }: { board: ReviewBoard; fetching: 
           </button>
         </div>
       )}
-      <Agenda
+      {!selection && <Agenda
         tasks={tasks}
         board={board}
-        active={!selection}
         actions={{ busy, include, setInclude, copy: (target, f) => copy(f, target), shelve }}
         open={choose}
         scope={() => show({ type: 'scope' })}
-      />
+      />}
       {selection && (
         <div className="dashboard">
           <Sidebar

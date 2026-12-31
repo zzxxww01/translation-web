@@ -4,6 +4,7 @@ import {
   MoreHorizontal, PanelLeft, Send, Undo2, type LucideIcon,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
+import { useDeskReturn } from '@/components/layout/deskLinksRoute';
 import { NAV_ITEMS } from '@/components/layout/navItems';
 import { cn } from '@/lib/utils';
 import { GlobalTaskIndicator } from '@/components/layout/GlobalTaskIndicator';
@@ -75,13 +76,16 @@ export function WorkbenchTopBar({ projectId, title, original, onShowList, imageC
   compact?: boolean;
 }) {
   const location = useLocation();
+  const { link, contextual } = useDeskReturn();
+  const destination = contextual ? '工作台' : '文章列表';
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-3 md:gap-2.5 md:pl-3 md:pr-4">
       {/* 回文章列表：手机上也在，回去后列表里选中这篇 */}
-      <Link to="/articles" state={{ lastProject: projectId }} aria-label="返回文章列表" title="返回文章列表"
+      <Link {...(contextual ? link : { to: '/articles', state: { lastProject: projectId } })}
+        aria-label={'返回' + destination} title={'返回' + destination}
         className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[13px] text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary', FOCUS_RING)}>
         <ArrowLeft aria-hidden className="h-4 w-4" strokeWidth={STROKE} />
-        {!compact && <span>文章列表</span>}
+        {!compact && <span>{destination}</span>}
       </Link>
       {/* 手机上位置不够，返回按钮就够用 */}
       {onShowList && !compact && (

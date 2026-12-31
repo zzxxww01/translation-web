@@ -14,6 +14,7 @@ from src.core.file_utils import write_json_atomic
 from src.services import monthly_sources as stats, social_monthly as mo
 from src.services.social_intake import digest
 from src.services.social_reports import day, read
+from src.services.slack_inbox import conversation_permalink
 
 log = logging.getLogger(__name__)
 _lock = threading.RLock()
@@ -276,6 +277,7 @@ def view(desk, allowed, period=None, today=None):
             months=sorted(months, reverse=True),
             sent=list(sent),
             dm=cfg["dm"],
+            slackUrl=conversation_permalink(desk.inbox.auth().get("url", ""), cfg["dm"]),
             rolling=bool(receipt and receipt["rolling"]),
             reported=receipt and receipt["date"],
             priorDate=prior.get("date"),

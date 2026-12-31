@@ -184,9 +184,13 @@ class Queue:
                            repair_count=repair_count,
                            **({"title": title} if title else {}))
 
-    def result(self, key, revision):
+    def ready(self, key, revision):
         slug, item = self._find(key)
         require(item["state"] == "ready" and not item.get("done") and item["revision"] == revision)
+        return slug, item
+
+    def result(self, key, revision):
+        slug, _ = self.ready(key, revision)
         text = self._file(slug, revision).read_text(encoding="utf-8")
         require(digest(text) == revision)
         return {"text": text, "version": revision}

@@ -110,6 +110,8 @@ export const preparing = (row: Followup) => row.state === 'open' && !!row.produc
   row.production.every(p => ['pending', 'running', 'retry'].includes(p.state));
 
 export interface Followup {
+  messageTs?: string;
+  permalink?: string;
   production?: Output[];
   id: string;
   version: string;

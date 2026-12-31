@@ -96,6 +96,11 @@
   background: white;
 }
 .leaf-top .return-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  text-decoration: none;
   margin-right: auto;
   padding-left: 0;
   border-color: transparent;
@@ -264,6 +269,13 @@
   padding: 14px 0;
   border-top: 1px solid var(--rule);
   margin-top: 10px;
+}
+.leaf .job[data-current="true"] {
+  background: #f9f1f4;
+  border: 1px solid #ebcfdb;
+  padding: 14px;
+  border-radius: 10px;
+  scroll-margin-block: 12px;
 }
 .leaf .cue {
   padding: 12px 18px;

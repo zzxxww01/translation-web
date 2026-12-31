@@ -9,12 +9,14 @@ import { findArticleLinks } from './articleLinks';
 import { MediaButtons } from './MediaButtons';
 import { findMediaLinks } from './mediaLinks';
 import { MessageItem } from './MessageItem';
+import { SourceJump } from './SourceJump';
 import { useMarkThreadRead, usePageVisible, useSlackReplies } from './hooks';
 import { buildStream, emojify, newestTs, stripLeadingMentions } from './lib';
 import { stripMrkdwn } from './mrkdwn';
 import { SlackMarkdown } from './SlackText';
 
 interface ThreadPanelProps {
+  at?: string;
   channelId: string;
   channelName: string;
   threadTs: string;
@@ -29,7 +31,8 @@ interface ThreadPanelProps {
 const AUTO_SUMMARY_MIN_REPLIES = 3;
 
 /** 中栏的 thread：顶部一排操作（翻译这个帖子 / 翻译全部 / 总结），下面是「在聊什么」和完整对话。 */
-export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenChannel, onTranslatePost }: ThreadPanelProps) {
+export function ThreadPanel({ channelId, channelName, threadTs, at, onClose, onOpenChannel, onTranslatePost }: ThreadPanelProps) {
+  const target = useRef<HTMLDivElement>(null);
   const replies = useSlackReplies(channelId, threadTs);
   const markThread = useMarkThreadRead();
   const pageVisible = usePageVisible();
@@ -43,7 +46,7 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
   // 「新回复」线停在第一次加载时的已读位置
   const [lastReadAtOpen, setLastReadAtOpen] = useState<string | null | undefined>(undefined);
   const data = replies.data;
-  if (data && lastReadAtOpen === undefined) setLastReadAtOpen(data.last_read);
+  if (data && lastReadAtOpen === undefined) setLastReadAtOpen(data.last_read ?? null);
 
   const messages = useMemo(() => data?.messages ?? [], [data]);
   const root = messages[0];
@@ -62,7 +65,7 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
 
   // 摘要：回复 ≥ 3 条打开就总结一次；之后来了新回复只提示，点了才按最新内容重算
   const [summaryTs, setSummaryTs] = useState<string | null>(null);
-  if (data && summaryTs === null && rest.length >= AUTO_SUMMARY_MIN_REPLIES && newest) setSummaryTs(newest);
+  if (!at && data && summaryTs === null && rest.length >= AUTO_SUMMARY_MIN_REPLIES && newest) setSummaryTs(newest);
   const summary = useThreadSummary(channelId, threadTs, summaryTs, !!summaryTs);
   const newSinceSummary = summaryTs ? messages.filter(m => parseFloat(m.ts) > parseFloat(summaryTs)).length : 0;
 
@@ -70,11 +73,11 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
   const markedTs = useRef<string | null>(null);
   useEffect(() => {
     // 翻译服务本地记已读，没参与的 thread 也记，下次打开才有「新回复」线
-    if (!pageVisible || !newest || !data) return;
+    if (at || !pageVisible || !newest || !data) return;
     if (markedTs.current === newest || (data.last_read && parseFloat(newest) <= parseFloat(data.last_read))) return;
     markedTs.current = newest;
     mark({ channelId, threadTs, ts: newest });
-  }, [pageVisible, newest, data, channelId, threadTs, mark]);
+  }, [at, pageVisible, newest, data, channelId, threadTs, mark]);
 
   const title = root
     ? emojify(stripMrkdwn(stripLeadingMentions((root.text || '').split('\n').map(line => line.trim()).find(Boolean) || 'Thread')))
@@ -104,7 +107,7 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
             {rest.length ? ` · ${rest.length} 条回复` : ' · 还没人回复'}
           </div>
         </div>
-        {root && (
+        {!at && root && (
           <a href={root.permalink} target="_blank" rel="noreferrer noopener"
             className="rounded-md p-1.5 text-text-muted hover:bg-bg-hover hover:text-text-primary" title="在 Slack 里打开这个 thread" aria-label="在 Slack 里打开">
             <ExternalLink className="h-4 w-4" />
@@ -162,6 +165,7 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
         {zh.failed && <span className="text-xs text-error">有一部分没翻出来，稍后再点一次</span>}
       </div>
 
+      {at && <SourceJump target={target} link={messages.find(m => m.ts === at)?.permalink} loading={replies.isLoading} />}
       <div className="min-h-0 flex-1 overflow-auto pb-6 pt-3">
         {replies.isLoading && <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-text-muted" /></div>}
         {replies.isError && (
@@ -190,19 +194,23 @@ export function ThreadPanel({ channelId, channelName, threadTs, onClose, onOpenC
         )}
         {root && (
           <>
-            <MessageItem message={root} zh={translateAll ? zh.zh : null} />
+            <div ref={root.ts === at ? target : undefined} data-original={root.ts === at || undefined}>
+              <MessageItem message={root} active={root.ts === at} zh={translateAll ? zh.zh : null} />
+            </div>
             <div className="my-2 flex items-center gap-2 px-5 text-xs text-text-muted">
               <span>{rest.length ? `${rest.length} 条回复` : '还没人回复'}</span>
               <div className="h-px flex-1 bg-border-subtle" />
             </div>
             {stream.map(item => (
-              <div key={item.message.ts}>
+              <div key={item.message.ts} ref={item.message.ts === at ? target : undefined}
+                data-original={item.message.ts === at || undefined}>
                 {item.firstUnread && (
                   <div className="my-1 flex items-center gap-2 px-5 text-[11px] font-semibold text-error">
                     <div className="h-px flex-1 bg-error/60" />新回复<div className="h-px flex-1 bg-error/60" />
                   </div>
                 )}
-                <MessageItem message={item.message} compact={item.compact} zh={translateAll ? zh.zh : null} context={rootText} />
+                <MessageItem message={item.message} compact={item.compact && item.message.ts !== at}
+                  active={item.message.ts === at} zh={translateAll ? zh.zh : null} context={rootText} />
               </div>
             ))}
           </>

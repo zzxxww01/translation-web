@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, Outlet, useLocation, useSearchParams } from 'react-router-dom';
+import { Outlet, useLocation, useSearchParams } from 'react-router-dom';
+import { DeskReturn } from './DeskLinks';
 import { ChevronRight } from 'lucide-react';
 import { FeatureNav } from './FeatureNav';
 import { NAV_ITEMS, isClassicDesk } from './navItems';
@@ -56,7 +57,7 @@ export function AppLayout() {
           <header className="leaf-masthead sticky top-0 z-40 border-b">
             <div className="leaf-bar" ref={bar}>
               <div className="leaf-location">
-                <Link to="/workbench" aria-label="Leaf 首页" title="回到工作台" className="leaf-wordmark">Leaf</Link>
+                <DeskReturn aria-label="Leaf 首页" title="回到工作台" className="leaf-wordmark">Leaf</DeskReturn>
                 {showCrumb && (
                   <>
                     <ChevronRight className="leaf-crumb" aria-hidden />
