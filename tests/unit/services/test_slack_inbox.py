@@ -622,3 +622,14 @@ def test_message_text_comes_from_blocks_when_present(inbox):
     assert msg["text"] == "| Date | 1d |\n|---|---|\n| Nov 1 | +1% |"
     fallback = inbox.normalize_message("C000000001", {"ts": f"{NOW:.6f}", "user": "UAAAAAAAA1", "text": "plain *text*"})
     assert fallback["text"] == "plain *text*"
+
+
+def test_cached_authorization_does_not_connect_or_cross_accounts(inbox):
+    assert inbox.cached_auth() is None
+    assert inbox.fake.calls == []
+    owner = inbox.auth()
+    calls = list(inbox.fake.calls)
+    assert inbox.cached_auth() == owner
+    inbox.store.save("xoxc-different", "xoxd-different")
+    assert inbox.cached_auth() is None
+    assert inbox.fake.calls == calls

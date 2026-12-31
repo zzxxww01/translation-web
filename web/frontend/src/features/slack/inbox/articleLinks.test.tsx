@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { documentApi } from '@/features/document/api';
@@ -61,6 +61,9 @@ describe('findArticleLinks', () => {
 });
 
 describe('ArticleImportButtons', () => {
+  function Destination() {
+    return <span>{useLocation().search}</span>;
+  }
   let root: Root;
   let host: HTMLDivElement;
   const project = { id: 'tpu-v8', title: 'TPU v8' };
@@ -92,6 +95,7 @@ describe('ArticleImportButtons', () => {
               <Route path="/slack" element={<ArticleImportButtons links={links} source={source} />} />
               <Route path="/document/:id" element={<div>长文工作台</div>} />
               <Route path="/articles/:id" element={<div>文章工作台</div>} />
+              <Route path="/workbench" element={<Destination />} />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>,
@@ -106,6 +110,21 @@ describe('ArticleImportButtons', () => {
     await act(async () => { button!.click(); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
   }
+
+  it('opens a verified excerpt beside its thread without importing a second time', async () => {
+    const task = 'archive-' + 'a'.repeat(32);
+    vi.spyOn(substackApi, 'lookupArticles').mockResolvedValue({
+      items: [{ url: links[0].url, project_id: null, status: 'archived', progress: 0,
+        edition: { task, kind: 'translated', title: '芯片（节选）', excerpt: true } }],
+    });
+    const start = vi.spyOn(substackApi, 'importArticle');
+    await render();
+    expect(host.textContent).not.toContain('翻译长文');
+    await click('查看节选');
+    const parameters = new URLSearchParams(host.textContent || '');
+    expect(Object.fromEntries(parameters)).toEqual({ task, list: 'history', work: 'article', edition: 'translated' });
+    expect(start).not.toHaveBeenCalled();
+  });
 
   it('imports with the thread as source, starts the four-step translation and opens the workbench', async () => {
     notImported();

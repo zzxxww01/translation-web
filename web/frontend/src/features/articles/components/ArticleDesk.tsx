@@ -6,7 +6,7 @@ import { articleStatus, TONE } from '../lib/tracks';
 import { StatusTag } from './StatusTag';
 
 const today = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
-const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
+const shortDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' });
 const IN_PROGRESS = new Set(['imported', 'awaiting_terms', 'translating', 'partial']);
 
 interface ArticleDeskProps {
@@ -37,7 +37,9 @@ export function ArticleDesk({ onSelectArticle, onSelectProject }: ArticleDeskPro
       {counts && (
         <p className="mt-2 text-sm text-text-muted">
           文章库 <b className="font-medium tabular-nums text-text-secondary">{counts.all ?? '—'}</b> 篇 · 已导入{' '}
-          <b className="font-medium tabular-nums text-text-secondary">{counts.imported ?? '—'}</b> · 未导入{' '}
+          <b className="font-medium tabular-nums text-text-secondary">{counts.imported ?? '—'}</b>
+          {!!counts.archived && <> · 工作台另存 <b className="font-medium tabular-nums text-text-secondary">{counts.archived}</b></>}
+          {counts.archived ? ' · 仅原文 ' : ' · 未导入 '}
           <b className="font-medium tabular-nums text-text-secondary">{counts.not_imported ?? '—'}</b>
         </p>
       )}
@@ -67,7 +69,7 @@ export function ArticleDesk({ onSelectArticle, onSelectProject }: ArticleDeskPro
       )}
 
       {newest.length > 0 && (
-        <DeskSection title="新到的文章" note="还没导入，点开先看摘要">
+        <DeskSection title="仅有原文" note="按原文日期排列，点开查看摘要">
           <div className="grid gap-3 sm:grid-cols-2">
             {newest.map(article => (
               <DeskCard key={article.url} article={article} onOpen={open}>
@@ -79,7 +81,7 @@ export function ArticleDesk({ onSelectArticle, onSelectProject }: ArticleDeskPro
       )}
 
       {done.length > 0 && (
-        <DeskSection title="最近译完">
+        <DeskSection title="已有译本">
           <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl bg-bg-card shadow-paper">
             {done.map(article => (
               <li key={article.url}>
@@ -94,7 +96,7 @@ export function ArticleDesk({ onSelectArticle, onSelectProject }: ArticleDeskPro
         </DeskSection>
       )}
 
-      <p className="mt-12 text-center text-xs text-text-disabled">从左边选一篇文章开始：已导入的直接打开对照编辑，没导入的先看摘要、一键导入翻译。</p>
+      <p className="mt-12 text-center text-xs text-text-muted">点左侧标题打开项目、工作台译稿或原文摘要。</p>
     </div>
   );
 }

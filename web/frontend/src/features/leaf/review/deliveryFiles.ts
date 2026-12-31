@@ -24,10 +24,21 @@ function save(blob: Blob, name: string) {
 }
 const basename = (s: string) => s.replace(/[^\p{L}\p{N} -]/gu, '').slice(0, 56).trim() || 'Leaf';
 
-export async function downloadMarkdown(note: Followup, output: Output) {
+export function markdownForDesk(text: string, original: string, title: string) {
+  if (!original || !title || original === title) return text;
+  // A shorter desk heading may only replace the exact heading it was prepared for.
+  const first = /^(\uFEFF?#[ \t]+)([^\r\n]+)/.exec(text);
+  if (!first || first[2].trim() !== original || /[\r\n]/.test(title)) {
+    throw new ApiErrorWrapper('文章已更新，请审核最新排版', 409);
+  }
+  return first[1] + title + text.slice(first[0].length);
+}
+
+export async function downloadMarkdown(note: Followup, output: Output, original: string, title: string) {
   const { text } = await readResult(note, output);
   if (!text?.trim()) throw new Error('译稿暂时无法读取，请刷新后重试');
-  save(new Blob([text], { type: 'text/markdown;charset=utf-8' }), basename(note.title) + '.md');
+  const copy = markdownForDesk(text, original, title);
+  save(new Blob([copy], { type: 'text/markdown;charset=utf-8' }), basename(title || note.title) + '.md');
 }
 
 async function check(item: ReviewItem) {

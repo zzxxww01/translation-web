@@ -198,12 +198,17 @@ it('my todos: one line per task, translate button, broadcasts folded, done marks
 it('my todos: a thread asking to translate an article gets a 翻译长文 button next to the post button', async () => {
   const { MemoryRouter } = await import('react-router-dom');
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const { substackApi } = await import('@/features/substack/api');
+  const url = 'https://newsletter.semianalysis.com/p/tpu-v8';
+  const lookup = vi.spyOn(substackApi, 'lookupArticles').mockResolvedValue({
+    items: [{ url, status: 'not_imported', project_id: null, progress: 0 }],
+  });
   todos.data = {
     items: [{
       kind: 'mention', channel_id: 'C1', channel_name: 'social', conversation_kind: 'channel', thread_ts: '2.2',
       title: 'TPU v8', from: ['Daksh'], count: 1, latest_ts: '1794963980.687079', draft: null,
       task: 'Daksh 让你翻译这篇 TPU v8 文章', action: 'do', mark: { channel_id: 'C1', ts: '2.3', thread_ts: '2.2' },
-      article_links: [{ url: 'https://newsletter.semianalysis.com/p/tpu-v8', label: 'TPU v8 Deep Dive' }],
+      article_links: [{ url, label: 'TPU v8 Deep Dive' }],
     }],
     fyi: [],
   };
@@ -212,6 +217,9 @@ it('my todos: a thread asking to translate an article gets a 翻译长文 button
       <MemoryRouter><TodoView onOpen={vi.fn()} onTranslate={vi.fn()} /></MemoryRouter>
     </QueryClientProvider>,
   ));
+  expect(lookup).toHaveBeenCalledWith([url]);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  lookup.mockRestore();
   const labels = Array.from(host.querySelectorAll('button')).map(b => b.textContent?.trim());
   expect(labels).toContain('翻译长文：TPU v8 Deep Dive');
   expect(labels).toContain('翻译这个帖子');  // 帖子常常也带文章链接，两个都留

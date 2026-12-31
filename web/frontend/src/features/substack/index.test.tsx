@@ -66,6 +66,7 @@ async function render() {
           <Routes>
             <Route path="/substack" element={<SubstackFeature />} />
             <Route path="/document/:id" element={<div>项目页</div>} />
+            <Route path="/workbench" element={<div>工作台历史稿</div>} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
@@ -73,6 +74,18 @@ async function render() {
   });
   await settle();
 }
+
+it('takes a saved edition to the desk without offering an accidental second translation', async () => {
+  listWith([article({ status: 'archived', project_id: null, edition: {
+    task: 'archive-' + '1'.repeat(32), kind: 'saved', title: '中文标题', excerpt: false,
+  } })]);
+  const submit = vi.spyOn(substackApi, 'importArticle');
+  await render();
+  expect(button('导入并翻译')).toBeUndefined();
+  await click('查看留存稿');
+  expect(host.textContent).toContain('工作台历史稿');
+  expect(submit).not.toHaveBeenCalled();
+});
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

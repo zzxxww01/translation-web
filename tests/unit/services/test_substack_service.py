@@ -349,3 +349,13 @@ def test_list_archive_rejects_malformed_payload(tmp_path):
     with pytest.raises(SubstackError) as exc_info:
         client.list_archive()
     assert exc_info.value.code == "UPSTREAM_ERROR"
+
+
+def test_article_identity_handles_explicit_semianalysis_archive_aliases_only():
+    slug = "supply-chain"
+    primary = "https://newsletter.semianalysis.com/p/" + slug
+    assert article_key(primary) == article_key("https://semianalysis.com/2025/12/02/supply-chain/?x=1")
+    assert article_key(primary) == article_key("https://semianalysis.substack.com/p/supply-chain")
+    for other in ("https://example.net/p/supply-chain", "https://semianalysis.com/supply-chain",
+                  "https://news.substack.com/p/supply-chain", primary + "-part-2"):
+        assert article_key(primary) != article_key(other)

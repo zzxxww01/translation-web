@@ -780,3 +780,59 @@ def test_display_only_slack_formatting_leaves_production_keys_and_edits_alone(fe
     assert ":technologist:" not in dm["context"][-1]["text"]
     assert "<@U1>" in next(v for v in items() if v["kind"] == "dm")["context"][0]["text"]
     assert before == list(prep._pending(o.desk, o.allowed))
+
+
+def test_link_to_private_edition_reuses_ready_copy_and_validates_the_request_again(feed, monkeypatch, tmp_path):
+    from src.api.routers import wechat_articles as wx
+    from src.core.file_utils import write_json_atomic
+    from src.services import semianalysis as sa, wechat_editions
+
+    o, put, _, _ = feed
+    url = "https://newsletter.semianalysis.com/p/old-story"
+    private = "archive-" + sa.digest("old-story")
+    msg = put(1, f"Please translate this article <{url}?utm_source=slack>")
+    q = sa.Queue(tmp_path / "site.json")
+    pm = SimpleNamespace(list_summaries=lambda **kw: [])
+    monkeypatch.setattr(wx.publications, "queue", lambda: q)
+    monkeypatch.setattr(wx.publications, "slack_match", lambda _: None)
+    monkeypatch.setattr(wx, "get_project_manager", lambda: pm)
+    monkeypatch.setattr(producers, "get_project_manager", lambda: pm)
+    monkeypatch.setattr(wx.review, "_current", lambda: (o.desk, o.allowed))
+    start = AsyncMock(side_effect=AssertionError("a saved edition must not be imported or translated again"))
+    monkeypatch.setattr(producers, "import_substack_article", start)
+    monkeypatch.setattr(producers, "get_substack_client", lambda: object())
+    monkeypatch.setattr(producers, "launch_longform", start)
+    dest = o.desk.path / "delivery/shelf"
+    dest.mkdir(parents=True)
+    text = "# 历史稿（节选）\n\n一段中文。"
+    rev = sa.digest(text)
+    file = dest / (rev + ".md")
+    file.write_text(text, encoding="utf-8")
+    item = dict(project=private, revision=rev, date="2025-10-01", title="历史稿（节选）", images=0,
+                url=url, archiveKind="translated", label="已补译 · 节选")
+    write_json_atomic(dest / "index.json", [item])
+    wechat_editions.prepare(wx.root(), pm, private, rev, lambda: text)
+    asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
+    asyncio.run(prep.prepare(o.new(), o.allowed, producers.process))
+    start.assert_not_called()
+    row, = prep.present(o.desk, o.allowed)
+    production, = row["production"]
+    assert production["state"] == "ready" and production["project"] == private
+    assert "节选" in production["label"]
+    assert wx.layouts([row], {})[private]["state"] == "ready"
+    assert wx.review_text(private, row["id"], production["key"])["text"] == text
+    missing = prep.Work("k", "article", "C1", "0", url, "", "changed")
+    assert not wx.shelf_for_request(o.desk, pm, missing)
+    file.write_text("# 又一版", encoding="utf-8")
+    with pytest.raises((Conflict, KeyError)):
+        wx.review_text(private, row["id"], production["key"])
+    asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
+    assert prep.present(o.desk, o.allowed)[0]["production"][0]["state"] == "attention"
+    file.write_text(text, encoding="utf-8")
+    asyncio.run(prep.prepare(o.desk, o.allowed, producers.process))
+    assert prep.present(o.desk, o.allowed)[0]["production"][0]["state"] == "ready"
+    start.assert_not_called()
+    put(1, "Please translate this article <https://newsletter.semianalysis.com/p/different>", ts=msg["ts"])
+    with pytest.raises((Conflict, KeyError)):
+        wx.review_text(private, row["id"], production["key"])
+    assert prep.present(o.desk, o.allowed)[0]["production"][0]["state"] == "pending"

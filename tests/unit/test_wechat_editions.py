@@ -167,6 +167,7 @@ def test_desk_uses_current_heading_without_requiring_second_body_copy_for_title_
 
 def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkeypatch, tmp_path):
     from threading import Lock
+    from src.api.routers.substack import _desk_editions
     from src.core.file_utils import write_json_atomic
     from src.services import review_delivery
 
@@ -178,6 +179,7 @@ def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkey
     monkeypatch.setattr(wa.publications, "queue", lambda: q)
     monkeypatch.setattr(wa, "get_project_manager", lambda: pm)
     monkeypatch.setattr(wa.review, "_current", lambda: (desk, {}))
+    monkeypatch.setattr(wa.review, "cached_desk", lambda: desk)
     monkeypatch.setattr(wa.review.review_preparation, "present", lambda *_: [])
     monkeypatch.setattr(wa.review.monthly_agent, "summary", lambda *_: None)
     slug = "example"
@@ -190,7 +192,10 @@ def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkey
                 originalTitle="Example", url="https://newsletter.semianalysis.com/p/" + slug, label="留存译稿")
     write_json_atomic(shelf / "index.json", [item])
     assert not wa.history(q, [], desk=desk)
+    assert _desk_editions(pm) == {}
     ed.prepare(wa.root(), pm, key, rev, lambda: text)
+    assert _desk_editions(pm)[slug].task == key
+    assert _desk_editions(pm)[slug].kind == "saved"
     assert not wa.history(q, [])  # Slack disconnected or a different account.
     row, = wa.history(q, [], desk=desk)
     assert row["id"] == key and row["historyOnly"] and row["production"][0]["key"] == rev
@@ -235,6 +240,7 @@ def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkey
     main.original_url = item["url"]
     published["digest"] = "changed"
     assert not wa.history(q, [], desk=desk)
+    assert _desk_editions(pm) == {}
     assert client.post(base + "/copy", params=params, json=payload).status_code == 409
     assert client.get(link).status_code in (404, 409)
     write_json_atomic(shelf / "index.json", [item])
@@ -242,9 +248,11 @@ def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkey
     old = desk
     desk = NS(path=tmp_path / "stranger", lock=Lock())
     assert not wa.history(q, [], desk=desk)
+    assert _desk_editions(pm) == {}
     assert client.post(base + "/copy", params=params, json=payload).status_code == 409
     desk = old
     article.write_text("# 别的稿子", encoding="utf-8")
+    assert _desk_editions(pm) == {}
     assert client.get(base, params=params).status_code == 409
     assert client.post(base + "/copy", params=params, json=payload).status_code == 409
     assert client.get(link).status_code in (404, 409)
@@ -338,3 +346,22 @@ def test_renaming_a_frozen_article_keeps_the_same_polished_body_and_embedded_gal
     newer = q._file("test", args[2]).stat().st_mtime_ns + 2_000_000_000
     os.utime(section, ns=(newer, newer))
     assert wa.review_text(*args)["text"] == "# 主编改题\n\n段落编辑器的内容"
+
+
+def test_long_animation_has_a_bounded_frame_budget_without_losing_pauses(monkeypatch):
+    pages = 639
+    delays = [20, 40, 70] * 213
+    image = vips.Image.gaussnoise(72, 40 * pages, mean=128, sigma=50, seed=3).cast("uchar").copy()
+    image.set_type(vips.GValue.array_int_type, "delay", delays)
+    image.set_type(vips.GValue.gint_type, "loop", 0)
+    raw = image.gifsave_buffer(page_height=40)
+    assert vips.Image.gifload_buffer(raw).get_n_pages() == pages
+    assert wi.normalize(raw) == (raw, "gif")
+    monkeypatch.setattr(wi, "MAX_GIF", int(len(raw) * .8))
+    encoded, ext = wi.normalize(raw)
+    assert ext == "gif" and len(encoded) <= wi.MAX_GIF
+    assert vips.Image.gifload_buffer(encoded).get("delay") == delays
+    for w, h, count in [(8, 8, 1001), (1200, 720, 639)]:
+        oversized = NS(width=w, get_page_height=lambda: h, get_n_pages=lambda: count)
+        with pytest.raises(ValueError, match="Animation too large"):
+            wi._gif(raw, oversized)

@@ -66,6 +66,25 @@ def _publication(pm, q, slug, item):
     return digest([revision, "title", title]), with_title
 
 
+def shelf_for_request(desk, pm, work):
+    """Only reuse a complete owner-visible layout for this exact article link."""
+    slug = slug_of(work.target)
+    if not slug or work.version:
+        return None
+    target = "archive-" + digest(slug)
+    mains = list(pm.list_summaries(include_variants=False))
+    for row in review_shelf.rows(desk, root(), _layout_info, pm=pm, mains=mains):
+        if row["id"] != target:
+            continue
+        # An editable project created later takes priority over a historical copy.
+        if any(not main.variant_of and slug_of(main.original_url or "") == slug
+               and main.id != row.get("sentProject") for main in mains):
+            return None
+        return dict(state="ready", project=target, shelfRevision=row["version"], label=row["note"],
+                    archiveKind=row["archiveKind"], sentProject=row.get("sentProject"), message="已有排版，审核长文")
+    return None
+
+
 def _source(project, key="", output=""):
     """Re-resolve membership, project and revision at preview AND at copy time."""
     pm, q = get_project_manager(), publications.queue()
@@ -85,6 +104,10 @@ def _source(project, key="", output=""):
         desk, allowed = review._current()
         work, job = review_preparation.resolve(desk, allowed, key, output)
         require(work.kind == "article" and job["project"] == project)
+        if job.get("shelfRevision"):
+            current = shelf_for_request(desk, pm, work)
+            require(current and current["project"] == project and current["shelfRevision"] == job["shelfRevision"])
+            return review_shelf.resolve(desk, project, project, job["shelfRevision"], pm=pm)
         return _project(pm, project)
     for slug, item in q.items().items():
         if item["state"] != "ready" or project not in (item.get("project"), item.get("variant")):

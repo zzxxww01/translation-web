@@ -74,7 +74,7 @@ export function ArticlePane({ row, note, output }: { row: Row; note: Followup; o
   const ready = !outdated && !query.isError && edition?.state === 'ready' && !!edition.version && !!edition.html;
   const title = (row.layout?.original === split.title && row.layout?.heading) || split.title || row.title;
   const view = useMemo(() => frame(split.body), [split.body]);
-  const archived = note.id.startsWith('archive-');
+  const archived = note.id.startsWith('archive-') || output.project?.startsWith('archive-');
   const restored = note.archiveKind === 'restored' && note.sentProject;
   const editor = archived ? undefined : project && '/articles/' + project;
   function reload() { void query.refetch(); refresh(); }
@@ -125,7 +125,7 @@ export function ArticlePane({ row, note, output }: { row: Row; note: Followup; o
           </Guide>
           <div className="dl-links">
             <span>{output.label}</span>
-            <button disabled={busy} onClick={() => run(() => downloadMarkdown(note, output))}>下载 Markdown</button>
+            <button disabled={busy || !ready} onClick={() => run(() => downloadMarkdown(note, output, split.title, title))}>下载 Markdown</button>
             {split.title && title !== split.title && <details><summary>已准备短标题 · 查看原题</summary>{split.title}</details>}
             <button disabled={busy} onClick={() => copyBody(true)}>另复制含原题全文</button>
             <Jump url="https://mp.weixin.qq.com/">公众号后台</Jump>

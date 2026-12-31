@@ -216,7 +216,10 @@ class Intake:
 
 
 def actor():
-    info = get_slack_inbox().auth()
+    return owner_key(get_slack_inbox().auth())
+
+
+def owner_key(info):
     require(info.get("user_id"), "请连接 Slack")
     return triage.digest([info.get("team_id"), info["user_id"]])
 

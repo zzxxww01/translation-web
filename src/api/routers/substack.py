@@ -3,6 +3,7 @@ Substack article browsing and one-click import endpoints.
 """
 
 import asyncio
+import logging
 import re
 import tempfile
 from functools import lru_cache
@@ -13,7 +14,8 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from src.core.project import ProjectListSummary, ProjectManager
-from src.services import article_primary, article_sent, article_slack_source
+from src.services import article_primary, article_sent, article_slack_source, review_shelf
+from src.services.semianalysis import slug_of
 from src.services.substack_library import LibraryPost, SubstackLibrary, make_llm_digest_fn
 from src.services.substack_service import (
     SubstackClient,
@@ -64,12 +66,20 @@ SubstackLibraryDep = Annotated[SubstackLibrary, Depends(get_substack_library)]
 # not_imported 没导入；imported 已导入还没翻；awaiting_terms 翻译在等你确认术语；
 # translating 翻译中；partial 翻了一部分停下了；translated 已译完；sent 标记过已发送（services/article_sent.py，
 # 不管进度）。进度只看主译本
-ArticleStatus = Literal["not_imported", "imported", "awaiting_terms", "translating", "partial", "translated", "sent"]
+ArticleStatus = Literal["not_imported", "imported", "awaiting_terms", "translating", "partial", "translated", "sent", "archived"]
 # all 全部；not_imported / imported 导没导入；unsent 译完还没发；sent 已发送
-ArticleFilter = Literal["all", "not_imported", "imported", "unsent", "sent"]
+ArticleFilter = Literal["all", "not_imported", "imported", "unsent", "sent", "archived"]
+
+
+class DeskEdition(BaseModel):
+    task: str = Field(pattern=r"^archive-[0-9a-f]{32}$")
+    kind: Literal["saved", "translated", "restored"]
+    title: str
+    excerpt: bool
 
 
 class SubstackArticle(BaseModel):
+    edition: Optional[DeskEdition] = None
     title: str
     subtitle: str
     slug: str
@@ -118,6 +128,7 @@ class ArticleLookupRequest(BaseModel):
 
 
 class ArticleLookupItem(BaseModel):
+    edition: Optional[DeskEdition] = None
     url: str
     project_id: Optional[str] = None
     status: ArticleStatus = "not_imported"
@@ -213,6 +224,26 @@ def article_state(pm: ProjectManager, project: ProjectListSummary,
     return ("sent" if sent else status), progress, (sent["at"] if sent else None)
 
 
+def _desk_editions(pm: ProjectManager) -> Dict[str, DeskEdition]:
+    """Keep links to validated, owner-visible copies separate from editable projects."""
+    from . import review, wechat_articles
+
+    try:
+        desk = review.cached_desk()
+        if desk is None:
+            return {}
+        rows = review_shelf.rows(desk, wechat_articles.root(), wechat_articles._layout_info, pm=pm, mains=None)
+        result = {
+            slug: DeskEdition(task=row["id"], kind=row["archiveKind"], title=row["title"],
+                              excerpt="节选" in row["title"] or "节选" in row["note"])
+            for row in rows if (slug := slug_of(row["url"]))
+        }
+        return result if review.cached_desk() is desk else {}
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Article archive unavailable (%s)", type(exc).__name__)
+        return {}
+
+
 def _to_article(
     pm: ProjectManager, post: LibraryPost, project: Optional[ProjectListSummary], variant_ids: List[str],
     state: Optional[Tuple[ArticleStatus, int, Optional[str]]] = None,
@@ -252,7 +283,19 @@ async def list_articles(
         raise _to_api_error(error) from error
     library.start_digest_worker()
 
-    posts = await asyncio.to_thread(library.posts, search)
+    editions = await asyncio.to_thread(_desk_editions, pm)
+    def matches():
+        if not editions or not search.strip():
+            return library.posts(search)
+        words = search.lower().split()
+        found = []
+        for post in library.posts():
+            edition = editions.get(slug_of(post.url))
+            if post.matches(words, extra_title=edition.title if edition else ""):
+                found.append(post)
+        return found
+
+    posts = await asyncio.to_thread(matches)
     imported, variants = await asyncio.to_thread(_imported_projects, pm)
 
     def project_of(post: LibraryPost) -> Optional[ProjectListSummary]:
@@ -272,25 +315,32 @@ async def list_articles(
     def kind(post: LibraryPost) -> str:
         state = state_of.get(post.url)
         if state is None or state[0] == "not_imported":
-            return "not_imported"
+            return "archived" if slug_of(post.url) in editions else "not_imported"
         return {"sent": "sent", "translated": "unsent"}.get(state[0], "imported")
 
     kinds = [kind(post) for post in posts]
     counts = {
         "all": len(posts),
         "not_imported": kinds.count("not_imported"),
-        "imported": len(posts) - kinds.count("not_imported"),
+        "imported": len(posts) - kinds.count("not_imported") - kinds.count("archived"),
         "unsent": kinds.count("unsent"),
         "sent": kinds.count("sent"),
     }
+    if "archived" in kinds:
+        counts["archived"] = kinds.count("archived")
     if imported_filter == "imported":
-        posts = [post for post, k in zip(posts, kinds) if k != "not_imported"]
+        posts = [post for post, k in zip(posts, kinds) if k not in ("not_imported", "archived")]
     elif imported_filter != "all":
         posts = [post for post, k in zip(posts, kinds) if k == imported_filter]
 
     def to_article(post: LibraryPost) -> SubstackArticle:
         project = project_of(post)
-        return _to_article(pm, post, project, variants.get(project.id, []) if project else [], state_of.get(post.url))
+        article = _to_article(pm, post, project, variants.get(project.id, []) if project else [], state_of.get(post.url))
+        if edition := editions.get(slug_of(post.url)):
+            article.edition = edition
+            if not article.project_id:
+                article.status = "archived"
+        return article
 
     page = posts[offset:offset + limit]
     articles = await asyncio.to_thread(lambda: [to_article(post) for post in page])
@@ -326,19 +376,22 @@ async def lookup_articles(request: Request, body: ArticleLookupRequest, pm: Proj
     """Slack 里贴的文章链接导入过没有、翻到哪了（不联网，只查本地项目）。"""
     def lookup() -> List[ArticleLookupItem]:
         imported, variants = _imported_projects(pm)
+        editions = _desk_editions(pm)
         items = []
         for url in body.urls:
             try:
-                key = article_key(normalize_article_url(url))
+                normalized = normalize_article_url(url)
+                key = article_key(normalized)
+                edition = editions.get(slug_of(normalized))
             except SubstackError:
-                key = None
+                key = edition = None
             project = imported.get(key or "")
             if project is None:
-                items.append(ArticleLookupItem(url=url))
+                items.append(ArticleLookupItem(url=url, edition=edition, status="archived" if edition else "not_imported"))
                 continue
             status, progress, _sent_at = article_state(pm, project, variants.get(project.id, []))
             items.append(ArticleLookupItem(url=url, project_id=None if status == "not_imported" else project.id,
-                                           status=status, progress=progress))
+                                           status=status, progress=progress, edition=edition))
         return items
 
     return ArticleLookupResponse(items=await run_blocking(lookup))

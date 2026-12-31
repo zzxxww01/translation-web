@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { editionAction, editionPath } from '@/features/substack/edition';
 import { ExternalLink, Loader2, Settings2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
@@ -21,9 +23,9 @@ interface ArticlePreviewProps {
 
 export function ArticlePreview({ article, onImported }: ArticlePreviewProps) {
   const queryClient = useQueryClient();
-  const [web, setWeb] = useState(true);
+  const [web, setWeb] = useState(!article.edition);
   const [webModel, setWebModel] = useState(loadWebModel);
-  const [useAgent, setUseAgent] = useState(true);
+  const [useAgent, setUseAgent] = useState(!article.edition);
   const [choice, setChoice] = useState<AgentChoice>(() => loadAgentChoice());
   const [busy, setBusy] = useState(false);
   const [needCookie, setNeedCookie] = useState(false);
@@ -60,11 +62,17 @@ export function ArticlePreview({ article, onImported }: ArticlePreviewProps) {
       {article.subtitle && <p className="mt-3 text-sm leading-relaxed text-text-muted">{article.subtitle}</p>}
       {article.cover_image && <img src={article.cover_image} alt="" className="mt-5 max-h-64 w-full rounded-lg border border-border-subtle object-cover" />}
       {article.zh_summary && <p className="mt-5 text-[15px] leading-[1.8] text-text-primary">{article.zh_summary}</p>}
+      {article.edition && <div className="mt-5 rounded-lg bg-primary-50 p-4 text-sm text-primary-800">
+        <p>{article.edition.title}</p>
+        <Link className="mt-2 inline-flex py-1 font-medium underline underline-offset-4" to={editionPath(article.edition)}>
+          到工作台{editionAction(article.edition)} →
+        </Link>
+      </div>}
       <a href={article.url} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-sm text-primary-700 hover:underline">
         看原文 <ExternalLink className="h-3.5 w-3.5" />
       </a>
 
-      {/* 导入：默认直接一个按钮（用上次的选法），想换 Agent / 模型再展开 */}
+      {article.edition && <p className="mt-8 text-sm text-text-muted">已有工作台译稿。下方选项会另建项目，保留原有译稿。</p>}
       <div className="mt-8 rounded-xl border border-border-subtle bg-white p-4 shadow-paper">
         {needCookie ? (
           <CookieForm reason="这是付费文章，要先填订阅 cookie" onSaved={() => { setNeedCookie(false); void start(); }} onCancel={() => setNeedCookie(false)} />

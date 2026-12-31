@@ -124,6 +124,13 @@ async def process(desk, work, job):
         if url.username is not None or url.password is not None or url.port not in (None, 80, 443):
             return dict(state="failed", message="链接不可用")
     if work.kind == "article":
+        if not job.get("project") or job.get("shelfRevision"):
+            from .wechat_articles import shelf_for_request
+            saved = await asyncio.to_thread(shelf_for_request, desk, get_project_manager(), work)
+            if saved:
+                return saved
+            if job.get("shelfRevision"):
+                return dict(job, state="attention", message="留存稿有变化，请核对文章库中的当前译本")
         return await _article(work, job)
     return await asyncio.to_thread(_media, desk, work, job)
 

@@ -13,6 +13,7 @@ import {
   errorText, isCookieError, substackApi, type ArticleStatus, type SlackSource,
 } from '@/features/substack/api';
 import { articleStateLabel, type ArticleLink } from './articleLinks';
+import { editionAction, editionPath } from '@/features/substack/edition';
 
 const IN_PROGRESS: ArticleStatus[] = ['awaiting_terms', 'translating'];
 
@@ -46,7 +47,7 @@ export function ArticleImportButtons({ links, source, size = 'md' }: {
   });
   const stateOf = (url: string) => {
     const item = lookup.data?.items.find(entry => entry.url === url);
-    return item?.project_id ? item : null;
+    return item?.project_id || item?.edition ? item : null;
   };
 
   const run = async (link: ArticleLink, mode: Mode) => {
@@ -106,6 +107,16 @@ export function ArticleImportButtons({ links, source, size = 'md' }: {
     <>
       {links.map(link => {
         const state = stateOf(link.url);
+        if (state?.edition && (!state.project_id || state.status === 'sent')) {
+          const edition = state.edition;
+          return (
+            <button key={link.url} type="button" className={cn(base, 'border-primary-200 bg-primary-50 text-primary-700 hover:bg-primary-100')}
+              title={edition.title} onClick={() => navigate(editionPath(edition))}>
+              <BookOpen className={cn('shrink-0', icon)} />
+              <span className="truncate">{state.status === 'sent' && '已发送 · '}{editionAction(edition)} · {link.label}</span>
+            </button>
+          );
+        }
         if (state) {
           const done = state.status === 'translated' || state.status === 'sent';
           return (
@@ -125,6 +136,11 @@ export function ArticleImportButtons({ links, source, size = 'md' }: {
             </button>
           );
         }
+        if (lookup.isPending) return <span key={link.url} className={cn(base, 'text-text-muted')}>
+          <Loader2 className={cn('animate-spin', icon)} /> 正在查找译稿
+        </span>;
+        if (lookup.isError) return <button type="button" key={link.url} className={cn(base, 'border-border-subtle')}
+          disabled={lookup.isFetching} onClick={() => void lookup.refetch()}>重新查找译稿 · {link.label}</button>;
         const working = busy?.url === link.url;
         return (
           <span key={link.url} className="inline-flex max-w-full items-center gap-1">
