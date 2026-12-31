@@ -696,6 +696,7 @@ class SlackInbox:
         self._prefetch_queue: "queue.Queue[str]" = queue.Queue()
         self._prefetch_thread: Optional[threading.Thread] = None
         self._last_prune = 0.0
+        self._sync_started = self._now()
         self._last_sync: Optional[float] = None
 
     # -- 基础
@@ -1547,6 +1548,12 @@ class SlackInbox:
         return removed
 
     # -- 后台同步
+
+    def recent_sync_status(self) -> Dict[str, Any]:
+        """Report the last complete incremental pass without making a Slack request."""
+        last = self._last_sync
+        return {"recent_sync": last or 0,
+                "recent_delayed": self._now() - (last or self._sync_started) > 5 * SYNC_INTERVAL_S}
 
     def start_background_sync(self, interval: float = SYNC_INTERVAL_S) -> None:
         """进程里起一个后台线程，定时把所有会话的新消息拉进本地（只拉新的）。重复调用无副作用。"""

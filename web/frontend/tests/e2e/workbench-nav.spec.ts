@@ -89,7 +89,8 @@ async function preview(page: Page) {
     if (path === '/projects' || path === '/skills/runs') return send([]);
     return send({ runs: [], items: [], providers: [], articles: [], total: 0 });
   });
-  await page.goto('/workbench');
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/workbench$/);
   await expect(page.locator('.wk-menu')).toBeVisible();
   return writes;
 }

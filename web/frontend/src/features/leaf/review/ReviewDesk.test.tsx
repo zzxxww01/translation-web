@@ -446,6 +446,24 @@ it('keeps failed draft text editable without offering premature approval or rest
   expect(btn('恢复自动译稿')).toBeFalsy();
 });
 
+it('never treats a historical backfill timestamp as proof that new Slack messages are current', async () => {
+  await openTask();
+  const show = (recent_sync: number, recent_delayed: boolean) => renderUpdates(() =>
+    client.setQueryData(boardKey, { ...board(), sync: { ...board().sync, last_sync: 50, recent_sync, recent_delayed } }));
+  await show(0, false);
+  expect(btn('等待同步')).toBeTruthy();
+  await show(200, true);
+  expect(btn('Slack 同步延迟')).toBeTruthy();
+  expect(btn('Slack 已同步')).toBeFalsy();
+  await renderUpdates(() => btn('Slack 同步延迟').click());
+  expect(container.textContent).toContain('最近检查新消息');
+  expect(container.textContent).toContain('最近补齐历史');
+  expect(container.textContent).toContain('后台会自动重试');
+  await show(900, false);
+  expect(btn('Slack 已同步')).toBeTruthy();
+  expect(container.textContent).not.toContain('后台会自动重试');
+});
+
 it('reports missing Slack replies even during successful polling and shows legacy gaps', async () => {
   await openTask();
   const sync = {

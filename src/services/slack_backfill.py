@@ -23,8 +23,9 @@ def summary(inbox: SlackInbox) -> Dict[str, Any]:
     state = inbox.db.backfill_summary()
     delay = max(1, math.ceil(state["available"] - inbox._now()))
     legacy = inbox._cache.get("backfill_legacy", 600) or {"legacy_pending": 0, "legacy_unavailable": 0}
-    return {k: state[k] for k in ("conversations", "history_complete", "threads", "threads_complete",
-                                  "gaps", "last_sync", "error")} | {"retry_after": delay} | legacy
+    history = {k: state[k] for k in ("conversations", "history_complete", "threads", "threads_complete",
+                                     "gaps", "last_sync", "error")}
+    return history | {"retry_after": delay} | inbox.recent_sync_status() | legacy
 
 
 def _legacy_allowed(inbox: SlackInbox, channel: str, me: str) -> bool:

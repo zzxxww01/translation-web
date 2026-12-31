@@ -17,6 +17,26 @@ def tick(env, steps=1):
     return result
 
 
+def test_desk_distinguishes_incoming_message_sync_from_older_history_checks(env):
+    inbox, slack, clock = env
+    slack.add(1)
+    tick(env)
+    history = summary(inbox)["last_sync"]
+    assert history and summary(inbox)["recent_sync"] == 0
+    clock.t += 90
+    inbox.sync_all()
+    checked = clock.t
+    before = len(slack.calls)
+    assert summary(inbox)["recent_sync"] == checked
+    assert summary(inbox)["last_sync"] == history
+    assert not summary(inbox)["recent_delayed"]
+    clock.t += 330
+    assert summary(inbox)["recent_delayed"]
+    assert len(slack.calls) == before
+    inbox.sync_all()
+    assert not summary(inbox)["recent_delayed"]
+
+
 def test_cold_history_and_unfollowed_replies_resume_on_restart(env):
     inbox, slack, clock = env
     for n in range(450):
