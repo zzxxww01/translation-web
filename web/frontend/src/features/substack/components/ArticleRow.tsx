@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { editionAction, editionPath } from '../edition';
 import { BellRing, CheckCircle2, Download, ExternalLink, FolderOpen, Languages, Loader2, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button-extended';
 import { sentLabel } from '@/features/articles/lib/tracks';
@@ -27,6 +29,8 @@ function formatPostDate(value: string): string {
 
 /** 仿 Substack 归档页的一行：日期 · 付费 · 字数 / 英文标题 / 中文标题和摘要 / 副标题 + 右侧封面。 */
 export function ArticleRow({ article, busyMode, isNew, onImport, onTranslate, onOpen }: ArticleRowProps) {
+  const navigate = useNavigate();
+  const edition = article.edition;
   const projectId = article.project_id;
   const titleClass = 'text-base font-semibold leading-snug text-text-primary hover:text-primary-700';
 
@@ -59,6 +63,15 @@ export function ArticleRow({ article, busyMode, isNew, onImport, onTranslate, on
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
         {busyMode === 'import' ? '正在下载并导入…' : projectId ? '正在开始翻译…' : '正在导入，随后开始翻译…'}
       </span>
+    );
+  } else if (edition && (!projectId || article.status === 'sent')) {
+    actions = (
+      <>
+        {projectId && <span className="text-xs text-text-muted">已发送</span>}
+        <Button type="button" size="sm" onClick={() => navigate(editionPath(edition))}>{editionAction(edition)}</Button>
+        {openButton || <Button type="button" size="sm" variant="outline"
+          onClick={() => onImport(article, 'import')}>另建项目</Button>}
+      </>
     );
   } else if (!projectId || article.status === 'not_imported') {
     actions = (
@@ -187,7 +200,9 @@ export function ArticleRow({ article, busyMode, isNew, onImport, onTranslate, on
           </a>
         )}
 
-        {article.zh_title && <p className="text-[15px] font-medium leading-snug text-text-primary">{article.zh_title}</p>}
+        {(article.zh_title || edition) && <p className="text-[15px] font-medium leading-snug text-text-primary">
+          {edition && !projectId ? edition.title : article.zh_title || edition?.title}
+        </p>}
         {article.zh_summary && <p className="line-clamp-2 text-sm text-text-secondary">{article.zh_summary}</p>}
         {article.subtitle && <p className="line-clamp-1 text-xs text-text-muted">{article.subtitle}</p>}
 

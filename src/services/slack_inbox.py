@@ -729,6 +729,14 @@ class SlackInbox:
             self._cache.put("auth", info)
         return self.status()
 
+    def cached_auth(self) -> Optional[Dict[str, Any]]:
+        """Return only a still-verified current account, without a Slack request."""
+        with self._lock:
+            if self._client_creds is None or self.store.load() != self._client_creds:
+                return None
+            cached = self._cache.get("auth", AUTH_TTL_S)
+            return dict(cached) if cached else None
+
     def auth(self) -> Dict[str, Any]:
         client = self.client()  # 即使 auth 缓存没过期，也要检查凭证文件有无变化
         cached = self._cache.get("auth", AUTH_TTL_S)

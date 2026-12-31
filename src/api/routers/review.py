@@ -61,6 +61,17 @@ def _connected():
     return Path(settings.slack_credentials_file).is_file() and get_slack_inbox().store.load() is not None
 
 
+def cached_desk():
+    """Local article lookups must never trigger a conversation scan or auth call."""
+    if not _connected():
+        return None
+    info = get_slack_inbox().cached_auth()
+    if not info or not info.get("user_id"):
+        return None
+    with _desk_init:
+        return _desk(leaf_intake.owner_key(info))
+
+
 @router.get("")
 def board(response: Response):
     response.headers["Cache-Control"] = "no-store"

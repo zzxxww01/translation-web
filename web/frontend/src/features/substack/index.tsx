@@ -317,11 +317,16 @@ export function SubstackFeature() {
                     : 'text-text-secondary hover:text-text-primary'
                 )}
               >
-                {option.label}
+                {option.value === 'not_imported' && firstPage?.counts?.archived ? '仅原文' : option.label}
               </button>
             ))}
           </div>
           {firstPage && <span className="text-xs text-text-muted">共 {firstPage.total} 篇</span>}
+          {(filter === 'archived' || !!firstPage?.counts?.archived) && <button type="button"
+            className="rounded-md px-2 py-1 text-xs text-primary-700 hover:bg-primary-50 aria-pressed:bg-primary-50"
+            aria-pressed={filter === 'archived'} onClick={() => setFilter(filter === 'archived' ? 'all' : 'archived')}>
+            {filter === 'archived' ? '返回全部' : '未建项目的译稿 ' + firstPage?.counts?.archived}
+          </button>}
           {firstPage?.digesting && firstPage.pending_digests > 0 && (
             <span className="inline-flex items-center gap-1 text-xs text-text-muted">
               <Loader2 className="h-3 w-3 animate-spin" />

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { editionAction, editionPath } from '@/features/substack/edition';
 import { FilePlus2, Loader2, RefreshCw, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
@@ -21,7 +23,7 @@ const FILTERS: { id: ArticleFilter; label: string }[] = [
 const ITEM = 'relative w-full rounded-md px-3 py-2.5 text-left transition-colors';
 const ITEM_SELECTED = 'bg-primary-50 before:absolute before:inset-y-2.5 before:left-0 before:w-[3px] before:rounded-full before:bg-primary-500';
 
-const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
+const shortDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' });
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -41,6 +43,7 @@ interface ArticleSidebarProps {
 
 /** 文章库的文章和自己的项目放在一个列表里，用筛选切换。 */
 export function ArticleSidebar({ selectedSlug, selectedProjectId, onSelectArticle, onSelectProject }: ArticleSidebarProps) {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<ArticleFilter>('all');
   const [input, setInput] = useState('');
@@ -109,7 +112,7 @@ export function ArticleSidebar({ selectedSlug, selectedProjectId, onSelectArticl
           <Search className="h-3.5 w-3.5 text-text-muted" />
           <input value={input} onChange={event => setInput(event.target.value)} placeholder="搜索标题" aria-label="搜索文章" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-text-disabled" />
         </label>
-        <div className="flex rounded-full bg-bg-inset p-[3px]" role="group" aria-label="筛选文章">
+        <div className="flex flex-wrap gap-y-1 rounded-xl bg-bg-inset p-[3px]" role="group" aria-label="筛选文章">
           {FILTERS.map(item => (
             <button
               key={item.id}
@@ -119,12 +122,20 @@ export function ArticleSidebar({ selectedSlug, selectedProjectId, onSelectArticl
               title={item.id === 'unsent' ? '翻译完了还没标记已发送' : undefined}
               className={cn('flex-auto whitespace-nowrap rounded-full px-1 py-1 text-xs transition-colors', filter === item.id ? 'bg-white font-medium text-text-primary shadow-thumb' : 'text-text-muted hover:text-text-primary')}
             >
-              {item.label}
+              {item.id === 'not_imported' && counts?.archived ? '仅原文' : item.label}
               {/* 「全部」的数和标题旁的总数一样，不写：340px 宽的侧栏放不下五个带数的按钮 */}
               {item.id !== 'all' && counts?.[item.id] !== undefined && <span className="ml-0.5 tabular-nums opacity-70">{counts[item.id]}</span>}
             </button>
           ))}
         </div>
+        {(filter === 'archived' || (filter === 'all' && !!counts?.archived)) && (
+          <button type="button" aria-pressed={filter === 'archived'}
+            onClick={() => setFilter(filter === 'archived' ? 'all' : 'archived')}
+            className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-primary-700 hover:bg-primary-50 aria-pressed:bg-primary-50">
+            <span>未建项目的译稿 <b className="ml-1 tabular-nums">{counts?.archived ?? 0}</b></span>
+            <span>{filter === 'archived' ? '返回全部' : '只看这些 →'}</span>
+          </button>
+        )}
       </div>
 
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
@@ -136,19 +147,26 @@ export function ArticleSidebar({ selectedSlug, selectedProjectId, onSelectArticl
         {articles.map(article => {
           const selected = article.project_id ? article.project_id === selectedProjectId : article.slug === selectedSlug;
           const status = articleStatus(article.status, article.progress);
+          const copy = article.edition;
+          const archiveOnly = copy && !article.project_id;
           return (
             <li key={article.url}>
               <button
                 type="button"
                 ref={selected ? reveal(article.url) : undefined}
-                onClick={() => (article.project_id ? onSelectProject(article.project_id) : onSelectArticle(article))}
+                onClick={() => {
+                  if (article.project_id) onSelectProject(article.project_id);
+                  else if (copy) navigate(editionPath(copy));
+                  else onSelectArticle(article);
+                }}
                 className={cn(ITEM, selected ? ITEM_SELECTED : 'hover:bg-bg-hover')}
               >
-                <span className="line-clamp-2 font-[family-name:var(--font-display)] text-[15px] font-semibold leading-snug text-text-primary">{article.zh_title || article.title}</span>
-                {article.zh_title && <span className="mt-0.5 block truncate font-[family-name:var(--font-source)] text-[13px] italic text-text-muted">{article.title}</span>}
+                <span className="line-clamp-2 font-[family-name:var(--font-display)] text-[15px] font-semibold leading-snug text-text-primary">{archiveOnly ? copy.title : article.zh_title || article.title}</span>
+                {(article.zh_title || archiveOnly) && <span className="mt-0.5 block truncate font-[family-name:var(--font-source)] text-[13px] italic text-text-muted">{article.title}</span>}
                 <span className="mt-1.5 flex items-center gap-2 text-[11px] text-text-muted">
                   <span className="tabular-nums">{Number.isFinite(Date.parse(article.post_date)) ? shortDate.format(Date.parse(article.post_date)) : ''}</span>
                   {article.is_paid && <span className="rounded border border-border px-1 leading-4">付费</span>}
+                  {archiveOnly && <StatusTag status={{ text: editionAction(copy), tone: copy.excerpt ? 'wait' : 'done' }} />}
                   {status && <StatusTag status={status} />}
                 </span>
                 {/* 进度条只在翻到一半时显示；翻完的只留右边那行「已翻译」，不再每篇底下一条绿线 */}
@@ -158,6 +176,10 @@ export function ArticleSidebar({ selectedSlug, selectedProjectId, onSelectArticl
                   </span>
                 )}
               </button>
+              {copy && <button type="button" className="mb-1 rounded-md px-3 py-1.5 text-xs text-primary-700 hover:bg-primary-50"
+                onClick={() => archiveOnly ? onSelectArticle(article) : navigate(editionPath(copy))}>
+                {archiveOnly ? '看摘要与导入选项' : editionAction(copy) + ' →'}
+              </button>}
             </li>
           );
         })}

@@ -410,3 +410,52 @@ async def test_lookup_reports_import_state_per_link(tmp_path, pm):
     )
     assert [(i.project_id, i.status) for i in got.items] == [
         (result.project.id, "imported"), (None, "not_imported"), (None, "not_imported")]
+
+
+@pytest.mark.asyncio
+async def test_archived_edition_is_searchable_and_does_not_count_as_an_unsent_project(tmp_path, pm, monkeypatch):
+    from src.services.semianalysis import digest
+
+    task = "archive-" + digest("demo-post")
+    ref = substack.DeskEdition(task=task, kind="translated", title="芯片与银行（节选）", excerpt=True)
+    monkeypatch.setattr(substack, "_desk_editions", lambda pm: {"demo-post": ref})
+    library = _library(tmp_path)
+    page = await _list(pm, library)
+    assert page.counts == {"all": 2, "not_imported": 1, "imported": 0, "unsent": 0, "sent": 0, "archived": 1}
+    assert [a.slug for a in (await _list(pm, library, imported_filter="not_imported")).articles] == ["other"]
+    archived = await _list(pm, library, imported_filter="archived", search="芯片 Demo")
+    assert archived.total == 1
+    row = archived.articles[0]
+    assert row.status == "archived" and not row.project_id and not row.progress
+    assert row.edition.task == task and row.edition.excerpt and row.edition.title == ref.title
+    assert (await _list(pm, library, imported_filter="imported")).total == 0
+    check = await substack.lookup_articles(
+        _request(path="/api/substack/lookup"), substack.ArticleLookupRequest(urls=[
+            ARTICLE_URL + "?utm_medium=slack", "https://semianalysis.com/p/demo-post/",
+            "https://other.substack.com/p/demo-post", "https://example.net/p/demo-post",
+        ]), pm,
+    )
+    assert [v.status for v in check.items] == ["archived", "archived", "not_imported", "not_imported"]
+    assert all(i.edition == row.edition for i in check.items[:2])
+    assert not any(i.edition for i in check.items[2:])
+    project = await _import(tmp_path, pm)
+    page = await _list(pm, library)
+    assert page.articles[0].status == "imported" and page.articles[0].project_id == project
+    assert page.articles[0].edition == row.edition
+    assert page.counts["imported"] == 1 and not page.counts.get("archived")
+
+
+@pytest.mark.asyncio
+async def test_archive_repair_keeps_sent_project_and_its_receipt(tmp_path, pm, monkeypatch):
+    from src.services.semianalysis import digest
+
+    project_id = await _import(tmp_path, pm)
+    receipt = article_sent.mark(pm, project_id, project_id)
+    ref = substack.DeskEdition(task="archive-" + digest("demo-post"), kind="restored", title="硬件市场", excerpt=False)
+    monkeypatch.setattr(substack, "_desk_editions", lambda pm: {"demo-post": ref})
+    page = await _list(pm, _library(tmp_path))
+    row = page.articles[0]
+    assert page.counts.get("sent") == 1 and not page.counts.get("archived")
+    assert row.status == "sent" and row.sent_at == receipt["at"] and row.project_id == project_id
+    assert row.edition.kind == "restored" and row.edition.title == "硬件市场"
+    assert article_sent.read(pm, project_id) == receipt

@@ -104,9 +104,13 @@ def normalize_article_url(url: str) -> str:
 
 
 def article_key(url: Optional[str]) -> Optional[str]:
-    """比对「是不是同一篇文章」用的键：小写域名 + 去掉末尾斜杠的路径。"""
+    """Only collapse known SemiAnalysis publication aliases. Other origins stay distinct."""
+    from src.services.semianalysis import slug_of
+
     if not url:
         return None
+    if slug := slug_of(url.strip()):
+        return f"newsletter.semianalysis.com/p/{slug}"
     try:
         parsed = httpx.URL(url.strip())
     except Exception:

@@ -6,6 +6,7 @@ import type { Project } from '@/shared/types';
  * translating 翻译中；partial 翻了一部分停下了；translated 已译完；sent 标记过已发送（不管进度）。只看主译本那一版
  */
 export type ArticleStatus =
+  | 'archived'
   | 'not_imported'
   | 'imported'
   | 'awaiting_terms'
@@ -23,15 +24,24 @@ export interface SlackSource {
 
 export interface ArticleLookupItem {
   url: string;
+  edition?: DeskEdition | null;
   project_id: string | null;
   status: ArticleStatus;
   progress: number;
 }
 
 /** unsent 译完还没发；sent 已发送 */
-export type ArticleFilter = 'all' | 'not_imported' | 'imported' | 'unsent' | 'sent';
+export type ArticleFilter = 'all' | 'not_imported' | 'imported' | 'unsent' | 'sent' | 'archived';
+
+export interface DeskEdition {
+  task: string;
+  kind: 'translated' | 'saved' | 'restored';
+  title: string;
+  excerpt: boolean;
+}
 
 export interface SubstackArticle {
+  edition?: DeskEdition | null;
   title: string;
   subtitle: string;
   slug: string;

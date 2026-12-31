@@ -76,6 +76,12 @@ def present(desk, allowed):
                     view["draft"] = job["draft"]
                     continue
                 visible = {k: job[k] for k in ("state", "message", "project", "job", "files") if k in job}
+                if work.kind == "article" and job.get("shelfRevision"):
+                    visible["label"] = job["label"]
+                    if not outputs:
+                        view["archiveKind"] = job["archiveKind"]
+                        if job.get("sentProject"):
+                            view["sentProject"] = job["sentProject"]
                 outputs.append(dict({"key": work.key, "kind": work.kind, "label": work.label,
                                      "state": "pending", "message": "已排队"}, **visible))
             if outputs:
@@ -121,7 +127,10 @@ async def prepare(desk, allowed, process):
         tasks = []
         for key, work in pending.items():
             job = journal.get(key, {})
-            if job.get("state") in ("ready", "failed") or job.get("after", 0) > time.time():
+            # A shelf link is a reference, not a generated result. Revalidate
+            # it locally while the request is live, including after a restart.
+            if ((job.get("state") in ("ready", "failed") and not job.get("shelfRevision"))
+                    or job.get("after", 0) > time.time()):
                 continue
             if not job.get("project"):
                 if not lanes[work.kind]:

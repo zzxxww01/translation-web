@@ -59,7 +59,9 @@ def _gif(raw, image):
     """Keep every delay, including long pauses in animated charts."""
     pages = image.get_n_pages()
     pixels = image.width * image.get_page_height() * pages
-    if pages > 500 or pixels > 320_000_000:
+    # High frame-rate GIFs can exceed 500 frames in less than 20 seconds.
+    # Keep the aggregate decode budget and the stricter limit on other codecs.
+    if pages > (750 if raw.startswith(b"GIF") else 500) or pixels > 320_000_000:
         raise ValueError("Animation too large")
     if raw.startswith(b"GIF") and len(raw) <= MAX_GIF:
         vips.Image.gifload_buffer(raw, n=-1, fail_on="error", access="sequential").avg()
@@ -68,8 +70,12 @@ def _gif(raw, image):
     for attempt in range(3):
         width = max(1, round(image.width * scale * .84 ** attempt))
         frames = vips.Image.thumbnail_buffer(raw, width, option_string="n=-1", fail_on="error")
+        # Prefer the original palette depth on ordinary charts. For long
+        # video-like animations trade a few colours for readable dimensions.
+        compact = pages > 500 or attempt == 2
         encoded = frames.gifsave_buffer(page_height=frames.get_page_height(), keep="none",
-                                        dither=0, effort=3, bitdepth=8)
+                                        keep_duplicate_frames=True, dither=0, effort=3,
+                                        bitdepth=7 if compact else 8, interframe_maxerror=10 if compact else 0)
         if len(encoded) <= MAX_GIF:
             check = vips.Image.gifload_buffer(encoded)
             if (check.get_n_pages() != pages or check.get("delay") != image.get("delay")

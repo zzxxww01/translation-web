@@ -67,8 +67,8 @@ class LibraryPost:
     def needs_digest(self) -> bool:
         return not self.zh_title and self.digest_misses < MAX_DIGEST_ATTEMPTS
 
-    def matches(self, words: Sequence[str]) -> bool:
-        haystack = " ".join((self.title, self.subtitle, self.zh_title, self.zh_summary, self.excerpt)).lower()
+    def matches(self, words: Sequence[str], *, extra_title: str = "") -> bool:
+        haystack = " ".join((self.title, self.subtitle, self.zh_title, self.zh_summary, self.excerpt, extra_title)).lower()
         return all(word in haystack for word in words)
 
 
