@@ -67,6 +67,19 @@ def _source(project, key="", output=""):
     return _project(pm, project)
 
 
+def review_text(project, key, output):
+    """The desk reader and the rich clipboard must follow the same saved article."""
+    try:
+        revision, load = _source(project, key, output)
+        text = load()
+        require(text.strip() and _source(project, key, output)[0] == revision)
+        return {"text": text, "version": digest([revision, text])}
+    except Conflict:
+        raise
+    except ValueError as exc:
+        raise Conflict("译稿暂时不能导出，请打开项目核对") from exc
+
+
 def _edited(pm, q, slug, item):
     # The immutable polished copy retains nested images that the paragraph editor cannot represent.
     # After an edit, both views must use the saved version.

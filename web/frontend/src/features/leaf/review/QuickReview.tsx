@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Copy, Download, Film, Image, Repeat2, RotateCw } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Copy, Download, Film, Image, Repeat2, RotateCw } from 'lucide-react';
+import { DeskLink } from '@/components/layout/DeskLinks';
 import { toast } from 'sonner';
 import { boardKey, canCopyDraft, detailKey, loadItem, type Format, type ReviewItem, type ReviewSummary } from './api';
 import './quickReview.css';
@@ -99,10 +100,15 @@ export function QuickReview({ task, actions, open }: {
     <div className="qv-panel">
       <div className="qv-final">{item.body}</div>
       <Materials item={item} />
+      {item.source && <details className="qv-original">
+        <summary>对照原文</summary><p>{item.source}</p>
+      </details>}
       <div className="qv-controls">
         {item.slack_url?.startsWith('/slack?') &&
-          <a href={item.slack_url} target="_blank" rel="noreferrer">原讨论 <ArrowUpRight /></a>}
-        {item.completeOnly && <button disabled={busy} onClick={() => shelve(item)}>暂不发</button>}
+          <DeskLink to={item.slack_url}>原讨论 <ChevronRight /></DeskLink>}
+        {item.completeOnly && <button disabled={busy} onClick={() => shelve(item)}>
+          {item.taskType === '内部提醒' ? '收起提醒' : '暂不发'}
+        </button>}
         <button disabled={busy || !item.title} onClick={() => copy(item, 'title')}>复制标题</button>
         <label>
           <input type="checkbox" checked={include} disabled={busy || !item.title} onChange={e => setInclude(e.target.checked)} />

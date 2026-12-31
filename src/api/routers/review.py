@@ -92,13 +92,17 @@ class FollowupChange(BaseModel):
 @router.get("/followups/{key}/result/{output}")
 def prepared_result(key: str, output: str, response: Response):
     from .review_producers import read_result
+    from .wechat_articles import review_text
 
     response.headers["Cache-Control"] = "no-store"
     try:
         if key.startswith("sa-"):
-            return publications.queue().result(key, output)
+            _, item = publications.queue().ready(key, output)
+            return review_text(item["project"], key, output)
         desk, allowed = _current()
         work, job = review_preparation.resolve(desk, allowed, key, output)
+        if work.kind == "article":
+            return review_text(job["project"], key, output)
         return read_result(desk, work, job)
     except (KeyError, FileNotFoundError) as exc:
         raise HTTPException(404, "未找到可见成品") from exc

@@ -150,18 +150,21 @@ class Desk:
         with self.lock:
             cached = self._task_types.get(row["id"])
         if cached and cached[0] == stamp:
-            return dict(summary, taskType=cached[1])
-        # Read only the authorized local thread, once per changed source. No writes or new versions.
-        try:
-            raw = self.inbox.db.thread(row["cid"], row["ts"])
-            messages = raw if raw and raw[0].get("ts") == row["ts"] else []
-            label = review_types.classify(row["kind"], messages)
-        except Exception as exc:
-            log.warning("Review type unavailable (%s)", type(exc).__name__)
-            label = row["kind"]
+            label = cached[1]
         else:
-            with self.lock:
-                self._task_types[row["id"]] = (stamp, label)
+            # Read only the authorized local thread, once per changed source. No writes or new versions.
+            try:
+                raw = self.inbox.db.thread(row["cid"], row["ts"])
+                messages = raw if raw and raw[0].get("ts") == row["ts"] else []
+                label = review_types.classify(row["kind"], messages)
+            except Exception as exc:
+                log.warning("Review type unavailable (%s)", type(exc).__name__)
+                label = row["kind"]
+            else:
+                with self.lock:
+                    self._task_types[row["id"]] = (stamp, label)
+        if label == "内部提醒":
+            summary.update(platform="Slack 内部", selection="查看催稿名单，确认是否涉及你", topic="")
         return dict(summary, taskType=label)
 
     def items(self, allowed):

@@ -1,4 +1,5 @@
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { DeskReturn } from '@/components/layout/DeskLinks';
 import { Loader2, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationView } from './inbox/ConversationView';
@@ -28,12 +29,15 @@ const TS_RE = /^\d{9,11}\.\d{1,6}$/;
 export function SlackFeature() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const showHistory = params.get('view') === 'history';
   // 「待搬运」：和「我的待办」并排的两个标签（view=repost）
   const showRepost = params.get('view') === 'repost';
   const selectedId = params.get('c');
   const tc = params.get('tc');
   const t = params.get('t');
+  const at = params.get('at');
+  const source = at && TS_RE.test(at) ? at : undefined;
   const openThread: OpenThread | null = tc && t && TS_RE.test(t) ? { channelId: tc, threadTs: t } : null;
   const translating = !!openThread && params.get('mode') === 'translate';
 
@@ -45,11 +49,12 @@ export function SlackFeature() {
 
   const update = (next: Record<string, string | null>) => {
     const p = new URLSearchParams(params);
+    if ('c' in next || 'tc' in next || 't' in next || 'view' in next) p.delete('at');
     for (const [k, v] of Object.entries(next)) {
       if (v) p.set(k, v);
       else p.delete(k);
     }
-    setParams(p, { replace: true });
+    setParams(p, { replace: true, state });
   };
   const selectConversation = (id: string) => update({ c: id, tc: null, t: null, ai: null, mode: null, view: null });
   // thread 一律在中栏单独打开（不带整个频道）
@@ -106,9 +111,10 @@ export function SlackFeature() {
     );
   }
 
-  const hasMain = !!selected || !!openThread || showHistory;
+  const missing = !!selectedId && !selected && !openThread;
+  const hasMain = !!selected || !!openThread || showHistory || missing;
   // 私信（含群聊私信）打开时，右栏是回复面板；宽屏一直显示，窄屏点「AI 回复」才切过去
-  const dm = !openThread && selected && (selected.kind === 'im' || selected.kind === 'mpim') ? selected : null;
+  const dm = !source && !openThread && selected && (selected.kind === 'im' || selected.kind === 'mpim') ? selected : null;
   const teamUrl = status.data.url || 'https://app.slack.com';
   const selection = openThread
     ? { channelId: openThread.channelId, threadTs: openThread.threadTs }
@@ -147,17 +153,20 @@ export function SlackFeature() {
           </div>
         ) : openThread ? (
           <ThreadPanel
-            key={`${openThread.channelId}-${openThread.threadTs}`}
+            key={`${openThread.channelId}-${openThread.threadTs}-${source || ''}`}
+            at={source || (state?.fromDesk ? openThread.threadTs : undefined)}
             channelId={openThread.channelId}
             channelName={threadChannel ? `#${threadChannel.name}` : openThread.channelId}
             threadTs={openThread.threadTs}
-            onClose={closeThread}
+            onClose={state?.fromDesk ? () => navigate(-1) : closeThread}
             onOpenChannel={() => selectConversation(openThread.channelId)}
             onTranslatePost={() => translate(openThread.channelId, openThread.threadTs)}
           />
         ) : selected ? (
           <ConversationView
-            key={selected.id}
+            key={selected.id + (source || '')}
+            at={source}
+            onLatest={() => update({ at: null })}
             conversation={selected}
             activeThreadTs={null}
             onOpenThread={ts => showThread({ channelId: selected.id, threadTs: ts })}
@@ -165,6 +174,12 @@ export function SlackFeature() {
             onOpenAgent={dm ? () => update({ ai: '1' }) : undefined}
             appLink={slackAppLink(status.data.team_id, selected.id)}
           />
+        ) : missing ? (
+          <div className="flex h-full flex-col items-center justify-center gap-4 text-sm text-text-secondary">
+            {list.isLoading ? '正在打开对话…' : list.isError ? '暂时无法读取对话列表' : '原对话已不在当前 Slack 的可见范围内'}
+            <DeskReturn className="text-primary-700 underline" />
+            {list.isError && <button onClick={() => void list.refetch()}>重试</button>}
+          </div>
         ) : showRepost ? (
           <RepostView tabs={homeTabs} onOpen={openFrom} onTranslate={translate} />
         ) : (

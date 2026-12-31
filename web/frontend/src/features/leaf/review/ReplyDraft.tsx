@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ClipboardCopy, Sparkles, Undo2 } from 'lucide-react';
+import { ArrowUpRight, ClipboardCopy, Sparkles, Undo2 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/shared/api/client';
 import { REQUEST_TIMEOUTS } from '@/shared/constants';
@@ -27,6 +27,8 @@ export function ReplyDraft({ item }: { item: Followup }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const text = draft.text.trim();
+  const canPaste = status === '已复制，尚未发送' && item.permalink &&
+    /^https:\/\/(?:[a-z0-9-]+\.)+slack\.com\/archives\/[CDG][A-Z0-9]+\/p\d+(?:\?thread_ts=[\d.]+&cid=[CDG][A-Z0-9]+)?$/i.test(item.permalink);
   const compose = !!text;
   const label = !compose ? '帮我拟回复' : /[\u3400-\u9fff]/u.test(text) ? '转成英文' : '润色英文';
   function set(next: Draft) {
@@ -109,6 +111,9 @@ export function ReplyDraft({ item }: { item: Followup }) {
           <button className="wk-copy" title="Ctrl / ⌘ + Enter" disabled={busy || !text} onClick={copy}>
             <ClipboardCopy />复制回复
           </button>
+          {canPaste && <a className="wk-paste" href={item.permalink} target="_blank" rel="noreferrer">
+            去 Slack 粘贴<ArrowUpRight />
+          </a>}
         </div>
       </div>
     </div>

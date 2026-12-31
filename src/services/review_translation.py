@@ -100,11 +100,15 @@ _FIGURE = re.compile(
 def _figures(text: str) -> Counter:
     # Preserve this first-pass warning, including for previously saved reviews.
     # Only a subsequent local AND model check can dismiss a notation difference.
-    return Counter(
+    text, formulas = review_numbers.CARBON_DIOXIDE.subn(" ", _URL.sub("", text))
+    figures = Counter(
         (Decimal(value.replace(",", "")) * review_numbers._MONEY_SCALE.get(
             unit, review_numbers.SCALE.get(unit.lower(), 1)), unit in ("%", "％"))
-        for value, unit in _FIGURE.findall(_URL.sub("", text))
+        for value, unit in _FIGURE.findall(text)
     )
+    if formulas:
+        figures["CO2"] = formulas
+    return figures
 
 
 def _inspect(source: str, final: str) -> tuple[list[str], list[str]]:

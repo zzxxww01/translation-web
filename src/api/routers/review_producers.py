@@ -125,20 +125,20 @@ async def process(desk, work, job):
 
 
 def read_result(desk, work, job):
+    if work.kind not in ("subtitle", "transcript"):
+        raise Conflict("成品类型已变化")
     pid = job["project"]
-    if work.kind == "article":
-        pm = get_project_manager()
-        summary = pm.get_translation_summary(pid)
-        if runs.get_active_run(pid) or summary.translated_paragraphs != summary.total_paragraphs:
-            raise Conflict("文章正在更新")
-        text = "\n\n".join(t.strip() for s in pm.get_sections(pid)
-                           for p in s.paragraphs if (t := p.best_translation_text()))
-    else:
-        with desk.ws.lock:
-            project = desk.ws.data["projects"][pid]
-            if project["hold"] or not any(j["id"] == job["job"] and j["state"] == "done"
-                                         and not j.get("stale") for j in project["jobs"]):
-                raise Conflict("素材已更新")
+    with desk.ws.lock:
+        project = desk.ws.data["projects"][pid]
+        if project["hold"] or not any(j["id"] == job["job"] and j["state"] == "done"
+                                     and not j.get("stale") for j in project["jobs"]):
+            raise Conflict("素材已更新")
+        if work.kind == "transcript":
+            text = "\n\n".join(
+                "\n".join(part for part in ((r.get("en") or "").strip(), r["zh"].strip()) if part)
+                for r in project["rows"]
+            )
+        else:
             text = "\n".join(r["zh"].strip() for r in project["rows"])
     if not text.strip():
         raise Conflict("成品尚未就绪")

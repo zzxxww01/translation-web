@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 import pytest
 from fastapi import Response
 
-from src.api.routers import automation, publications, review_producers, wechat_articles as wa
+from src.api.routers import automation, publications, review, review_producers, wechat_articles as wa
 from src.core.models import InlineElement, Paragraph, ProjectMeta, ProjectStatus, Section
 from src.core.models.project import ArticleMetadata
 from src.core.project import ProjectManager
@@ -105,6 +105,24 @@ def test_full_count_is_checked_before_wechat_and_review_is_not_duplicated(env):
     q.mark(key, digest(item), True)
     wa.prepare_all()
     assert q.items()["chips"]["done"] and len(runner.jobs) == 1
+
+
+def test_desk_reader_uses_the_same_saved_edit_as_the_wechat_preview(env, monkeypatch):
+    pm, q, _ = env
+    q.request("chips", URL)
+    q.update("chips", project="chips")
+    item = q.finish("chips", "# 原定稿\n\n正文", "chips", 2)
+    key, rev = "sa-" + digest("chips"), item["revision"]
+    monkeypatch.setattr(wa, "_edited", lambda *args: False)
+    before = review.prepared_result(key, rev, Response())
+    assert "原定稿" in before["text"]
+    monkeypatch.setattr(wa, "_edited", lambda *args: True)
+    monkeypatch.setattr(pm.project_export_service, "export_markdown",
+                        lambda pid, preview_only: "# 人工修改后\n\n最新正文" if preview_only and pid == "chips" else "")
+    current = review.prepared_result(key, rev, Response())
+    assert current["text"] == wa._source("chips", key, rev)[1]() == "# 人工修改后\n\n最新正文"
+    assert current["version"] != before["version"]
+    assert q.result(key, rev)["text"] == before["text"]
 
 
 def test_missing_document_title_blank_body_and_inflight_human_edit(env):

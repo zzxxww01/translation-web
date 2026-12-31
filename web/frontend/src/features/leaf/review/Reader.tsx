@@ -18,6 +18,7 @@ import { groupOf, titles, taskType, sourceName, workFor } from './taskGroups';
 import { SlackMark } from './Artwork';
 import { EditSummary } from './EditSummary';
 import { Materials } from './QuickReview';
+import { CopyDestination } from './CopyDestination';
 import { Difference, Rewrite, RewriteActions, RewritePreview } from './Rewrite';
 import {
   canCopyDraft,
@@ -343,6 +344,7 @@ export function Reader({
                     )}
                   </div>
                   <Materials item={item} />
+                  {done && <CopyDestination platform={item.platform} />}
                   {!item.body && !check && <p className="muted">{item.progress || status}</p>}
                   <div className="prose">
                     {paragraphs(item.body || item.source).map((p, i) => (
@@ -443,7 +445,7 @@ export function Reader({
               )}
               {item.completeOnly && !done && (
                 <button className="sub" disabled={busy} onClick={() => act('ignore')} title="移到已收起，随时可以恢复">
-                  暂不发
+                  {item.taskType === '内部提醒' ? '收起提醒' : '暂不发'}
                 </button>
               )}
               <button

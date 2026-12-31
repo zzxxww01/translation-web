@@ -14,6 +14,7 @@ const report = {
   current: '2026-12',
   version: 'A',
   dm: 'D123',
+  slackUrl: 'https://team.slack.com/archives/D12345678',
   status: 'due',
   months: ['2026-12', '2026-11'],
   sent: ['2026-11'],
@@ -69,8 +70,19 @@ it('labels incomplete numbers and permits only the partial report, no send or wr
   expect(box.textContent).toContain('小红书粉丝总数');
   expect(box.textContent).toContain('13,977');
   expect(button('复制月报')).toBeUndefined();
+  expect(box.querySelector('.mn-paste')).toBeNull();
   await act(async () => button('复制进展').click());
   expect(copy).toHaveBeenCalledWith(report.body);
+  expect(box.querySelector('.mn-paste')?.getAttribute('href')).toBe(report.slackUrl);
+  expect(apiClient.post).not.toHaveBeenCalled();
+});
+it('does not copy a superseded progress report after Slack figures change', async () => {
+  current = { ...report };
+  await mount();
+  current = { ...report, version: 'B', body: 'Received new figures.' };
+  await act(async () => button('复制进展').click());
+  expect(copy).not.toHaveBeenCalled();
+  expect(box.querySelector('.mn-paste')).toBeNull();
   expect(apiClient.post).not.toHaveBeenCalled();
 });
 it('copies a short reply separately and keeps delivered reports read-only', async () => {

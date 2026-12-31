@@ -45,6 +45,15 @@ def classify(kind, messages):
         return "长文翻译"
     if not messages or kind not in ("帖子", "短讯"):
         return kind
+    # Explicit team posting rosters are operational reminders. Keep their translations
+    # accessible without placing a list of colleagues in the public-copy batch.
+    opening = messages[0].get("text") or ""
+    if (len(messages) == 1 and not messages[0].get("files") and not re.search(
+            r"(?im)^\s*(?:post|copy|tweet|caption|文案|帖文)\s*[:：]|https?://", opening)
+            and len(set(re.findall(r"<@([A-Z0-9]+)(?:\|[^>]*)?>", opening))) > 1
+            and re.search(r"\b(?:on|in) the list\b.{0,60}\b(?:have not|haven['’]t) posted\b"
+                          r".{0,70}\bneed your posts\b", opening, re.I | re.S)):
+        return "内部提醒"
     for msg in messages[:2]:
         # A request often sits one line below the subject or a quoted link.
         for line in (msg.get("text") or "")[:600].splitlines()[:3]:

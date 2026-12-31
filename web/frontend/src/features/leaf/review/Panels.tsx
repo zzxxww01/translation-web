@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { DeskLink as Link } from '@/components/layout/DeskLinks';
 import { ArrowUpRight, Check, RefreshCw, Search, Workflow, X } from 'lucide-react';
 import { SlackMark } from './Artwork';
 import { groupOf, groups, titles } from './taskGroups';

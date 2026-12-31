@@ -29,6 +29,10 @@ def msg(text="", mime=""):
     ([msg("Audio", "audio/mpeg")], "音频配文"),
     ([msg("New report", "image/png")], "图文帖"),
     ([msg("See https://example.com/reply/qt")], "文字帖"),
+    ([msg("Folks, if you are on the list you have not posted - need your posts ASAP!\n• <@U1>\n• <@U2>")], "内部提醒"),
+    ([msg("If you are on the list you have not posted. Need your posts ASAP! <@U1>")], "文字帖"),
+    ([msg("Post: if you are on the list you have not posted - need your posts. <@U1> <@U2>")], "文字帖"),
+    ([msg("New chip progress <@U1> <@U2>")], "文字帖"),
 ])
 def test_classification_is_about_the_requested_copy_not_later_discussion(messages, expected):
     assert classify("帖子", messages) == expected

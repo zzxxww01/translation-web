@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Link, useBeforeUnload, useBlocker, useSearchParams } from 'react-router-dom';
+import { Link, useBeforeUnload, useBlocker, useLocation, useSearchParams } from 'react-router-dom';
+import { DeskReturn } from '@/components/layout/DeskLinks';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpRight,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiClient, ApiErrorWrapper } from '@/shared/api/client';
-import { boardKey, type MonthlySummary } from './api';
+import { boardKey, CopyFailure, writeValidated, type MonthlySummary } from './api';
 import './monthly.css';
 
 type Fields = Record<string, string | number | null>;
@@ -25,6 +26,7 @@ type Report = MonthlySummary & {
   version: string;
   current: string;
   dm: string;
+  slackUrl?: string;
   rolling?: boolean;
   values: Fields;
   base: Record<string, number>;
@@ -74,6 +76,7 @@ async function jpeg(file: File) {
 
 export function Monthly() {
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const period = params.get('month');
   const key = ['month', period];
   const client = useQueryClient();
@@ -116,16 +119,16 @@ export function Monthly() {
   const item = result.data;
   const switchTo = (month: string) => {
     if (!month) return;
-    setParams({ report: 'monthly', month }, { replace: true });
+    setParams({ report: 'monthly', month }, { replace: true, state });
   };
   return (
     <main className="monthly">
       <div className="mn-shell">
         <nav className="mn-nav">
-          <Link to="/workbench">
+          <DeskReturn>
             <ChevronLeft />
-            工作台
-          </Link>
+            返回工作台
+          </DeskReturn>
           {item && (
             <div>
               <select aria-label="查看月份" value={item.period} onChange={(e) => switchTo(e.target.value)}>
@@ -196,6 +199,14 @@ function Edition({
   const [tweak, edit] = useState<string | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const dataPanel = useRef<HTMLDivElement>(null);
+  const location = useLocation();
+  const startAtData = new URLSearchParams(location.search).get('focus') === 'data';
+  useEffect(() => {
+    if (startAtData) {
+      dataPanel.current?.scrollIntoView?.({ block: 'start' });
+      dataPanel.current?.querySelector<HTMLButtonElement>('.mn-import button')?.focus({ preventScroll: true });
+    }
+  }, [startAtData]);
   const delivered = data.status === 'sent';
   const full = data.status === 'ready' || delivered;
   const title = delivered ? '已发送' : full ? '待审核' : data.status === 'due' ? '待补数据' : '汇总中';
@@ -204,8 +215,15 @@ function Edition({
   const disabled = Boolean(busy) || refreshing;
   const ids = { period: data.period, version: data.version };
   const body = tweak ?? data.body;
+  const paste = copied && !delivered && data.slackUrl &&
+    /^https:\/\/(?:[a-z0-9-]+\.)+slack\.com\/archives\/D[A-Z0-9]+$/i.test(data.slackUrl) && (
+      <a className="mn-paste" href={data.slackUrl} target="_blank" rel="noreferrer">
+        前往 Michelle 的私信粘贴 <ArrowUpRight />
+      </a>
+    );
   const hasEdit = tweak !== null && tweak !== data.body;
   function patch(edits: Fields) {
+    setCopied('');
     const merged = { ...changes };
     for (const c of channels) {
       if (edits[c.key + 'Title'] !== undefined && values[c.key + 'Title'] !== edits[c.key + 'Title']) {
@@ -298,13 +316,26 @@ function Edition({
     }
   }
   async function copy(text: string, kind: string) {
-    if (!text.trim() || modified) return;
+    if (!text.trim() || modified || busy) return;
+    wait(kind);
+    setCopied('');
+    warn('');
     try {
-      await navigator.clipboard.writeText(text);
+      const latest = apiClient.get<Report>(query + '?period=' + encodeURIComponent(data.period), { retry: false })
+        .then(current => {
+          if (data.version !== current.version || data.period !== current.period || data.dm !== current.dm ||
+              data.body !== current.body || data.quick !== current.quick) throw new Error();
+        });
+      await writeValidated(text, latest);
       setCopied(kind);
       toast.success('已复制，未发送到 Slack');
-    } catch {
-      warn('浏览器无法复制，请选中文字手动复制。');
+    } catch (e) {
+      const message = e instanceof CopyFailure ? '浏览器无法复制，请选中文字手动复制。'
+        : '无法确认当前月报是最新版，请刷新数据后重新审核。';
+      warn(message);
+      toast.error(message);
+    } finally {
+      wait('');
     }
   }
   function field(key: string, label: string, placeholder = '', wide = false) {
@@ -446,7 +477,7 @@ function Edition({
                 )}
               </div>
             )}
-            <footer>仅复制到剪贴板。同步到你发出的正式月报后，自动归档。</footer>
+            <footer>{copied === 'report' && paste}仅复制到剪贴板。同步到你发出的正式月报后，自动归档。</footer>
           </section>
           {data.quick && (
             <section className="mn-quick">
@@ -462,6 +493,7 @@ function Edition({
                 </button>
               </header>
               <p>{data.quick}</p>
+              {copied === 'quick' && paste}
             </section>
           )}
           {!!data.events.length && (

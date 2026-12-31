@@ -30,6 +30,27 @@
 .review-desk .month-link:hover {
   border-color: #b96382;
 }
+.review-desk .wk-report:has(.wk-import) .month-link { margin-bottom: 0; border-radius: 10px 10px 0 0; }
+.review-desk .wk-import {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 15px;
+  gap: 12px;
+  border: 1px solid #ead9df;
+  border-top: 0;
+  padding: 9px 16px;
+  border-radius: 0 0 10px 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.review-desk .wk-import:hover { background: #fdf9fa; }
+.review-desk .wk-import strong, .monthly a.mn-paste {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; color: #8c284d; font-weight: 600;
+}
+.review-desk .wk-import svg { width: 16px; height: 16px; }
+.monthly a.mn-paste { font-size: 14px; min-height: 36px; margin-right: 14px; }
+.monthly a.mn-paste:hover { text-decoration: underline; text-underline-offset: 3px; }
 .review-desk .month-link b {
   font-size: 15px;
 }

@@ -1,4 +1,4 @@
-import type { ReviewSummary as Task } from './api';
+import type { Followup, ReviewSummary as Task } from './api';
 
 export const groups = ['check', 'compare', 'ready', 'retry', 'working', 'paused', 'done', 'ignored'] as const;
 export type Group = (typeof groups)[number];
@@ -32,6 +32,7 @@ export const taskType = (row: Task) => row.taskType?.trim() || row.kind.trim() |
 // The source (channel, DM, mention) is independent of the text to be reviewed.
 type Work = { family: string; action: string; use: string };
 const work: Record<string, Work> = {
+  内部提醒: { family: '内部跟进', action: '核对内部名单', use: '核对名单是否涉及你，如需回复请回到 Slack 原讨论。' },
   图文帖: { family: '帖子翻译', action: '审核图文帖', use: '复制中文帖文，搭配原帖图片使用。' },
   文字帖: { family: '帖子翻译', action: '审核文字帖', use: '复制中文帖文，是否发布由你决定。' },
   帖子: { family: '帖子翻译', action: '审核帖子译文', use: '复制中文帖文，是否发布由你决定。' },
@@ -54,9 +55,18 @@ export function workFor(t: Task): Work {
 export const sourceName = (t: Task) =>
   t.privateMessage ? 'Slack 私信' : t.channel ? '#' + t.channel : 'Slack';
 
-const kindOrder = ['dm', 'channel', 'post', 'article', 'media', 'report', 'other'] as const;
+export const kindOrder = ['dm', 'channel', 'post', 'article', 'media', 'report', 'other'] as const;
 type Kind = typeof kindOrder[number];
 export type WorkFilter = Kind | 'any' | 'handled';
+export const workNames: Record<WorkFilter, string> = {
+  any: '我的待办', dm: '私信回复', channel: '频道回复', post: '帖子翻译', article: '长文翻译',
+  media: '音视频', report: '月报', other: '其他跟进', handled: '已处理的跟进',
+};
+
+// A caption and its finished cut are one assignment, but their completion states stay separate.
+export function hasCaption(note: Followup, rows: Task[]) {
+  return note.kind === 'media' && !!note.reviewId && rows.some(t => t.id === note.reviewId && kindOf(t) === 'media');
+}
 
 export function kindOf(t: Task): Kind {
   switch (workFor(t).family) {
@@ -185,6 +195,7 @@ export function promptFor(t: Task) {
   const focus = t.editor?.focus?.trim();
   switch (groupOf(t)) {
     case 'ready':
+      if (taskType(t) === '内部提醒') return workFor(t).use;
       if (t.completeOnly && t.excerpt) return t.excerpt;
       if (t.selection) return t.selection;
       if (t.proof?.status === 'verified')

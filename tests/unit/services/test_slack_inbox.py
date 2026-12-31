@@ -392,6 +392,24 @@ def test_messages_resolve_names_files_and_permalink(inbox):
     assert page["next_cursor"] is None
 
 
+def test_desk_jump_reads_local_window_even_outside_latest_page(inbox):
+    cid = "D000000001"
+    rows = [dict(user="UAAAAAAAA1", ts=f"{NOW - 500 + i:.6f}", text=f"line {i}") for i in range(130)]
+    inbox.db.upsert(cid, rows, True)
+    inbox.db.mark_deleted(cid, [rows[12]["ts"]])
+    inbox.conversations()
+    inbox.fake.calls.clear()
+    page = inbox.messages(cid, limit=5, at=rows[10]["ts"])
+    assert [m["text"] for m in page["messages"]] == ["line 13", "line 11", "line 10", "line 9", "line 8"]
+    assert page["next_cursor"] == rows[8]["ts"]
+    assert not any(m == "conversations.history" for m, _ in inbox.fake.calls)
+    for cid, at, reason in [(cid, "bad", "BAD_CURSOR"), (cid, rows[12]["ts"], "MESSAGE_NOT_FOUND"),
+                            ("D000000005", rows[10]["ts"], "CONVERSATION_NOT_VISIBLE")]:
+        with pytest.raises(SlackInboxError) as exc:
+            inbox.messages(cid, at=at)
+        assert exc.value.code == reason
+
+
 def test_invisible_conversation_is_rejected(inbox):
     for cid in ["D000000005", "C999999999"]:
         with pytest.raises(SlackInboxError) as exc:

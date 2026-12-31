@@ -190,6 +190,11 @@
   color: white;
   background: var(--strong);
 }
+.review-desk .ag-short-label { display: none; }
+@media (max-width: 500px) {
+  .review-desk .ag-wide-label { display: none; }
+  .review-desk .ag-short-label { display: inline; }
+}
 .review-desk .ag-list {
   flex: 1;
   min-height: 0;

@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from src.core.file_utils import write_json_atomic
 from src.services.leaf_inbox import digest
 from src.services.review_actions import Conflict
+from src.services.slack_inbox import message_permalink
 
 _REQUEST = re.compile(r"\b(?:can|could|would|will) (?:you|u)\b|\b(?:please|pls|plz|lmk|let me know)\b|请|麻烦|能否|帮我|可以|需要你|能不能", re.I)
 _TRANSLATE = re.compile(r"\btranslat\w*|翻译|译成|中文版|中文化", re.I)
@@ -227,7 +228,7 @@ def _view(row, msg, root, events, changes, name):
         "id": key, "kind": kind, "state": "done" if reason else status,
         "version": digest([row, mark, receipt, material]), "resolvedBy": reason, "receipt": receipt,
         "title": row["title"], "note": note, "draft": draft, "material": material or None,
-        "author": row.get("author") or name, "conversation": name, "postedAt": float(t),
+        "author": row.get("author") or name, "conversation": name, "postedAt": float(t), "messageTs": t,
         "direct": row.get("direct", False), "url": "/slack?" + urlencode(target), "reviewId": row.get("reviewId", ""),
     }
 
@@ -248,7 +249,7 @@ def _selected_media(desk, allowed):
         yield entry
 
 
-def _add_media(desk, videos, changes, result, allowed):
+def _add_media(desk, videos, changes, result, allowed, base):
     """Only use the exact editorial cut, never an alternate upload or historical draft."""
     from src.services.review_materials import source_links
     from src.services.social_feed import latest
@@ -275,6 +276,7 @@ def _add_media(desk, videos, changes, result, allowed):
                 state="done" if done else "open", resolvedBy="manual" if done else "", receipt="",
                 title=task + " · " + entry["title"], note="与配文共用指定素材", author=entry["who"],
                 conversation=allowed[c], postedAt=float(msg["ts"]), direct=False, draft="",
+                reviewId=entry["id"], messageTs=msg["ts"], permalink=message_permalink(base, c, msg["ts"], root),
                 material=dict(channel_id=c, thread_ts=root, media=[link]), url=entry["slack_url"])
             break
 
@@ -300,7 +302,8 @@ def _entries(desk, allowed):
                 anchors[c, t] = signature(msg)
         videos = list(_selected_media(desk, allowed))
         cuts = [(v["id"], v["version"], v["social"]["asset"]) for v in videos]
-        stamp = auth["user_id"], auth.get("user"), dict(allowed), versions, config, changes, anchors, cuts
+        base = auth.get("url", "")
+        stamp = auth["user_id"], auth.get("user"), base, dict(allowed), versions, config, changes, anchors, cuts
         if desk.followup_snapshot and desk.followup_snapshot[0] == stamp:
             return desk.followup_snapshot[1]
         events = _new(desk, auth, versions, config["since"])
@@ -316,8 +319,9 @@ def _entries(desk, allowed):
             if root != t and not desk.inbox.db.message(c, root):
                 continue
             view = _view(row, msg, root, events.get(c, []), changes, allowed[c])
+            view["permalink"] = message_permalink(base, c, t, root)
             result[view["id"]] = row, view
-        _add_media(desk, videos, changes, result, allowed)
+        _add_media(desk, videos, changes, result, allowed, base)
         desk.followup_snapshot = stamp, result
         return result
 
