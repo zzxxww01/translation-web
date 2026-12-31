@@ -11,11 +11,19 @@ import { useDelivery } from './useDelivery';
 import { Guide, Heading, Jump, Status, Steps } from './DeliveryControls';
 
 export function SupplementPane({ row, supplement }: { row: Row; supplement: Supplement }) {
-  const { run, busy } = useDelivery();
   return <>
     <div className="dl-scroll"><div className="dl-paper">
       <Heading row={row} label="已发长文" />
       <Guide>{row.action}，保留已发原稿。<Jump url={'/articles/' + encodeURIComponent(supplement.project)}>原项目</Jump></Guide>
+      <Additions supplement={supplement} />
+    </div></div>
+    <Steps row={row} actions={[]} hint="不会覆盖已发版本" />
+  </>;
+}
+
+function Additions({ supplement }: { supplement: Supplement }) {
+  const { run, busy } = useDelivery();
+  return <>
       {supplement.patches.map((patch, i) => <div className="dl-patch" key={i}>
         <p>{patch.source}</p><div className="dl-text">{patch.text}</div>
         <button className="dl-btn" disabled={busy} onClick={() => run(async () => {
@@ -27,7 +35,7 @@ export function SupplementPane({ row, supplement }: { row: Row; supplement: Supp
         })}>复制第 {i + 1} 处补译</button>
       </div>)}
       {supplement.galleries?.map(group => <div key={group.position} className="dl-patch">
-        <h3>原文第 {group.position} 组图</h3><p>第一张是已保留的首图，按原顺序补在它后面。</p>
+        <h3>原文第 {group.position} 组图</h3><p>第一张为原有首图，后面是按原顺序补齐的图片。</p>
         <div className="dl-figures">{group.figures.map((name, i) => {
           const url = '/api/wechat/figures/' + encodeURIComponent(name);
           return <div key={name}>
@@ -36,8 +44,6 @@ export function SupplementPane({ row, supplement }: { row: Row; supplement: Supp
           </div>;
         })}</div>
       </div>)}
-    </div></div>
-    <Steps row={row} actions={[]} hint="不会覆盖已发版本" />
   </>;
 }
 
@@ -69,6 +75,7 @@ export function ArticlePane({ row, note, output }: { row: Row; note: Followup; o
   const title = (row.layout?.original === split.title && row.layout?.heading) || split.title || row.title;
   const view = useMemo(() => frame(split.body), [split.body]);
   const archived = note.id.startsWith('archive-');
+  const restored = note.archiveKind === 'restored' && note.sentProject;
   const editor = archived ? undefined : project && '/articles/' + project;
   function reload() { void query.refetch(); refresh(); }
 
@@ -108,11 +115,13 @@ export function ArticlePane({ row, note, output }: { row: Row; note: Followup; o
   return <>
     <div className={'dl-scroll' + (ready ? ' dl-article' : '')}>
       <div className="dl-paper">
-        <Heading row={row} label={archived ? '历史长文 · ' + row.tag : row.history ? '公众号 · 历史未确认' : '公众号图文'} title={title} />
+        <Heading row={row} label={restored ? '已发稿修复副本 · ' + row.tag
+          : archived ? '历史长文 · ' + row.tag : row.history ? '公众号 · 历史未确认' : '公众号图文'} title={title} />
         {ready ? <>
           <Guide>
-            <span><b>{edition.total ? edition.total + ' 张图已处理' : '排版已完成'}</b> · 标题单独复制，正文保留配图、小标题和链接。</span>
-            <Jump url={editor}>对照编辑</Jump>
+            <span><b>{edition.total ? edition.total + ' 张图已处理' : '排版已完成'}</b> · {restored
+              ? '修复内容已合入本页，原稿与发布记录保持不变。' : '标题单独复制，正文保留配图、小标题和链接。'}</span>
+            {restored ? <Jump url={'/articles/' + encodeURIComponent(restored)}>查看原项目</Jump> : <Jump url={editor}>对照编辑</Jump>}
           </Guide>
           <div className="dl-links">
             <span>{output.label}</span>
@@ -121,6 +130,10 @@ export function ArticlePane({ row, note, output }: { row: Row; note: Followup; o
             <button disabled={busy} onClick={() => copyBody(true)}>另复制含原题全文</button>
             <Jump url="https://mp.weixin.qq.com/">公众号后台</Jump>
           </div>
+          {row.addendum && <details className="dl-additions">
+            <summary>查看单独的补译或补图</summary>
+            <div><Additions supplement={row.addendum} /></div>
+          </details>}
         </> : <Guide warning={!!query.error || outdated || edition?.state === 'blocked'}>
           {note.state === 'done' ? '已处理，可在文章项目中查看原稿。'
             : query.isError || outdated ? '译稿或图片已更新。' : edition?.state === 'blocked' ? '正在复查缺译段落。'

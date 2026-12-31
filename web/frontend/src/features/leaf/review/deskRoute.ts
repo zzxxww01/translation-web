@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { groups, kindOrder, type Group, type WorkFilter } from './taskGroups';
 import type { ReviewBatch } from './Agenda';
-import type { Output } from './api';
+import type { ArchiveKind, Output } from './api';
 
 export const outputPanel = (id: string, version: string, output: Output) =>
   ['result', id, version, output.key, output.project, output.job].join(':');
@@ -11,6 +11,7 @@ export const outputPanel = (id: string, version: string, output: Output) =>
 export type Filter = Group | 'all' | 'mine' | 'history';
 type View = {
   category: Filter;
+  edition?: ArchiveKind;
   kind: WorkFilter;
   direct: boolean;
   query: string;
@@ -20,6 +21,7 @@ type View = {
   collapsed: Group[];
 };
 const categories: Filter[] = ['mine', 'all', 'history', ...groups];
+const editions: ArchiveKind[] = ['translated', 'saved', 'restored'];
 const kinds: WorkFilter[] = ['any', 'handled', ...kindOrder];
 
 // Only stable routing choices belong in URLs. In particular, don't put Slack searches,
@@ -31,6 +33,8 @@ export function useAgendaView() {
   const view: View = {
     category: categories.find(k => k === params.get('list')) ?? 'mine',
     kind: kinds.find(k => k === params.get('work')) ?? 'any',
+    edition: params.get('list') === 'history' && params.get('work') === 'article'
+      ? editions.find(k => k === params.get('edition')) : undefined,
     direct: params.get('direct') === '1',
     query: state?.filters?.query ?? '',
     selectedType: state?.filters?.selectedType ?? '',
@@ -40,10 +44,11 @@ export function useAgendaView() {
   };
 
   function filterBy(patch: Partial<View>, replace = false) {
-    const { category, kind, direct, ...filters } = { ...view, collapsed: [], ...patch };
+    const { category, kind, direct, edition, ...filters } = { ...view, collapsed: [], ...patch };
     const next = new URLSearchParams();
     if (category !== 'mine') next.set('list', category);
     if (kind !== 'any') next.set('work', kind);
+    if (category === 'history' && kind === 'article' && edition) next.set('edition', edition);
     if (direct) next.set('direct', '1');
     void navigate({ pathname, search: next.toString() }, {
       replace, state: { filters, ...('collapsed' in patch ? { scrollKey: state?.scrollKey || key } : {}) },

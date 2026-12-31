@@ -11,7 +11,7 @@ import { boardKey, CopyFailure, detailKey, displayTime, type Platform, type Revi
 import { useAgendaView } from './deskRoute';
 import { localProgress } from './localProgress';
 import { kindOrder, workNames, type WorkFilter } from './taskGroups';
-import { buildRows, filterRows, lanes, type Row } from './deliveryRows';
+import { archiveDate, buildRows, filterRows, lanes, type Row } from './deliveryRows';
 import { Panels, type Modal } from './Panels';
 import { DeliveryContext } from './useDelivery';
 import { Jump } from './DeliveryControls';
@@ -42,7 +42,7 @@ type Props = { board: ReviewBoard; fetching: boolean; failed: boolean };
 export function DeliveryDesk(props: Props) {
   const filters = useAgendaView();
   const { category, kind, direct } = filters;
-  return <Desk key={JSON.stringify([category, kind, direct])} {...props} filters={filters} />;
+  return <Desk key={JSON.stringify([category, kind, direct, filters.edition])} {...props} filters={filters} />;
 }
 
 function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnType<typeof useAgendaView> }) {
@@ -51,15 +51,18 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
   const navigate = useNavigate();
   const params = new URLSearchParams(search);
   const requested = params.get('review') || params.get('task');
-  const { category, kind, direct, query, filterBy } = filters;
+  const { category, kind, direct, query, filterBy, edition } = filters;
   const [modal, show] = useState<Modal | null>(null);
   const [busy, wait] = useState(false);
   const lock = useRef(false);
   const [destinations, setDestinations] = useState<Record<string, Platform>>({});
   const rows = buildRows(board, destinations);
   const matching = filterRows(rows, filters);
+  const countKind = (type: WorkFilter) => filterRows(rows, { category, query, direct, kind: type }).length;
+  const translated = filterRows(rows, { category: 'history', kind: 'article', edition: 'translated' }).length;
   const [first] = useState(matching[0]?.id);
-  const current = requested ? rows.find(r => r.id === requested || r.related?.id === requested)
+  const current = requested ? rows.find(r => r.id === requested || r.related?.id === requested ||
+    (r.addendum && 'patch-' + r.addendum.version === requested))
     : matching.find(r => r.id === first) || matching[0];
   const outside = current && !matching.includes(current);
   const listed = outside ? [current, ...matching] : matching;
@@ -185,8 +188,8 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
           </label>
           <div className="dl-filters">
             <select aria-label="筛选任务类型" value={kind} onChange={e => filterBy({ kind: e.target.value as WorkFilter })}>
-              <option value="any">{history ? '全部类型' : '全部工作'} · {filterRows(rows, { ...filters, kind: 'any' }).length}</option>
-              {kindOrder.map(k => <option value={k} key={k}>{workNames[k]} · {filterRows(rows, { ...filters, kind: k }).length}</option>)}
+              <option value="any">{history ? '全部类型' : '全部工作'} · {countKind('any')}</option>
+              {kindOrder.map(k => <option value={k} key={k}>{workNames[k]} · {countKind(k)}</option>)}
               {kind === 'handled' && <option value="handled">已处理的跟进</option>}
             </select>
             <button aria-pressed={direct} onClick={() => filterBy({ direct: !direct })}><AtSign />提到我</button>
@@ -198,12 +201,19 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
           <div className="dl-kinds" aria-label="常用工作类型">
             {([['post', '帖子'], ['article', '长文'], ['media', '音视频'], ['dm', '私信'], ['channel', '频道']] as const)
               .map(([type, label]) => {
-                const count = filterRows(rows, { ...filters, kind: type }).filter(r => history || query || !r.history).length;
+                const count = countKind(type);
                 return <button key={type} aria-pressed={kind === type} onClick={() => filterBy({ kind: kind === type ? 'any' : type })}>
                   {label}{!!count && <span>{count}</span>}
                 </button>;
               })}
           </div>
+          {history && kind === 'article' && <div className="dl-kinds dl-editions" role="group" aria-label="历史长文分类">
+            {([[undefined, '全部'], ['translated', '新补译'], ['saved', '留存稿'], ['restored', '已发修复']] as const)
+              .map(([value, label]) => <button key={label} aria-pressed={edition === value}
+                onClick={() => filterBy({ edition: value })}>
+                {label}<span>{filterRows(rows, { ...filters, edition: value }).length}</span>
+              </button>)}
+          </div>}
           {outside && <button className="dl-warning" onClick={() => choose()}>当前稿件在筛选范围外 · 返回原列表</button>}
           <div ref={list} className="dl-list">
             {(Object.keys(lanes) as Row['lane'][]).map(lane => {
@@ -216,7 +226,7 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
                   const due = urgency(r.report, day);
                   return <button key={r.id} data-id={r.id} data-lane={r.lane} className="dl-row" aria-current={r.id === current?.id}
                     title={r.title + ' · ' + r.action} onClick={() => choose(r)}>
-                    <span><Icon />{r.tag}{r.direct && <b>@我</b>}<small>{due || date(r.date)}</small></span>
+                    <span><Icon />{r.tag}{r.direct && <b>@我</b>}<small>{due || (r.history ? archiveDate(r.date) : date(r.date))}</small></span>
                     <strong>{r.title}</strong>
                     <span>{r.source && <em>{r.source}</em>}<small>{r.action}</small></span>
                   </button>;
@@ -228,7 +238,8 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
           </div>
           {!history && <div className="dl-count">{pending.length} 项待跟进或审核
             <button onClick={() => filterBy({ category: 'history', kind: 'article', direct: false, query: '' })}>历史长文</button>
-            <button onClick={() => filterBy({ category: 'history', kind: 'any', direct: false, query: '' })}>历史与补译 <ChevronRight /></button>
+            {!!translated && <button onClick={() => filterBy({ category: 'history', kind: 'article', edition: 'translated',
+              direct: false, query: '' })}>新补译 {translated}<ChevronRight /></button>}
           </div>}
         </nav>
         <section className="dl-reader" aria-label="审核与复制">

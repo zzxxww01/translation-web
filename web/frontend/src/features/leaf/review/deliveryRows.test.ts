@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
-import { buildRows, filterRows, separateTitle } from './deliveryRows';
+import { archiveDate, buildRows, filterRows, separateTitle } from './deliveryRows';
 import type { ReviewBoard, ReviewSummary, Followup, Delivery, Step } from './api';
 
 const post = (id: string, fields: Partial<ReviewSummary> = {}) => ({
@@ -17,6 +17,11 @@ const board = (items: ReviewSummary[]): ReviewBoard => ({
   workspace: { owner: 'one', posts: Object.fromEntries(items.map(i => [i.id, meta()])), usage: {}, articles: [] },
 });
 const stamp = (stamp: string) => ({ at: 77, stamp });
+
+it('uses the full date for older work without inventing a time of day', () => {
+  expect(archiveDate(Date.parse('2025-12-30T16:00:00Z') / 1000)).toBe('2025/12/31');
+  expect(archiveDate(0)).toBe('');
+});
 
 it('keeps single platform progress through a copy record, then only reopens the changed part', () => {
   const data = board([post('p', { platform: '小红书', state: 'done' })]);
@@ -45,7 +50,8 @@ it('distinguishes evidence from confirmation, keeps archives searchable and does
   expect(filterRows(rows, { query: '以前的标题' })).toHaveLength(1);
   expect(filterRows(rows, { query: 'new PRODUCT' })).toHaveLength(1);
   expect(filterRows(rows, { query: 'two' })).toHaveLength(1);
-  expect(filterRows(rows, { kind: 'article' }).map(r => r.id)).toEqual(['old']);
+  expect(filterRows(rows, { kind: 'article' })).toHaveLength(0);
+  expect(filterRows(rows, { category: 'history', kind: 'article' }).map(r => r.id)).toEqual(['old']);
   expect(filterRows(rows, { category: 'history' })).toHaveLength(2);
 });
 
@@ -91,7 +97,7 @@ it('keeps a paired reply in progress until each destination was taken, even if d
   expect(buildRows(data)[0].lane).not.toBe('taken');
 });
 
-it('keeps an editable historical shelf, prepared excerpts and missing images separate from today', () => {
+it('keeps historical copies, prepared excerpts and missing images separate from today', () => {
   const data = board([]);
   data.workspace!.articles = [msg('archive-story', { kind: 'article', historyOnly: true, originalTitle: 'My Test',
     production: [{ key: 'r', project: 'archive-story', kind: 'article', state: 'ready', label: 'Astra · 节选', message: '' }] })];
@@ -99,10 +105,36 @@ it('keeps an editable historical shelf, prepared excerpts and missing images sep
     galleries: [{ position: 5, figures: ['one.png', 'two.png', 'three.png'] }] }];
   const rows = buildRows(data);
   expect(filterRows(rows, {})).toHaveLength(0);
-  expect(filterRows(rows, { kind: 'article' })).toHaveLength(2);
+  expect(filterRows(rows, { kind: 'article' })).toHaveLength(0);
   expect(filterRows(rows, { category: 'history', kind: 'article' })).toHaveLength(2);
   expect(filterRows(rows, { query: 'my test' })[0].tag).toContain('节选');
   expect(rows.find(r => r.supplement)?.action).toContain('2 张补图');
+});
+
+it('counts a restored article and its extra figures once and scopes archive filters to longform history', () => {
+  const data = board([]);
+  const archived = { kind: 'article', historyOnly: true } as const;
+  data.workspace!.articles = [
+    msg('current', { kind: 'article' }), msg('library-other', archived),
+    msg('archive-manual', { ...archived, archiveKind: 'saved' }),
+    msg('archive-fresh', { ...archived, archiveKind: 'translated' }),
+    msg('archive-fixed', { ...archived, archiveKind: 'restored', sentProject: 'original' }),
+  ];
+  data.workspace!.supplements = [{ project: 'original', version: 'old', title: '以前的稿', model: '', patches: [],
+    galleries: [{ position: 5, figures: ['one.png', 'two.png'] }] }];
+  const rows = buildRows(data);
+  const history = { kind: 'article', category: 'history' } as const;
+  expect(rows).toHaveLength(5);
+  expect(filterRows(rows, { kind: 'article' }).map(r => r.id)).toEqual(['current']);
+  expect(filterRows(rows, history)).toHaveLength(4);
+  expect(filterRows(rows, { ...history, edition: 'translated' }).map(r => r.id)).toEqual(['archive-fresh']);
+  expect(filterRows(rows, { ...history, edition: 'saved' })).toHaveLength(2);
+  const fixed = filterRows(rows, { ...history, edition: 'restored' });
+  expect(fixed).toHaveLength(1);
+  expect(fixed[0].addendum?.version).toBe('old');
+  expect(fixed[0].supplement).toBeUndefined();
+  expect(filterRows(rows, { kind: 'article', edition: 'restored' })[0].id).toBe('current');
+  expect(filterRows(rows, { query: '以前的稿' })[0].id).toBe('archive-fixed');
 });
 
 

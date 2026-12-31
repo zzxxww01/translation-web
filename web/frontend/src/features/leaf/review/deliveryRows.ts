@@ -1,12 +1,15 @@
-import type { Delivery, Followup, Layout, MonthlySummary, Output, Platform, ReviewBoard, ReviewSummary, Step, Supplement, Usage } from './api';
+import type { ArchiveKind, Delivery, Followup, Layout, MonthlySummary, Output, Platform, ReviewBoard, ReviewSummary, Step, Supplement, Usage } from './api';
 import { groupOf, kindOf, matches, taskType, workNames, type WorkFilter } from './taskGroups';
 
 export const lanes = {
   attention: '今天需跟进', resume: '继续上次取用', ready: '可直接审核', receipt: '已有回图',
   waiting: '等待素材或制作', info: '内部提醒', taken: '已取用，仍可复制', parked: '已收起',
-  archive: '历史未确认', shelf: '历史长文 · 补齐与整理', supplement: '已发长文 · 补译与补图', handled: '本人确认已处理',
+  translated: '新补译 · 可审核', archive: '历史未确认', shelf: '本机留存长文',
+  restored: '已发长文 · 修复副本', supplement: '已发长文 · 补译与补图', handled: '本人确认已处理',
 };
 type Lane = keyof typeof lanes;
+const fullDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric' });
+export const archiveDate = (ts: number) => ts > 0 ? fullDate.format(ts * 1000) : '';
 export const platforms: Record<Platform, string> = { xhs: '小红书', wechat: '公众号', other: '其他平台', slack: 'Slack' };
 export const labels: Record<Step, string> = {
   title: '标题', body: '正文', media: '素材', reply: '回复', published: '已发', later: '暂缓', view: '查看',
@@ -34,6 +37,7 @@ export interface Row {
   layout?: Layout;
   output?: Output;
   supplement?: Supplement;
+  addendum?: Supplement;
   history?: boolean;
 }
 
@@ -54,7 +58,10 @@ function decorate(input: Input, all?: Usage): Row {
   const row = { ...input, usage, pending, changed };
   if (usage.published || row.note?.state === 'done' || row.report?.status === 'sent') row.lane = 'handled';
   else if (usage.later || row.post?.state === 'ignored') row.lane = 'parked';
-  else if (row.history) row.lane = row.id.startsWith('archive-') ? 'shelf' : 'archive';
+  else if (row.history) {
+    const kind = row.note?.archiveKind;
+    row.lane = kind === 'translated' || kind === 'restored' ? kind : row.id.startsWith('archive-') ? 'shelf' : 'archive';
+  }
   else if (row.lane !== 'waiting' && !row.report) {
     if (keys.length && !pending.length) row.lane = 'taken';
     else if (touched) row.lane = 'resume';
@@ -165,6 +172,11 @@ export function buildRows(board: ReviewBoard, destinations: Record<string, Platf
       lane: report.status === 'preparing' ? 'waiting' : 'attention', platform: 'slack', steps: {}, report }, ws.usage[id]));
   }
   for (const patch of ws.supplements ?? []) {
+    const restored = rows.find(r => r.note?.archiveKind === 'restored' && r.note.sentProject === patch.project);
+    if (restored) {
+      restored.addendum = patch;
+      continue;
+    }
     const n = patch.galleries?.reduce((sum, g) => sum + Math.max(0, g.figures.length - 1), 0) || 0;
     const action = [patch.patches.length && patch.patches.length + ' 处补译', n && n + ' 张补图'].filter(Boolean).join(' · ');
     rows.push({ id: 'patch-' + patch.version, kind: 'article', title: patch.title, tag: n ? '已发稿补图' : '已发稿补译',
@@ -178,22 +190,27 @@ export function buildRows(board: ReviewBoard, destinations: Record<string, Platf
     || rank(a) - rank(b) || b.date - a.date);
 }
 
-export function filterRows(rows: Row[], opts: { category?: string; query?: string; direct?: boolean; kind?: WorkFilter }) {
+export function filterRows(rows: Row[], opts: {
+  category?: string; query?: string; direct?: boolean; kind?: WorkFilter; edition?: ArchiveKind;
+}) {
   const query = opts.query?.trim().toLowerCase();
   return rows.filter(r => {
     if (opts.kind === 'handled') return ['taken', 'handled', 'parked'].includes(r.lane);
     if (opts.kind && opts.kind !== 'any' && r.kind !== opts.kind && r.related?.kind !== opts.kind) return false;
     if (opts.direct && !r.direct) return false;
     if (opts.category === 'history' && !isArchive(r)) return false;
+    if (opts.category === 'history' && opts.kind === 'article' && opts.edition) {
+      const edition = r.supplement ? 'restored' : r.note?.archiveKind ?? 'saved';
+      if (edition !== opts.edition) return false;
+    }
     if (opts.category === 'done' && !['taken', 'handled'].includes(r.lane)) return false;
     if (opts.category && !['mine', 'all', 'done', 'history'].includes(opts.category) &&
         (!r.post || groupOf(r.post) !== opts.category)) return false;
     if (query) return (r.post && matches(r.post, query)) ||
       [r.title, r.source, r.action, r.tag, r.meta?.original, ...(r.meta?.aliases ?? []), r.post?.excerpt,
         r.note?.note, r.note?.originalTitle, r.note?.title, r.note?.draft, r.related?.author, r.related?.title,
-        r.related?.note, r.layout?.original].join(' ').toLowerCase().includes(query);
-    return !isArchive(r) || (!!opts.category && opts.category !== 'mine') ||
-      (opts.kind === 'article' && ['archive', 'shelf', 'supplement'].includes(r.lane));
+        r.related?.note, r.layout?.original, r.addendum?.title].join(' ').toLowerCase().includes(query);
+    return !isArchive(r) || (!!opts.category && opts.category !== 'mine');
   });
 }
 

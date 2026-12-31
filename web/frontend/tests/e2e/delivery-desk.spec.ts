@@ -6,7 +6,7 @@ const grant = { version: 'v1', ticket: 'a'.repeat(48), total: 1 };
 const clipboard = (page: Page) => page.evaluate(() => document.documentElement.dataset.paste);
 const byName = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
-async function setup(page: Page) {
+async function setup(page: Page, restored = false) {
   const meta = { original: 'New forecast', origin: '手改稿', aliases: ['旧标题'], imageCount: 0,
     titleStamp: 'title', bodyStamp: 'body', mediaStamp: '', screens: [] };
   const item = { id: 'p', version: '1', title: '气象周报', body: '周五有雨', state: 'ready', kind: '帖子',
@@ -16,7 +16,10 @@ async function setup(page: Page) {
   const usage: Record<string, Record<string, Record<string, unknown>>> = {};
   const workspace = {
     owner: 'desk', posts: { p: meta }, usage,
+    supplements: restored ? [{ project: 'orig', version: 'first', title: '出版稿', model: '',
+      patches: [{ source: 'Original', text: '补上一句' }] }] : [],
     articles: [{ ...note, id: article, kind: 'article', historyOnly: true, title: '一周回顾',
+      archiveKind: restored ? 'restored' : 'translated', sentProject: restored ? 'orig' : undefined,
       production: [{ project: article, key: 'revision', kind: 'article', state: 'ready', imageCount: 1, label: '补译' }] }],
     layouts: { [article]: { state: 'ready', version: grant.version, imageCount: 1,
       heading: '一周回顾', original: '一周回顾', titleStamp: 'heading', bodyStamp: 'article' } },
@@ -122,6 +125,8 @@ test('mobile historical article keeps links and images, refuses a stale image gr
   await page.goto('/workbench');
   await expect(page.locator('.dl-row')).toHaveCount(2);
   await byName(page, '历史长文').click();
+  await expect(page.locator('.dl-editions')).toBeVisible();
+  expect(await page.locator('.dl-editions').evaluate(x => x.scrollWidth <= x.clientWidth)).toBe(true);
   await page.locator('.dl-row').getByText('一周回顾').click();
   await byName(page, '复制标题').click();
   await expect.poll(() => clipboard(page)).toBe('一周回顾');
@@ -142,5 +147,38 @@ test('mobile historical article keeps links and images, refuses a stale image gr
   expect(writes.filter(w => w.includes('usage'))).toEqual(['/review/usagetitle', '/review/usagebody']);
   await byName(page, '任务列表').click();
   await expect(page.locator('.dl-row')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('history shortcut, counts and reload keep archived translations out of the current queue', async ({ page }) => {
+  const { errors, writes } = await setup(page);
+  await page.goto('/workbench');
+  await expect(page.locator('.dl-filters [value=article]')).toHaveText(/· 0$/);
+  await byName(page, '新补译 1').click();
+  await expect(page).toHaveURL(/list=history&work=article&edition=translated/);
+  await page.reload();
+  await expect(page.locator('.dl-editions [aria-pressed=true]')).toContainText('新补译');
+  await expect(page.locator('.dl-filters [value=article]')).toHaveText(/· 1$/);
+  await expect(page.locator('.dl-row')).toHaveCount(1);
+  await page.locator('.dl-editions button').filter({ hasText: '已发修复' }).click();
+  await expect(page.locator('.dl-row')).toHaveCount(0);
+  await byName(page, '回今日').click();
+  await expect(page).toHaveURL(/workbench\?work=article$/);
+  await expect(page.locator('.dl-row')).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('previous supplement links open the repaired copy without suggesting another publication', async ({ page }) => {
+  const { errors, writes } = await setup(page, true);
+  await page.goto('/workbench?list=history&work=article&edition=restored&task=patch-first');
+  await expect(page.locator('.dl-row')).toHaveCount(1);
+  await expect(page.getByText(/修复内容已合入/)).toBeVisible();
+  await expect(byName(page, '标记已发布')).toHaveCount(0);
+  await expect(byName(page, '复制带图正文')).toBeEnabled();
+  await page.locator('.dl-additions summary').click();
+  await byName(page, '复制第 1 处补译').click();
+  await expect.poll(() => clipboard(page)).toBe('补上一句');
+  expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });

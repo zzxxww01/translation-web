@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ArrowRight, ArrowUpRight, Check, Copy, Download } from 'lucide-react';
 import { DeskLink } from '@/components/layout/DeskLinks';
 import { displayTime, type Step } from './api';
-import { labels, platforms, type Row } from './deliveryRows';
+import { archiveDate, labels, platforms, type Row } from './deliveryRows';
 import { useDelivery } from './useDelivery';
 
 export function Jump({ url, children }: { url?: string; children: ReactNode }) {
@@ -17,7 +17,8 @@ export function Heading({ row, label, title, children }: { row: Row; label?: str
     <div className="dl-meta">
       <b data-tone={row.report?.missing.length ? 'wait' : 'ok'}>{label || row.tag}</b>
       {row.source && <span>{row.source}</span>}
-      {row.date > 0 && <span>{row.report ? row.report.due + ' 交付' : displayTime(row.date)}</span>}
+      {row.date > 0 && <span>{row.report ? row.report.due + ' 交付'
+        : row.history ? archiveDate(row.date) : displayTime(row.date)}</span>}
       {row.direct && <strong>@我</strong>}
       {children}
     </div>
@@ -34,7 +35,8 @@ export function Status({ row }: { row: Row }) {
   const done = !!row.usage.published;
   const later = !!row.usage.later;
   const scope = row.platform === 'slack' ? '本条' : platforms[row.platform];
-  if (row.post?.state === 'ignored' || row.supplement || row.report || row.note?.state === 'done') return null;
+  if (row.post?.state === 'ignored' || row.supplement || row.report || row.note?.state === 'done' ||
+    row.note?.archiveKind === 'restored') return null;
   const action = row.platform === 'slack' ? '已处理' : '已发布';
   const toggle = (step: Step, wasMarked: boolean) => run(async () => {
     await record(row, step, wasMarked ? '' : row.post?.version || row.note?.version || '1');

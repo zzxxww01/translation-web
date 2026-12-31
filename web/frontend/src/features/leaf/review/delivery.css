@@ -75,6 +75,8 @@
 .dl-kinds span { font-size: 11px; color: var(--muted); }
 .dl-kinds [aria-pressed=true],.dl-kinds [aria-pressed=true] span { background: var(--mint); color: var(--green); font-weight: 650; }
 .dl-count { flex-wrap: wrap; }
+.dl-editions { margin-top: 4px; }
+.dl-editions button { font-size: 12px; gap: 3px; }
 .dl-list { padding: 0 3px 6px; }
 .dl-list h3 { margin: 14px 6px 6px; font-size: 12px; color: #53675e; font-weight: 650; letter-spacing: .4px; }
 .dl-list h3 span { font-size: 12px; font-weight: 500; }
@@ -207,6 +209,9 @@
 .dl-article h2 { font-size: clamp(20px,1.75vw,26px); }
 .dl-article .dl-guide { margin-bottom: 8px; }
 .dl-article .dl-links { margin: 8px 0; }
+.dl-additions { margin: 6px 0; font-size: 13px; }
+.dl-additions summary { cursor: pointer; color: var(--green); padding-block: 6px; font-weight: 600; }
+.dl-additions > div { max-height: min(35vh,300px); overflow: auto; overscroll-behavior: contain; }
 .dl-article iframe { width: 100%; min-height: 320px; flex: 1; border: none; background: #fff; }
 .dl-article .dl-secondary { margin: 0; padding: 9px clamp(25px,3vw,56px); }
 .dl-steps {
