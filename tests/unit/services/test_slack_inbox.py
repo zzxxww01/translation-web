@@ -381,6 +381,12 @@ def test_client_only_uses_get():
     assert [r.method for r in seen] == ["GET", "GET"]
 
 
+def test_plain_copy_does_not_repeat_an_email_as_a_mailto_link():
+    from src.services.slack_inbox import parse_slack_text, segments_to_plain
+    raw = "<mailto:team@example.com|team@example.com> or <mailto:desk@example.com|Desk>"
+    assert segments_to_plain(parse_slack_text(raw, str)) == "team@example.com or Desk (mailto:desk@example.com)"
+
+
 def test_messages_resolve_names_files_and_permalink(inbox):
     page = inbox.messages("C000000001")
     msg = page["messages"][0]

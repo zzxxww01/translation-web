@@ -153,6 +153,71 @@ def test_thread_suffixes_and_other_authors_exclude_chat_but_include_numbered_lin
     assert s.scan() == [r]
 
 
+@pytest.mark.parametrize("date", ["Post going out 12/31", "Going live on 1/2", "Tweet scheduled for 2/3"])
+def test_operator_schedule_date_is_not_an_incomplete_series(env, date):
+    s = env
+    s.put(msg(0, "Research thread"), msg(1, POST))
+    (before,) = s.scan()
+    s.put(msg(2, date, user="editor"))
+    (after,) = s.scan()
+    assert after["id"] == before["id"]
+    assert s.desk.rows[after["id"]]["source"] == POST
+    s.put(msg(3, "The next chart is available (2/3)"))
+    assert not s.scan()  # A real numbered fragment still needs the rest of its series.
+
+
+def test_quoted_line_and_updated_source_do_not_duplicate_the_post_or_add_editor_instructions(env):
+    s = env
+    cta = "The research model is now available, contact us for a trial."
+    s.put(msg(0, "<!subteam^S123> Product update"), msg(1, POST),
+          msg(2, "> <!subteam^S123> " + cta + "\nlets also add this line into the post thanks"))
+    (item,) = s.scan()
+    assert s.desk.rows[item["id"]]["source"] == POST + "\n\n" + cta
+    updated = POST + "\n\n" + cta.replace("available,", "available")
+    s.put(msg(1, updated), msg(3, "Post going out 12/31", user="editor"))
+    (item,) = s.scan()
+    assert s.desk.rows[item["id"]]["source"] == updated
+    assert s.scan() == [item]
+
+
+def test_old_blocked_schedule_rechecked_once_without_reopening_unrelated_work(env, monkeypatch):
+    from src.services import social_complete
+
+    s = env
+    s.put(msg(0, POST), msg(1, "Other complete body about a different project.", 1))
+    s.scan()
+    prior = next(row for row in s.desk.rows.values() if row["ts"] == ts(0))
+    social_feed._park(s.desk, prior["id"], "等待补齐 Slack 原稿")
+    s.put(msg(2, "Post going out 12/31", user="editor"))
+    for root, rev in s.db.social_changes(C, mode=s.db._db.execute(
+            "SELECT mode FROM social_channels WHERE cid=?", (C,)).fetchone()[0]):
+        assert root == ts(0)
+        assert s.db.social_checked(C, root, rev, dict(state="missing_source", watchDraft=True))
+    calls = []
+    assemble = social_complete.assemble
+
+    def counted(raw, *args, **kwargs):
+        calls.append(raw[0]["ts"])
+        return assemble(raw, *args, **kwargs)
+
+    monkeypatch.setattr(social_complete, "assemble", counted)
+    assert len(s.scan()) == 2
+    assert len(s.scan()) == 2
+    assert calls == [ts(0)]
+
+
+def test_repost_links_with_no_body_stay_out_of_translation_and_explain_what_is_missing(env):
+    s = env
+    s.put(msg(0, "repost"), msg(1, POST))
+    (item,) = s.scan()
+    s.put(msg(1, "linkedin: <https://linkedin.com/feed/update/abc>\nx: <https://x.com/abc/status/123>"))
+    assert not s.scan()
+    assert "转发链接" in s.desk.rows[item["id"]]["reason"]
+    s.put(msg(2, "Copy: " + POST))
+    (restored,) = s.scan()
+    assert restored["id"] == item["id"]
+
+
 def test_open_series_survives_scheduling_dates_and_replies(env):
     s = env
     s.put(
