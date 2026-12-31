@@ -603,7 +603,8 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
         prior = {r["ts"]: r for r in desk.rows.values() if r["cid"] == c}
     for t, old in prior.items():
         if t not in selected:
-            status = (db.social_current(c, t) or {}).get("state")
+            current = db.social_current(c, t) or {}
+            status = current.get("state")
             reasons = {
                 "preview": "已有编辑预览，等待新要求",
                 "hold": "讨论要求暂缓，等待更新",
@@ -614,6 +615,8 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
             note = reasons.get(status, "等正式发布或补齐素材")
             if desk.complete_only:
                 note = "等待 Slack 同步完整讨论串" if status == "gap" else "等待补齐 Slack 原稿"
+                if current.get("repostLinks"):
+                    note = "只收到转发链接，等待可翻译的正文"
                 if status == "noise":
                     note = "内部讨论，无需翻译为帖子"
             _park(desk, old["id"], note)

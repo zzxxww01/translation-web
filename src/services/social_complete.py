@@ -27,6 +27,17 @@ PLACEHOLDER = re.compile(r"\[(?:insert |add )?(?:image|link|chart|text|copy|tbd|
 
 
 END_NUMBER = re.compile(r"(?:^|\s)[（(]?(\d{1,2})/(\d{1,2})[）)]?\s*$")
+# An operator's scheduling line can end in the same digits as a numbered post.
+SCHEDULE = re.compile(
+    r"^(?:(?:this |the )?(?:post|repost|tweet|thread) (?:is )?)?"
+    r"(?:go(?:es|ing) (?:out|live)|scheduled|will post)(?: on| for)? "
+    r"(?:0?[1-9]|1[012])/(?:0?[1-9]|[12]\d|3[01])[.!]?$", re.I,
+)
+APPEND = re.compile(
+    r"^(?:>|&gt;)[ \t]*(?:<!subteam\^[^>\n]+>[ \t]*)?([^\r\n]+)\s*\n\s*"
+    r"(?:let['’]?s |please )?(?:also )?(?:add|append|include) this (?:line|sentence)"
+    r"(?: (?:into|to|in) (?:the )?(?:post|tweet|copy))?(?:[,!.\s]+(?:thanks|thank you))?[.!]*$", re.I,
+)
 OPEN_NUMBER = re.compile(r"^\s*(\d{1,2})/\s+")
 REPLACEMENT = re.compile(
     r"^\s*\**(?:(?:revised|updated|final|new)\s+(?:tweet|post|caption|copy|thread)|定稿|修订稿|最新文案)\s*[:：]",
@@ -43,6 +54,11 @@ META = re.compile(
 HINT = re.compile(r"(?:\b(?:thread|poa?st|caption|qrt|tweet)\b|:thread:|<!subteam|正文|文案)", re.I)
 
 
+def _no_comma(text):
+    # Ignore a prose comma before a space only. Preserve amounts, URLs and identifiers.
+    return " ".join(re.sub(r",(?=\s)", "", text).split())
+
+
 def body(raw, owner, focus):
     """Collect the author's copy or an explicit numbered series, never requiring release signals."""
     snippets = []
@@ -57,6 +73,14 @@ def body(raw, owner, focus):
         if not user or user == owner or m.get("bot_id"):
             continue
         text = (m.get("text") or "").strip()
+        if SCHEDULE.fullmatch(" ".join(text.split())):
+            continue
+        if addition := APPEND.fullmatch(text):
+            if user == author and snippets and not any(
+                _no_comma(p["text"]).endswith(_no_comma(addition[1])) for p in snippets
+            ):
+                snippets.append(m)
+            continue
         target, text = delta.quoted(text)
         label = LABEL.match(text) or bool(target)
         line = gate.plain(LABEL.sub("", text))
@@ -197,6 +221,10 @@ def assemble(raw, owner, prior, *, since, referral=False):
     if not saved:
         snippets, card = body(raw, owner, direct)
         if not snippets:
+            if (re.fullmatch(r"\s*(?:repost|转发)[:：]?\s*", raw[0].get("text") or "", re.I)
+                    and any(m.get("user") == raw[0].get("user") and gate.LINK.search(m.get("text") or "")
+                            for m in raw[1:])):
+                return dict(state="missing_source", repostLinks=True)
             return dict(state="missing_source")
         parts = [m["ts"] for m in snippets]
     changes = delta.supplement(raw, snippets, owner, curated_since=since if saved else 0,
@@ -284,6 +312,9 @@ def source(inbox, c, raw, item):
         m = by_ts[ts]
         if fragment(m, item.get("card")) != item["fragments"][m["ts"]]:
             return ""
+        if not item.get("card") and (addition := APPEND.fullmatch((m.get("text") or "").strip())):
+            # Rich blocks contain the same instruction as the unfiltered message.
+            m = dict(m, text=addition[1].strip(), blocks=[])
         line = (
             social_editor.official_card(m)
             if m["ts"] == item.get("card")
@@ -315,6 +346,10 @@ def scan(desk, allowed, channel, linked, folder, owner, rules, since):
 
     def inspect(c):
         roots = [t for cid, t in existing if cid == c]
+        # Repair only previously parked drafts, once. Do not invalidate the channel's index.
+        parked = [t for t in roots if existing[c, t].get("parked") == "等待补齐 Slack 原稿"]
+        if parked:
+            db.seed_topics(c, {"schedule-dates-v1": parked})
         for t, rev in db.social_changes(c, limit=-1, mode=mode, since=since, include=roots):
             try:
                 raw = db.thread(c, t) if TS_RE.fullmatch(t) else []

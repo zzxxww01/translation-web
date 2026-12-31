@@ -587,7 +587,7 @@ def stripped_first_line(text: str, limit: int = 120) -> str:
 def segments_to_plain(segments: List[Dict[str, str]]) -> str:
     parts = []
     for seg in segments:
-        if seg["type"] == "link" and seg["text"] != seg["url"]:
+        if seg["type"] == "link" and seg["url"] not in (seg["text"], "mailto:" + seg["text"]):
             parts.append(f"{seg['text']} ({seg['url']})")
         else:
             parts.append(seg.get("text", ""))
