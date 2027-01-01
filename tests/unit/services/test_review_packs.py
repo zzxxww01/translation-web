@@ -43,6 +43,69 @@ def test_current_export_and_caption_pairing(export):
     assert response.media_type == "application/zip" and response.headers["cache-control"] == "no-store"
 
 
+def picture_set(export, counts, names=("01.png", "02.jpg", "03.png"), last=None):
+    data = io.BytesIO()
+    pictures = [b"\x89PNG\r\n\x1a\nA", b"\xff\xd8\xffB", last or b"\x89PNG\r\n\x1a\nC"]
+    with ZipFile(data, "w") as z:
+        for name, blob in zip(names, pictures):
+            z.writestr(name, blob)
+    sha = hashlib.sha256(data.getvalue()).hexdigest()
+    path = export.path.with_name(sha + ".zip")
+    path.write_bytes(data.getvalue())
+    export.raw["deliveryPack"].update(sha=sha, kind="pictures", count=3, pictureCounts=counts)
+    export.state["delivery"] = delivery.info(export.raw, [], detail=True)
+    return sha, path, pictures
+
+
+def test_pictures_follow_their_captions_and_verify_the_exact_archive(export, monkeypatch):
+    sha, path, pictures = picture_set(export, [1, 2])
+    assert export.state["delivery"]["pack"]["sets"] == [["1"], ["2", "3"]]
+    for index, blob in enumerate(pictures, 1):
+        response = review.download_picture("id", index, "2", sha)
+        assert response.body == blob
+        assert response.media_type == ("image/jpeg" if index == 2 else "image/png")
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert "no-store" in response.headers["cache-control"]
+    for pos, version, stamp in [(0, "2", sha), (4, "2", sha), (1, "3", sha), (1, "2", "b" * 64)]:
+        with pytest.raises(HTTPException) as exc:
+            review.download_picture("id", pos, version, stamp)
+        assert exc.value.status_code == 409
+    values = iter([export.state, dict(export.state, blocked=True)])
+    with monkeypatch.context() as m:
+        m.setattr(review, "_item", lambda key: next(values))
+        with pytest.raises(HTTPException):
+            review.download_picture("id", 1, "2", sha)
+    path.write_bytes(path.read_bytes()[:-1] + b"!")
+    with pytest.raises(HTTPException):
+        review.download_picture("id", 2, "2", sha)
+
+
+@pytest.mark.parametrize("counts", [None, [], [2], [3, 0], [-1, 4], [True, 2], "3", [1, 2.0]])
+def test_legacy_and_invalid_pictures_allow_only_whole_pack(export, counts):
+    sha, _, _ = picture_set(export, counts)
+    assert "sets" not in export.state["delivery"]["pack"]
+    assert review.download_pack("id", "2", sha).status_code == 200
+    with pytest.raises(HTTPException):
+        review.download_picture("id", 1, "2", sha)
+
+
+@pytest.mark.parametrize("names,last", [
+    (("01.png", "02.jpg", "../03.png"), None),
+    (("01.png", "02.jpg", "03.png"), b"<svg></svg>"),
+    (("01.png", "02.jpg"), None),
+])
+def test_no_picture_from_wrong_member_type_or_count(export, names, last):
+    sha, _, _ = picture_set(export, [3], names, last)
+    with pytest.raises(HTTPException) as e:
+        review.download_picture("id", 3, "2", sha)
+    assert e.value.status_code == 409
+
+
+def test_video_set_cannot_be_used_as_an_image_source(export):
+    with pytest.raises(HTTPException):
+        review.download_picture("id", 1, "2", export.sha)
+
+
 def test_pack_hidden_after_replacement_or_promoting_to_live_queue(export):
     raw = export.raw
     assert not delivery.info(dict(raw, source="changed"), []).get("pack")

@@ -104,7 +104,8 @@ export function buildRows(board: ReviewBoard, destinations: Record<string, Platf
       steps.body = meta?.bodyStamp || post.version;
     }
     const missing = media && !meta?.pack && (!output ? !post.historyOnly : output.state !== 'ready');
-    const packed = meta?.pack?.kind === 'pictures' ? meta.pack.count + ' 张配图'
+    const packed = meta?.pack?.kind === 'pictures' ?
+      (meta.pack.sets && meta.pack.sets.length > 1 ? meta.pack.sets.length + ' 条配文 · ' : '') + meta.pack.count + ' 张配图'
       : meta?.pack ? (meta.pack.sets?.length || 1) + ' 条配文 · ' +
         (meta.pack.readyClips ? meta.pack.readyClips + ' 个成片' : meta.pack.count + ' 份字幕') : '';
     const paused = ['working', 'paused'].includes(group);

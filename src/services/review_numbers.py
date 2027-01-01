@@ -21,7 +21,7 @@ PRODUCT = re.compile(
 # Amounts keep their currency. Power, energy, capacity, percentages and points
 # remain distinct. Only unambiguous counts and unit names are mapped.
 _UNITS = {
-    "USD": ("$", "US$", "USD", "美元"), "CNY": ("人民币", "CNY", "RMB"),
+    "USD": ("$", "US$", "USD", "美元"), "CNY": ("元人民币", "人民币", "CNY", "RMB"),
     "EUR": ("欧元", "€", "EUR"), "GBP": ("£", "英镑", "GBP"),
     "%": ("percent", "%", "％"), "pp": ("percentage points", "percentage point", "个百分点", "百分点"),
     "kW": ("千瓦", "kW"), "MW": ("兆瓦", "MW"), "GW": ("吉瓦", "GW"),
@@ -44,19 +44,23 @@ _AMOUNT = re.compile(
 
 
 _ENDPOINT = r"\d+(?:,\d{3})*(?:\.\d+)?"
+_BILLIONS = re.compile(
+    rf"(?<![a-zA-Z0-9_])(?P<price>(?:US\$|\$|USD|CNY|RMB|EUR|GBP|€|£)[ \t]*[+−-]?{_ENDPOINT})"
+    r"[ \t]*(?i:bn)(?![a-zA-Z0-9_])"
+)
 _SEPARATOR = r"[ \t]*[-–—~～至到][ \t]*"
 _RANGE = re.compile(
     r"(?<![a-zA-Z0-9_.$€£+\-−])(?:"
     rf"(?P<money>US\$|\$|USD|CNY|RMB|EUR|GBP|€|£)[ \t]*(?P<lo>{_ENDPOINT})"
     rf"{_SEPARATOR}(?:(?P=money)[ \t]*)?(?P<hi>{_ENDPOINT})"
-    rf"|(?P<a>{_ENDPOINT})(?:[ \t]*(?P<first>[%％]|美元|人民币|欧元|英镑))?"
+    rf"|(?P<a>\+?{_ENDPOINT})(?:[ \t]*(?P<first>[%％]|美元|人民币|欧元|英镑))?"
     rf"{_SEPARATOR}(?P<b>{_ENDPOINT})[ \t]*(?P<unit>[%％]|美元|人民币|欧元|英镑)"
     r")(?![a-zA-Z0-9_%％]|[.,]\d|[ \t]*[万亿千百])"
 )
 
 
 def expand_ranges(text: str) -> str:
-    """Compare both endpoints of unsigned price/rate ranges. Never modify the copy."""
+    """Normalize explicit currency scales and nonnegative ranges for comparison only."""
     def expand(m):
         if prefix := m["money"]:
             return f"{prefix}{m['lo']} ~ {prefix}{m['hi']}"
@@ -65,7 +69,7 @@ def expand_ranges(text: str) -> str:
             return m[0]
         return f"{m['a']}{unit} ~ {m['b']}{unit}"
 
-    return _RANGE.sub(expand, text)
+    return _BILLIONS.sub(r"\g<price> billion", _RANGE.sub(expand, text))
 
 
 def reciprocal(source: str, body: str) -> str:

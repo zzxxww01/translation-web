@@ -1,5 +1,15 @@
 import { expect, it } from 'vitest';
-import { captionParts, markdownForDesk } from './deliveryFiles';
+import { captionParts, markdownForDesk, pictureUrl } from './deliveryFiles';
+import type { ReviewItem } from './api';
+
+it('only opens a picture from the current reviewed set', () => {
+  const pack = { kind: 'pictures', count: 3, sha: 'bb', sets: [['1'], ['2', '3']] };
+  const item = { id: 'test/id', version: 'a/b', delivery: { pack } } as ReviewItem;
+  expect(pictureUrl(item, '2')).toBe('/api/review/test%2Fid/pack/pictures/2?version=a%2Fb&sha=bb');
+  for (const id of ['0', '4', '02', '-1', '1/2']) expect(() => pictureUrl(item, id)).toThrow(/配图/);
+  pack.kind = 'subtitle';
+  expect(() => pictureUrl(item, '2')).toThrow(/配图/);
+});
 
 it('separates captions only with a complete, ordered set of matching files', () => {
   const body = '【1/2】第一条\n这是短文。\n\n1/8\n\n【2/2】第二条\n第二段\n\nhttps://example.org';

@@ -184,6 +184,7 @@
   border-radius: 8px; border: 1px solid var(--line); background: #f4f6f4; cursor: zoom-in; overflow: hidden;
 }
 .dl-gallery button:only-child { flex-basis: 238px; aspect-ratio: 1.6; }
+.dl-clips .dl-gallery button:not(:only-child) { flex-basis: min(183px, calc(50% - 5px)); }
 .dl-gallery button:hover { border-color: var(--green); }
 .dl-gallery img { width: 100%; height: 100%; object-fit: contain; }
 .dl-gallery span {
@@ -195,10 +196,20 @@
   max-width: 96vw; max-height: 96dvh; background: white;
 }
 .dl-zoom::backdrop { background: #18241f9e; }
-.dl-zoom > div { display: flex; align-items: center; gap: 10px; min-width: 246px; }
-.dl-zoom a { margin-left: auto; }
+.dl-zoom > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 246px; }
+.dl-zoom a, .dl-zoom .dl-original { margin-left: auto; }
+.dl-zoom .dl-duplicate { margin-left: auto; color: var(--green); font-weight: 600; white-space: nowrap; }
+.dl-zoom .dl-duplicate + :is(a, .dl-original) { margin-left: 0; }
+.dl-zoom .dl-original { display: inline-flex; align-items: center; gap: 5px; color: var(--green); white-space: nowrap; }
+.dl-zoom .dl-original:hover { text-decoration: underline; text-underline-offset: 3px; }
 .dl-zoom button { padding: 10px; }
 .dl-zoom > img { display: block; max-width: 90vw; max-height: 83dvh; object-fit: contain; }
+@media (max-width: 520px) {
+  .dl-zoom { padding: 5px 9px 10px; }
+  .dl-zoom > div { gap: 2px; font-size: 13px; }
+  .dl-zoom button { padding: 10px 6px; }
+  .dl-zoom > img { max-width: 88vw; max-height: 77dvh; }
+}
 .dl-cut { display: flex; align-items: center; margin: 16px 0; gap: 22px; }
 .dl-cut video { flex: none; width: min(46%,300px); max-height: 302px; background: #15221e; border-radius: 9px; }
 .dl-cut h3 { margin-bottom: 8px; }
