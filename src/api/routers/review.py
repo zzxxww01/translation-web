@@ -8,6 +8,7 @@ from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from src.services import repost_queue, review_editor, review_proof, review_source, review_translation, slack_backfill
@@ -348,6 +349,47 @@ def download_images(key: str, version: str):
     return Response(data, media_type="application/zip", headers={
         "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="images.zip"',
     })
+
+
+def _current_pack(key, version, sha, fid=None):
+    row = _item(key)
+    pack = (row.get("delivery") or {}).get("pack") or {}
+    asset = (pack.get("cuts") or {}).get(fid) if fid is not None else pack
+    if (row["version"] != version or row.get("blocked") or not row.get("historyOnly")
+            or row.get("state") not in ("ready", "done") or not asset or asset.get("sha") != sha):
+        raise HTTPException(409, "原稿或素材已更新，请重新审核")
+    return asset
+
+
+@router.get("/{key}/pack")
+def download_pack(key: str, version: str, sha: str):
+    desk, _ = _current()
+    _current_pack(key, version, sha)
+    try:
+        data = review_delivery.pack_bytes(desk, sha)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(409, "文件已变动，请刷新后重试") from exc
+    _current_pack(key, version, sha)
+    if _current()[0].path != desk.path:
+        raise HTTPException(409, "工作台账号已切换，请刷新后重试")
+    return Response(data, media_type="application/zip", headers={
+        "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="materials.zip"',
+    })
+
+
+@router.get("/{key}/clips/{fid}")
+def download_clip(key: str, fid: str, version: str, sha: str, download: bool = False):
+    desk, _ = _current()
+    clip = _current_pack(key, version, sha, fid)
+    try:
+        path = review_delivery.clip_path(desk, sha, clip.get("size"))
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(409, "成片已变动，请刷新后重试") from exc
+    if _current()[0].path != desk.path or _current_pack(key, version, sha, fid) != clip:
+        raise HTTPException(409, "工作台或成片已更新，请刷新后重试")
+    return FileResponse(path, media_type="video/mp4", filename=Path(clip["name"]).name,
+                        content_disposition_type="attachment" if download else "inline",
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/{key}")

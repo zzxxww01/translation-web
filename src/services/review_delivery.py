@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from collections import Counter, defaultdict
 from datetime import datetime
+from functools import lru_cache
 
 from src.core.file_utils import read_json, write_json_atomic
 from src.services import proof_state, social_intake
@@ -281,10 +283,88 @@ def sync(desk, allowed, only=None):
                 desk._save(r, **fields)
 
 
-def info(row, shots):
+def pack_stamp(row):
+    """A reviewed subtitle file can survive a caption edit, but not a source replacement."""
+    s = row["social"]
+    return digest([row["source"], s.get("material"), s.get("mediaStamp"), s.get("asset"),
+                   s.get("imageIds"), s.get("videoIds")])
+
+
+def _pack(row, *, detail=False):
+    data = row.get("deliveryPack")
+    social = row["social"]
+    if (not data or not social.get("historyOnly") or social.get("missingFiles") or row.get("blocked")
+            or data.get("source") != pack_stamp(row) or not re.fullmatch(r"[a-f0-9]{64}", data.get("sha", ""))
+            or data.get("kind") not in ("subtitle", "pictures")
+            or not isinstance(data.get("count"), int) or not 1 <= data["count"] <= 100):
+        return None
+    result = {k: data[k] for k in ("sha", "kind", "count")}
+    sets = data.get("sets")
+    if sets and all(isinstance(group, list) and group for group in sets):
+        clips = [fid for group in sets for fid in group]
+        if (len(clips) == data["count"] and len(set(clips)) == len(clips)
+                and set(clips) == set(social.get("videoIds") or [social.get("asset")])):
+            result["sets"] = sets
+            cuts = data.get("cuts") or {}
+            if detail and cuts:
+                result["cuts"] = {fid: cuts[fid] for fid in clips if fid in cuts and FILE_ID_RE.fullmatch(fid)}
+            if clips and all(fid in cuts for fid in clips):
+                result["readyClips"] = len(clips)
+    return result
+
+
+def _pack_file(desk, sha, suffix):
+    if not re.fullmatch(r"[a-f0-9]{64}", sha):
+        raise ValueError("invalid package")
+    root = desk.path.resolve(strict=True)
+    path = root / "delivery" / "packs" / (sha + suffix)
+    if path.resolve(strict=True) != path or not path.is_file():
+        raise ValueError("invalid path")
+    return path
+
+
+@lru_cache(maxsize=64)
+def _verified_mp4(path, inode, mtime, ctime, size):
+    """A seek can issue dozens of range requests. Verify each immutable file once."""
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        if stream.read(8)[4:] != b"ftyp":
+            raise ValueError("invalid video")
+        stream.seek(0)
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def clip_path(desk, sha, size):
+    path = _pack_file(desk, sha, ".mp4")
+    st = path.stat()
+    if not 0 < st.st_size <= 300 * 1024 ** 2 or st.st_size != size:
+        raise ValueError("invalid video size")
+    if _verified_mp4(path, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size) != sha:
+        raise ValueError("inconsistent video")
+    return path
+
+
+def pack_bytes(desk, sha):
+    path = _pack_file(desk, sha, ".zip")
+    limit = 40 * 1024 * 1024
+    if path.stat().st_size > limit:
+        raise ValueError("too large")
+    with path.open("rb") as f:
+        data = f.read(limit + 1)
+    if len(data) > limit or not data.startswith(b"PK\x03\x04") or hashlib.sha256(data).hexdigest() != sha:
+        raise ValueError("inconsistent package")
+    return data
+
+
+def info(row, shots, *, detail=False):
     source = row["source"]
     post = row.get("postEdition") or {}
+    pack = _pack(row, detail=detail)
     return dict(screens=shots, imageCount=len(row["social"].get("imageIds", [])),
+                **({"collection": "social"} if row["social"].get("historyOnly") and row["social"].get("mediaPicks") else {}),
+                **({"pack": pack} if pack else {}),
                 titleStamp=digest(row["title"]), bodyStamp=digest(row["body"]),
                 mediaStamp=row["social"].get("mediaStamp", ""),
                 origin=row.get("deliveryOrigin") or ("帖子页保存稿" if post.get("id") else

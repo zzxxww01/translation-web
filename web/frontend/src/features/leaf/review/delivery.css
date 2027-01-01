@@ -146,6 +146,19 @@
 .dl-more[open] summary { margin-bottom: 12px; }
 .dl-more p,.dl-timeline p { white-space: pre-wrap; margin: 7px 0; line-height: 1.78; }
 .dl-more video,.dl-more audio { max-width: 100%; max-height: 400px; }
+.dl-clip { margin: 10px 0; border-radius: 8px; background: #f5f7f5; }
+.dl-clip > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; }
+.dl-clip button, .dl-links button { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--green); min-height: 34px; }
+.dl-clip button:hover, .dl-links button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.dl-clip video { display: block; width: 100%; background: #111; max-height: min(58dvh, 530px); border-radius: 0 0 8px 8px; }
+.dl-clips section { padding: 14px 0 21px; border-top: 1px solid var(--line); }
+.dl-clips header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.dl-clips header button.dl-btn { font-size: 13px; min-height: 35px; padding: 7px 12px; }
+.dl-clips h3 { display: flex; align-items: baseline; gap: 9px; font-size: 17px; }
+.dl-clips h3 b { color: var(--green); font-size: 13px; font-variant-numeric: tabular-nums; }
+.dl-clips .dl-text { margin: 10px 0; }
+.dl-clips .dl-text p + p { margin-top: .68em; }
+.dl-clips .dl-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
 .dl-links,.dl-related { margin: 14px 0; }
 .dl-links a,.dl-related button { text-align: left; word-break: break-word; }
 .dl-links b { color: var(--green); }

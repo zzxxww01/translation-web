@@ -401,7 +401,7 @@ def _admit(desk, allowed, c, t, info, folder, doc):
                 fields["previousCopy"] = {k: old[k] for k in ("copied_at", "body", "title", "source")}
                 fields.update(state="ready", copied_at=None, reason=why)
             if visual:
-                fields.update(progress="配图已更新", reason="已同步 Slack 最新配图")
+                fields.update(progress="素材已更新", reason="已同步 Slack 最新素材")
             if old.get("parked"):
                 fields.update(reason=why, progress="已恢复")
             desk._save(old, **fields)

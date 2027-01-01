@@ -18,6 +18,22 @@ const board = (items: ReviewSummary[]): ReviewBoard => ({
 });
 const stamp = (stamp: string) => ({ at: 77, stamp });
 
+it('keeps prepared archive files out of active media queues and distinguishes caption-only archives', () => {
+  const data = board([post('new', { taskType: '视频配文' }), post('old', { historyOnly: true, taskType: '视频配文' }),
+    post('caption', { historyOnly: true, taskType: '视频配文' })]);
+  data.workspace!.posts.old = meta({ collection: 'social', imageCount: 0,
+    pack: { kind: 'subtitle', count: 3, sha: 'x', sets: [['A'], ['B', 'C']] } });
+  data.workspace!.posts.caption = meta({ imageCount: 0 });
+  const rows = buildRows(data);
+  expect(rows.find(x => x.id === 'new')?.action).toEqual('等待字幕成片');
+  expect(rows.find(x => x.id === 'old')?.action).toEqual('2 条配文 · 3 份字幕');
+  expect(rows.find(x => x.id === 'old')?.steps.media).toBe('x');
+  expect(rows.find(x => x.id === 'caption')?.action).toEqual('取视频配文');
+  expect(rows.find(x => x.id === 'caption')?.steps.media).toBeUndefined();
+  expect(filterRows(rows, { category: 'history', collection: 'social' }).map(r => r.id)).toEqual(['old']);
+  expect(filterRows(rows, {}).map(r => r.id)).toEqual(['new']);
+});
+
 it('uses the full date for older work without inventing a time of day', () => {
   expect(archiveDate(Date.parse('2025-12-30T16:00:00Z') / 1000)).toBe('2025/12/31');
   expect(archiveDate(0)).toBe('');

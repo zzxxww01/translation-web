@@ -11,6 +11,7 @@ export const outputPanel = (id: string, version: string, output: Output) =>
 export type Filter = Group | 'all' | 'mine' | 'history';
 type View = {
   category: Filter;
+  collection?: 'social';
   edition?: ArchiveKind;
   kind: WorkFilter;
   direct: boolean;
@@ -32,6 +33,8 @@ export function useAgendaView() {
   const params = new URLSearchParams(search);
   const view: View = {
     category: categories.find(k => k === params.get('list')) ?? 'mine',
+    collection: params.get('list') === 'history' && params.get('collection') === 'social' &&
+      [null, 'post', 'media'].includes(params.get('work')) ? 'social' : undefined,
     kind: kinds.find(k => k === params.get('work')) ?? 'any',
     edition: params.get('list') === 'history' && params.get('work') === 'article'
       ? editions.find(k => k === params.get('edition')) : undefined,
@@ -44,11 +47,13 @@ export function useAgendaView() {
   };
 
   function filterBy(patch: Partial<View>, replace = false) {
-    const { category, kind, direct, edition, ...filters } = { ...view, collapsed: [], ...patch };
+    const { category, kind, direct, edition, collection, ...filters } = { ...view, collapsed: [], ...patch };
     const next = new URLSearchParams();
     if (category !== 'mine') next.set('list', category);
     if (kind !== 'any') next.set('work', kind);
     if (category === 'history' && kind === 'article' && edition) next.set('edition', edition);
+    if (category === 'history' && collection === 'social' && ['any', 'post', 'media'].includes(kind))
+      next.set('collection', collection);
     if (direct) next.set('direct', '1');
     void navigate({ pathname, search: next.toString() }, {
       replace, state: { filters, ...('collapsed' in patch ? { scrollKey: state?.scrollKey || key } : {}) },

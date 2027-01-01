@@ -146,7 +146,7 @@ class Desk:
 
     def _typed_summary(self, row):
         summary = _summary(row)
-        if row.get("social",{}).get("asset"):
+        if row.get("social", {}).get("asset") or row.get("social", {}).get("videoIds"):
             return dict(summary, taskType="视频配文")
         stamp = (row.get("fingerprint"), row["kind"])
         with self.lock:
@@ -433,7 +433,7 @@ class Desk:
         from src.services.review_materials import materials
 
         return self._typed_summary(r) | {k: r[k] for k in DETAIL} | {
-            **({"delivery": review_delivery.info(r, review_delivery.screens(self, r)),
+            **({"delivery": review_delivery.info(r, review_delivery.screens(self, r), detail=True),
                 "previousEdition": r.get("previousEdition")} if (r.get("social") or {}).get("completeOnly") else {}),
             "materials": materials(r, msgs),
             "beforeProof": {k: old[k] for k in ("body", "title")} if old else None,

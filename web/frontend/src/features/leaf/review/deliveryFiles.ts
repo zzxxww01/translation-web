@@ -1,5 +1,5 @@
 import { apiClient, ApiErrorWrapper } from '@/shared/api/client';
-import { loadItem, type Followup, type Output, type ReviewItem } from './api';
+import { canCopyDraft, loadItem, writeValidated, type Followup, type Output, type ReviewItem } from './api';
 
 export const fileUrl = (id: string, version?: string) => '/api/slack-inbox/files/' + encodeURIComponent(id) +
   (version ? '?v=' + encodeURIComponent(version) : '');
@@ -67,6 +67,63 @@ export async function takeImages(item: ReviewItem) {
     if (!res.ok || !res.headers.get('content-type')?.startsWith('application/zip')) throw new Error('配图未能打包，可打开预览逐张下载');
     save(await res.blob(), basename(item.title) + '-配图.zip');
   }
+}
+
+export function captionParts(body: string, sets?: string[][]) {
+  if (!sets || sets.length < 2 || sets.some(files => !files.length)) return [];
+  const markers = [...body.matchAll(/^【(\d+)\/(\d+)】([^\r\n]+)\r?\n/gm)];
+  if (markers.length !== sets.length || markers[0].index !== 0 ||
+      markers.some((m, i) => Number(m[1]) !== i + 1 || Number(m[2]) !== sets.length)) return [];
+  const parts = markers.map((m, i) => ({
+    title: m[3].trim(), body: body.slice(m.index! + m[0].length, markers[i + 1]?.index).trim(), files: sets[i],
+  }));
+  return parts.every(x => x.title && x.body) ? parts : [];
+}
+
+export function copyCaption(item: ReviewItem, index: number, field: 'title' | 'body') {
+  const pack = item.delivery?.pack;
+  const text = captionParts(item.body, pack?.sets)[index]?.[field];
+  if (!text || !pack || !canCopyDraft(item)) throw new ApiErrorWrapper('请重新审核当前配文', 409);
+  return writeValidated(text, loadItem(item.id).then(latest => {
+    const source = latest.delivery?.pack;
+    if (latest.version !== item.version || !canCopyDraft(latest) || source?.sha !== pack.sha ||
+        latest.body !== item.body || JSON.stringify(source.sets) !== JSON.stringify(pack.sets))
+      throw new ApiErrorWrapper('配文或原片已变动，请重新审核', 409);
+  }));
+}
+
+export function clipUrl(item: ReviewItem, fid: string) {
+  const clip = item.delivery?.pack?.cuts?.[fid];
+  if (!clip) throw new ApiErrorWrapper('成片已更新，请重新审核', 409);
+  return '/api/review/' + encodeURIComponent(item.id) + '/clips/' + encodeURIComponent(fid) + '?' +
+    new URLSearchParams({ version: item.version, sha: clip.sha });
+}
+
+export async function takeVideo(item: ReviewItem, fid: string) {
+  const clip = item.delivery?.pack?.cuts?.[fid];
+  if (!clip || !canCopyDraft(item)) throw new ApiErrorWrapper('请重新核对成片', 409);
+  const res = await fetch(clipUrl(item, fid) + '&download=true', { cache: 'no-store' });
+  if (res.status === 409) throw new ApiErrorWrapper('成片已更新，请重新审核', 409);
+  if (!res.ok || !res.headers.get('content-type')?.startsWith('video/mp4')) throw new Error('成片暂时无法读取');
+  const blob = await res.blob();
+  if (blob.size !== clip.size || await blob.slice(4, 8).text() !== 'ftyp') throw new Error('成片文件不完整，请重试');
+  const current = await loadItem(item.id);
+  if (!canCopyDraft(current) || current.version !== item.version || current.delivery?.pack?.cuts?.[fid]?.sha !== clip.sha)
+    throw new ApiErrorWrapper('成片已更新，请重新审核', 409);
+  save(blob, clip.name);
+}
+
+export async function takePack(item: ReviewItem) {
+  const pack = item.delivery?.pack;
+  if (!pack || !canCopyDraft(item)) throw new ApiErrorWrapper('请重新核对素材', 409);
+  const params = new URLSearchParams({ version: item.version, sha: pack.sha });
+  const res = await fetch('/api/review/' + encodeURIComponent(item.id) + '/pack?' + params, { cache: 'no-store' });
+  if (res.status === 409) throw new ApiErrorWrapper('素材已变动，请刷新后重新审核', 409);
+  if (!res.ok || !res.headers.get('content-type')?.startsWith('application/zip')) throw new Error('素材暂时无法读取');
+  const blob = await res.blob();
+  if (!blob.size) throw new Error('素材包为空');
+  const name = pack.kind === 'subtitle' ? (item.delivery?.imageCount ? '字幕与配图' : '字幕') : '配图';
+  save(blob, basename(item.title) + '-' + name + '.zip');
 }
 
 export function cutFile(output?: Output) {

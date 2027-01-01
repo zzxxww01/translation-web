@@ -52,7 +52,16 @@ _GRAPHIC = re.compile(
 )
 _INDEX = re.compile(r"(?:image|chart|graphic|fig(?:ure)?|pic(?:ture)?|图)\s*#?\s*(\d+)|第\s*(\d+)\s*张", re.I)
 _EXCLUDE = re.compile(
-    r"\b(?:screenshot|screen shot|posted on|live on|for reference|example only)\b|截图|仅供参考", re.I
+    r"\b(?:screenshot|screen shot|posted on|live on|for reference|example only|for posterity)\b|截图|仅供参考", re.I
+)
+_VIDEO_REPLACEMENT = re.compile(
+    r"^(?:(?:please |pls )?use (?:this|the new|this new) (?:vid(?:eo)?|clip|cut|version|one)\b"
+    r"|(?:updated?|corrected|final|new|replacement|fixed) (?:vid(?:eo)?|clip|cut)\b"
+    r"|(?:请)?(?:改用|替换成|用这)(?:这|个|一|版|段)*(?:视频|片子|版))", re.I,
+)
+_POST_GRAPHIC = re.compile(
+    r"(?:(?:additional |more |extra )?(?:images?|pictures?|charts?|graphics?|figures?|pics?|配图|补图|图)"
+    r"(?: for (?:the |this )?(?:post|thread|tweet|article|carousel))?|这张图配正文|这(?:张|些)是配图)[.! :：]*", re.I,
 )
 
 
@@ -181,33 +190,55 @@ def redistributed(snippets):
     return {f["id"] for f in group[1:]}
 
 
-def attachments(raw, snippets, owner):
+def attachments(raw, snippets, owner, *, picks=None):
     """Select source files and explicit replacements. Keep visual identity separate from translation."""
     parts = {m["ts"] for m in snippets}
     authors = {m.get("user") for m in [raw[0], *snippets]} - {owner, None}
-    images, videos = [], []
-    superseded = redistributed(snippets)
+    # Carry over the reviewed messages, never a detached list of file URLs.
+    # Re-read their current files. An edit, removal or newer correction still wins.
+    chosen = set((picks or {}).get("messages", ()))
+    through = float((picks or {}).get("through", 0))
+    images, videos, documents = [], [], {}
+    superseded = redistributed(snippets) | set((picks or {}).get("exclude", ()))
+    replacement = None
     for m in raw:
+        previous, replacement = replacement, None
         text = (m.get("text") or "").strip()
+        selected = m["ts"] in chosen
+        if through and float(m["ts"]) <= through and not selected:
+            continue
         # A curated source can be a Slack app relay. Do not extend that trust
         # to the app's other replies (or the reviewer's own screenshots).
-        if m.get("user") not in authors or (m.get("bot_id") and m["ts"] not in parts):
+        if not m.get("user") or m["user"] == owner:
+            continue
+        if not selected and (m["user"] not in authors or (m.get("bot_id") and m["ts"] not in parts)):
             continue
         packs = gate.files(m)
         if not packs:
+            if not selected and _VIDEO_REPLACEMENT.match(text) and not _EXCLUDE.search(text):
+                replacement = m
             continue
-        primary = m["ts"] in parts or m is raw[0]
-        if not primary and _EXCLUDE.search(text):
+        primary = selected or m["ts"] in parts or m is raw[0]
+        if not selected and m is not raw[0] and _EXCLUDE.search(text) and (not primary or len(text) < 80):
             continue
-        new = []
+        new, clips = [], []
         for f in packs:
             if f["id"] in superseded:
                 continue
             mime = f.get("mimetype") or ""
             if mime.startswith("video/"):
-                videos.append(f["id"])
+                if not missing(f):
+                    clips.append(f)
+            elif selected and (mime == "application/msword" or mime.endswith(".wordprocessingml.document")):
+                documents[f["id"]] = f
             elif not mime or mime.startswith("image/") or missing(f):
                 new.append(f)
+        if clips:
+            follows = (previous and not text and previous["user"] == m["user"]
+                       and 0 <= float(m["ts"]) - float(previous["ts"]) <= 600)
+            if not selected and (_VIDEO_REPLACEMENT.match(text) or follows):
+                videos.clear()
+            videos.extend(clips)
         if not new:
             continue
         if not primary and _GRAPHIC.search(text):
@@ -222,24 +253,19 @@ def attachments(raw, snippets, owner):
                 images[next(i for i, f in enumerate(images) if missing(f))] = new[0]
             else:
                 images = new
-        elif (
-            primary
-            or not text
-            or re.fullmatch(
-                r"(?i)(?:additional |more |extra )?(?:images?|charts?|graphics?|figures?|配图|补图|图)[. :]*",
-                text,
-            )
-        ):
+        elif primary or not text or _POST_GRAPHIC.fullmatch(text):
             images.extend(new)
-    selected = {f["id"]: f for f in images}
-    stamp = gate.digest(
-        [(k, f.get("updated"), f.get("size"), f.get("mimetype"), missing(f)) for k, f in selected.items()]
-    )
-    return list(selected), stamp, sum(map(missing, selected.values())), list(dict.fromkeys(videos))
+    photos = {f["id"]: f for f in images}
+    cuts = {f["id"]: f for f in videos}
+    stamp = gate.digest([
+        (k, f.get("updated"), f.get("size"), f.get("mimetype"), missing(f))
+        for k, f in (photos | cuts | documents).items()
+    ])
+    return list(photos), stamp, sum(map(missing, photos.values())), list(cuts)
 
 
 def missing(f):
-    return f.get("file_access") in ("check_file_info", "file_not_found") or f.get("mode") == "tombstone"
+    return f.get("file_access") in ("check_file_info", "file_not_found", "deleted") or f.get("mode") == "tombstone"
 
 
 def linked_parts(raw, source, owner):

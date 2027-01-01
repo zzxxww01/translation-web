@@ -98,9 +98,12 @@ const menu = (page: Page, kind: string) => page.locator('.wk-menu [data-kind="' 
 
 test('the original question opens at the exact DM or thread message without read or AI side effects', async ({ page }) => {
   const writes = await preview(page);
-  for (const kind of ['dm', 'channel']) {
+  for (const [kind, taskId] of [['dm', 'dm'], ['channel', 'thread']]) {
     await menu(page, kind).click();
-    await page.locator('.wk-draft').click();
+    // The old list still contains both replies until the route commits.
+    await expect(menu(page, kind)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.wk-draft')).toHaveCount(1);
+    await page.locator(`[data-follow="${taskId}"] .wk-draft`).click();
     await expect(page.locator('.wk-evidence')).toContainText(message.text);
     await page.locator('.wk-reply textarea').fill('Adjusted answer for ' + kind);
     await page.locator('.wk-actions a').click();

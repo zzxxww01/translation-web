@@ -248,7 +248,8 @@ def assemble(raw, owner, prior, *, since, referral=False):
     if changes is None:
         return dict(state="gap")
     fragments = {m["ts"]: fragment(m, card) for m in snippets}
-    images, media_stamp, missing, videos = delta.attachments(raw, snippets, owner)
+    picks = old.get("mediaPicks")
+    images, media_stamp, missing, videos = delta.attachments(raw, snippets, owner, picks=picks)
     # Deleted Slack media must not erase an existing, complete text translation.
     if (
         missing
@@ -303,9 +304,13 @@ def assemble(raw, owner, prior, *, since, referral=False):
         result["curatedThrough"] = old.get("curatedThrough") or max(float(m["ts"]) for m in raw)
         if bound:
             result["boundToReplies"] = True
+    if picks:
+        result["mediaPicks"] = picks
+        if len(videos) > 1:
+            result["videoIds"] = videos
     if len(videos) == 1:
         result["asset"] = videos[0]
-    elif saved and old.get("asset"):
+    elif saved and old.get("asset") in videos:
         result["asset"] = old["asset"]
     if saved and old.get("origin"):
         result["origin"] = old["origin"]

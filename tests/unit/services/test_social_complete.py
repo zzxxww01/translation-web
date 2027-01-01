@@ -874,3 +874,101 @@ def test_explicit_choice_on_auto_post_only_updates_its_title(env):
     post_version(env, POST, title="另外生成的", body="自动补写", kind="translation", raw={"auto": True}, updated=BASE+80)
     new = env.desk.detail(r["id"], env.allowed)
     assert new["title"] == current["title"] and new["body"] == current["body"]
+
+
+def test_selected_media_remains_in_order_then_uses_a_later_replacement():
+    from src.services import social_changes
+
+    def img(i):
+        return dict(id=f"F1234567{i}", mimetype="image/png")
+
+    a = msg(0, POST, files=[img(0)])
+    files = msg(1, "Use these three for the carousel", user="OTHER", files=[img(1), img(2), img(3)])
+    initial = [a, files, msg(2, "", user=ME, files=[img(4)]), msg(3, "FYI", files=[img(5)])]
+    picks = {"through": ts(3), "messages": [ts(1), ts(2)]}
+    images, stamp, missing, videos = social_changes.attachments(initial, [a], ME, picks=picks)
+    assert images == [img(i)["id"] for i in (1, 2, 3)] and not missing and not videos
+    more = [*initial, msg(4, "Replace chart 2", files=[img(6)]), msg(5, "use this", user=ME, files=[img(7)])]
+    ids, stamp2, _, _ = social_changes.attachments(more, [a], ME, picks=picks)
+    assert ids == [img(i)["id"] for i in (1, 6, 3)] and stamp != stamp2
+    newer = [a, dict(files, files=[img(8)]), *initial[2:]]
+    assert social_changes.attachments(newer, [a], ME, picks=picks)[0] == [img(8)["id"]]
+    assert not social_changes.attachments([a, *initial[2:]], [a], ME, picks=picks)[0]
+
+
+def test_video_replacement_and_revision_update_the_material_stamp_without_changing_text():
+    from src.services.social_complete import assemble
+
+    old = dict(id="F12345678", mimetype="video/mp4", size=1234)
+    corrected = dict(old, id="F12345679")
+    raw = [msg(0, POST, files=[old]), msg(1, "Use this video instead", files=[corrected])]
+    a = assemble(raw, ME, {}, since=BASE)
+    assert a["asset"] == corrected["id"]
+    b = assemble([raw[0], dict(raw[1], files=[dict(corrected, updated=4)])], ME, {}, since=BASE)
+    assert b["material"] == a["material"] and b["mediaStamp"] != a["mediaStamp"]
+    assert b["signature"] != a["signature"]
+    separate = [raw[0], msg(1, "and a second clip", files=[corrected])]
+    assert not assemble(separate, ME, {}, since=BASE).get("asset")
+    saved = dict(body="已有中文稿", source=POST, social=dict(a, mediaPicks={"through": ts(1), "messages": [ts(1)]},
+                 historyOnly=True, savedSource=True))
+    assert assemble(raw, ME, saved, since=BASE)["asset"] == corrected["id"]
+    vanished = assemble([raw[0]], ME, saved, since=BASE)
+    assert not vanished.get("asset")
+
+
+def test_author_captioned_graphic_is_distinct_from_reference_and_receipt():
+    from src.services.social_changes import attachments
+
+    raw = [msg(0, POST)]
+    for i, label in enumerate(["Picture for the post:", "Example only", "Screenshot for reference",
+                               "for posterity", "Here is an unrelated screen"], 1):
+        raw.append(msg(i, label, files=[dict(id=f"F1234567{i}", mimetype="image/png")]))
+    assert attachments(raw, raw[:1], ME)[0] == ["F12345671"]
+
+
+def test_update_sentence_can_arrive_immediately_before_the_authors_new_video():
+    from src.services.social_complete import assemble
+
+    one = dict(id="F11111111", mimetype="video/mp4", size=45)
+    new = dict(one, id="F22222222", size=53)
+    head = [msg(0, POST, files=[one]), msg(1, "Please use this video instead:")]
+    assert assemble(head + [msg(2, "", files=[new])], ME, {}, since=BASE)["asset"] == new["id"]
+    assert assemble(head + [msg(2, "", user=ME, files=[new])], ME, {}, since=BASE)["asset"] == one["id"]
+    # A different author and a subsequent unrelated upload cannot consume the replacement.
+    assert not assemble(head + [msg(2, "Another topic"), msg(3, "", files=[new])],
+                        ME, {}, since=BASE).get("asset")
+    assert assemble(head + [msg(2, "for reference", files=[new])], ME, {}, since=BASE)["asset"] == one["id"]
+
+
+def test_archived_alternates_exclude_a_withdrawn_clip_in_a_shared_upload():
+    from src.services.social_complete import assemble, fragment
+    from src.services.review_materials import materials
+
+    files = [dict(id="F1111111" + str(i), mimetype="video/mp4", size=60) for i in range(3)]
+    first = msg(0, POST, files=files)
+    picks = dict(through=ts(0), messages=[ts(0)], exclude=[files[0]["id"]])
+    meta = dict(parts=[ts(0)], fragments={ts(0): fragment(first, None)}, historyOnly=True, savedSource=True,
+                mediaPicks=picks)
+    prior = dict(source=POST, body="校对稿", social=meta, ts=ts(0))
+    collection = assemble([first], ME, prior, since=BASE + 200)
+    assert collection["videoIds"] == [x["id"] for x in files[1:]]
+    assert not collection.get("asset")
+    material = materials(dict(prior, social=collection), [first, msg(1, "", files=[files[0]], is_me=True)])
+    assert [x["id"] for x in material["files"]] == collection["videoIds"]
+    removed = assemble([dict(first, files=files[:2])], ME, prior, since=BASE + 200)
+    assert removed["asset"] == files[1]["id"] and removed["mediaStamp"] != collection["mediaStamp"]
+
+
+def test_document_participates_in_a_curated_source_stamp():
+    from src.services.social_complete import assemble, fragment
+
+    doc = dict(id="F11111111", size=60, mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    head = msg(0, POST, files=[doc])
+    picks = dict(through=ts(0), messages=[ts(0)])
+    meta = dict(parts=[ts(0)], fragments={ts(0): fragment(head, None)}, historyOnly=True, savedSource=True,
+                mediaPicks=picks)
+    prior = dict(source=POST, body="校对稿", social=meta, ts=ts(0))
+    original = assemble([head], ME, prior, since=BASE + 100)
+    changed = assemble([dict(head, files=[dict(doc, updated=12)])], ME, prior, since=BASE + 100)
+    assert changed["mediaStamp"] != original["mediaStamp"]
+    assert changed["imageIds"] == [] and not changed.get("asset")
