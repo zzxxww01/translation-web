@@ -291,6 +291,36 @@ def test_fix_only_anchored_newsletter_galleries_and_scale_large_images(tmp_path)
         assert restore(source, original) == original
 
 
+def test_empty_substack_download_controls_are_replaced_only_for_matching_attachments(tmp_path):
+    from src.services.article_figures import restore
+
+    icon = "https://substackcdn.com/image/fetch/foo/https%3A%2F%2Fsubstack.com%2Fimg%2Fattachment_icon.svg"
+    source = tmp_path / "source.html"
+    card = (f'<div class="file-embed-wrapper"><img src="{icon}">'
+            '<div class="file-embed-details-h2">5.63MB ∙ PDF file</div>'
+            '<a class="file-embed-button wide" href="">Download</a>'
+            '<a class="file-embed-button narrow" href="">Download</a></div>')
+    html = f'<div class="body markup">{card}{card.replace("5.63MB", "24.4KB").replace("PDF", "XLSX")}</div>'
+    source.write_text(html, encoding="utf-8")
+    controls = "[下载]()\n\n[下载]()"
+    first = f"![]({icon})\n\n光互连资料\n\n5.63 MB ∙ PDF 文件\n\n{controls}"
+    second = first.replace("光互连资料", "预测模型").replace("5.63 MB ∙ PDF", "24.4 KB ∙ XLSX")
+    text = f"开头\n\n{first}\n\n{second}\n\n结尾"
+    clean = text.replace(controls, "如需下载，请查看原文中的附件。")
+    assert restore(source, text) == clean
+    assert restore(source, clean) == clean
+    assert restore(source, first.replace("[下载]()", "下载")) == first.replace(controls, "如需下载，请查看原文中的附件。")
+    for unchanged in (f"~~~\n{first}\n~~~", first.replace("5.63", "5.36"), first.replace("PDF", "PPTX"),
+                      first.replace(icon, icon + "2"), first.replace("[下载]()", "[下载](https://example.org/a.pdf)", 1),
+                      first.replace(controls, "[下载]()\n\n[查看数据]()"), f"{first}\n\n{first}"):
+        assert restore(source, unchanged) == unchanged
+    source.write_text(html.replace('wide" href=""', 'wide" href="https://example.org/a.pdf"'), encoding="utf-8")
+    assert restore(source, text) == text
+    other = card.replace('wide" href=""', 'wide" href="https://example.org/b.pdf"')
+    source.write_text(f'<div class="body markup">{card}{other}</div>', encoding="utf-8")
+    assert restore(source, first) == first
+
+
 def test_quoted_post_uses_identical_media_id_only_for_missing_newsletter_thumbnail(monkeypatch, tmp_path):
     from src.core.public_resources import UnsafeResourceError
 
