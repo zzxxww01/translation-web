@@ -771,6 +771,18 @@ def first_final(env, text=POST):
     return env.desk._save(r, state="ready", title="初始标题", body="已校对的旧正文", assessed=True)
 
 
+def test_pictures_embedded_in_documents_make_a_post_even_when_combined_copy_is_long(env):
+    from src.services.review_delivery import pack_stamp
+
+    row = dict(first_final(env), kind="文章")
+    row["social"] = dict(row["social"], historyOnly=True, imageIds=[])
+    row["deliveryPack"] = dict(kind="pictures", sha="a" * 64, source=pack_stamp(row), count=3,
+                               pictureCounts=[1, 2])
+    assert env.desk._typed_summary(row)["taskType"] == "图文帖"
+    # Don't infer a pictured post from an obsolete package.
+    assert env.desk._typed_summary(dict(row, source="replacement"))["taskType"] == "长文翻译"
+
+
 def test_user_copy_is_pulled_by_selected_version_after_slack_stops_changing(env):
     from src.services.review_actions import Conflict
 
