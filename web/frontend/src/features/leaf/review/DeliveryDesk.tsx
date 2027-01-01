@@ -42,7 +42,7 @@ type Props = { board: ReviewBoard; fetching: boolean; failed: boolean };
 export function DeliveryDesk(props: Props) {
   const filters = useAgendaView();
   const { category, kind, direct } = filters;
-  return <Desk key={JSON.stringify([category, kind, direct, filters.edition])} {...props} filters={filters} />;
+  return <Desk key={JSON.stringify([category, kind, direct, filters.edition, filters.collection])} {...props} filters={filters} />;
 }
 
 function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnType<typeof useAgendaView> }) {
@@ -51,14 +51,16 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
   const navigate = useNavigate();
   const params = new URLSearchParams(search);
   const requested = params.get('review') || params.get('task');
-  const { category, kind, direct, query, filterBy, edition } = filters;
+  const { category, kind, direct, query, filterBy, edition, collection } = filters;
   const [modal, show] = useState<Modal | null>(null);
   const [busy, wait] = useState(false);
   const lock = useRef(false);
   const [destinations, setDestinations] = useState<Record<string, Platform>>({});
   const rows = buildRows(board, destinations);
   const matching = filterRows(rows, filters);
-  const countKind = (type: WorkFilter) => filterRows(rows, { category, query, direct, kind: type }).length;
+  const countKind = (type: WorkFilter) => filterRows(rows, { category, query, direct, kind: type, collection }).length;
+  const inCollection = (type: WorkFilter) => !collection || type === 'post' || type === 'media';
+  const recovered = filterRows(rows, { category: 'history', collection: 'social' }).length;
   const translated = filterRows(rows, { category: 'history', kind: 'article', edition: 'translated' }).length;
   const [first] = useState(matching[0]?.id);
   const current = requested ? rows.find(r => r.id === requested || r.related?.id === requested ||
@@ -189,17 +191,19 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
           <div className="dl-filters">
             <select aria-label="筛选任务类型" value={kind} onChange={e => filterBy({ kind: e.target.value as WorkFilter })}>
               <option value="any">{history ? '全部类型' : '全部工作'} · {countKind('any')}</option>
-              {kindOrder.map(k => <option value={k} key={k}>{workNames[k]} · {countKind(k)}</option>)}
+              {kindOrder.filter(inCollection).map(k => <option value={k} key={k}>{workNames[k]} · {countKind(k)}</option>)}
               {kind === 'handled' && <option value="handled">已处理的跟进</option>}
             </select>
             <button aria-pressed={direct} onClick={() => filterBy({ direct: !direct })}><AtSign />提到我</button>
-            <button aria-pressed={history} onClick={() => filterBy({ category: history ? 'mine' : 'history' })}>
+            <button aria-pressed={history} onClick={() => filterBy(history
+              ? { category: 'mine', query: '' } : { category: 'history' })}>
               <History />{history ? '回今日' : '历史'}</button>
           </div>
           {(failed || !healthy || board.workspace?.unavailable) && <button className="dl-warning" onClick={() => show({ type: 'scope' })}>
             {failed ? '刷新失败，显示上次结果' : board.workspace?.unavailable ? '部分版本暂不可用' : syncLabel} · 查看详情</button>}
           <div className="dl-kinds" aria-label="常用工作类型">
             {([['post', '帖子'], ['article', '长文'], ['media', '音视频'], ['dm', '私信'], ['channel', '频道']] as const)
+              .filter(([type]) => inCollection(type))
               .map(([type, label]) => {
                 const count = countKind(type);
                 return <button key={type} aria-pressed={kind === type} onClick={() => filterBy({ kind: kind === type ? 'any' : type })}>
@@ -207,6 +211,13 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
                 </button>;
               })}
           </div>
+          {history && !!recovered && ['any', 'post', 'media'].includes(kind) &&
+            <div className="dl-kinds dl-editions" role="group" aria-label="社媒历史分类">
+              <button aria-pressed={!collection} onClick={() => filterBy({ collection: undefined, kind: 'any' })}>全部历史</button>
+              <button aria-pressed={!!collection} onClick={() => filterBy({ collection: 'social' })}>
+                社媒补稿<span>{filterRows(rows, { ...filters, collection: 'social' }).length}</span>
+              </button>
+            </div>}
           {history && kind === 'article' && <div className="dl-kinds dl-editions" role="group" aria-label="历史长文分类">
             {([[undefined, '全部'], ['translated', '新补译'], ['saved', '留存稿'], ['restored', '已发修复']] as const)
               .map(([value, label]) => <button key={label} aria-pressed={edition === value}

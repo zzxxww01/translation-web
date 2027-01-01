@@ -8,7 +8,8 @@ import { canCopyDraft, confirmCopy, detailKey, displayTime, loadItem, updateItem
   type Platform, type ReviewItem, type ReviewSummary } from './api';
 import { groupOf, promptFor, taskType } from './taskGroups';
 import { platforms, type Row } from './deliveryRows';
-import { cutFile, fileUrl, takeCut, takeImages } from './deliveryFiles';
+import { captionParts, cutFile, fileUrl, takeCut, takeImages, takePack, takeVideo } from './deliveryFiles';
+import { ClipSet } from './ClipSet';
 import { type ButtonStep, Guide, Heading, Jump, Status, Steps } from './DeliveryControls';
 import { useDelivery } from './useDelivery';
 import { Cut } from './MediaPane';
@@ -91,28 +92,43 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
   const ready = canCopyDraft(item);
   const mismatch = item.version !== post.version;
   const held = edit || !ready || mismatch || internal;
+  const pack = item.delivery?.pack;
+  const parts = captionParts(item.body, pack?.sets);
+  const clip = pack?.readyClips === 1 ? pack.sets?.[0]?.[0] : undefined;
   const actions: ButtonStep[] = [];
   if (!held) {
-    if (media && file && output && related) actions.push({
+    if (clip) actions.push({
+      key: 'media', text: '取字幕成片', download: true,
+      onClick: () => run(async () => { await takeVideo(item, clip); await record(row, 'media'); }),
+    });
+    else if (pack) actions.push({
+      key: 'media', text: pack.kind === 'pictures' ? '取全部 ' + pack.count + ' 张图' : '取 ' + pack.count + ' 份字幕',
+      download: true,
+      onClick: () => run(async () => { await takePack(item); await record(row, 'media'); }),
+    });
+    else if (media && file && output && related) actions.push({
       key: 'media', text: output.kind === 'transcript' ? '取双语稿' : '取字幕成片', download: true,
       onClick: () => run(async () => {
         await takeCut(related, output, file, item.title);
         await record(row, 'media');
       }),
     });
-    else if (!media && images.length) actions.push({
+    else if (images.length) actions.push({
       key: 'media', text: '取 ' + images.length + ' 张图', download: true,
       onClick: () => run(async () => { await takeImages(item); await record(row, 'media'); }),
     });
-    if (item.title) actions.push({ key: 'title', text: '复制标题', onClick: () => take('title') });
-    actions.push({ key: 'body', text: media ? '复制配文' : '复制正文', onClick: () => take('body') });
+    if (!parts.length) {
+      if (item.title) actions.push({ key: 'title', text: '复制标题', onClick: () => take('title') });
+      actions.push({ key: 'body', text: media ? '复制配文' : '复制正文', onClick: () => take('body') });
+    }
   }
   const compare = '/workbench?review=' + encodeURIComponent(item.id) + '&mode=compare';
   const changed = !!meta?.note;
   const note = meta?.note || (meta?.origin === '帖子页保存稿' ? '已与帖子页保存稿对齐，保留选定的标题和正文。'
     : meta?.origin === '回图核对稿' ? '已按你的回图核对文案。'
     : item.manual ? '保留了你改过的版本。' : '已翻译并润色。');
-  const status = media && file ? '默认取带字幕的成片，原片仅供对照。'
+  const status = pack?.kind === 'pictures' ? '图片包包含 ' + pack.count + ' 张原图。'
+    : media && file ? '默认取带字幕的成片，原片仅供对照。'
     : images.length ? '已按原帖顺序整理 ' + images.length + ' 张图。' : '';
   function take(key: 'title' | 'body') {
     if (!item) return;
@@ -158,8 +174,8 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
         </Guide>}
       {row.changed.length > 0 && <p className="dl-hint">原稿已更新，底部只提示需要重新取用的部分。</p>}
       <Related row={row} />
-      {media && (related && output ? <Cut note={related} output={output} row={row} /> :
-        <Guide warning>字幕成片尚未就绪，配文可单独取用。<Jump url={item.assetUrl}>核对视频来源</Jump></Guide>)}
+      {media && !pack && (related && output ? <Cut note={related} output={output} row={row} /> :
+        !item.historyOnly && <Guide warning>字幕成片尚未就绪，配文可单独取用。<Jump url={item.assetUrl}>核对视频来源</Jump></Guide>)}
       {!!images.length && <Gallery key={item.version} images={images} version={item.version} />}
       {item.materials?.quote && <div className="dl-links"><Jump url={item.materials.quote}>查看引用原帖</Jump></div>}
       {edit ? <div className="dl-editing" onKeyDown={e => {
@@ -169,8 +185,17 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
         <label>正文<textarea value={edit.draft.body} disabled={busy} rows={14}
           onChange={e => set({ ...edit, draft: { ...edit.draft, body: e.target.value } })} /></label>
       </div> : <>
-        {media && <h3 className="dl-sub">随片配文</h3>}
-        {item.body && <div className="dl-text">{item.body}</div>}
+        {!held && pack?.kind === 'subtitle' && <>
+          <ClipSet key={item.version + pack.sha} item={item} parts={parts} />
+          {clip && <div className="dl-links">
+            <button disabled={busy} onClick={() => run(() => takePack(item))}>
+              <Download />{images.length ? '取配图和字幕文件' : '取可编辑字幕'}</button>
+          </div>}
+        </>}
+        {(!parts.length || held) && <>
+          {media && <h3 className="dl-sub">随片配文</h3>}
+          {item.body && <div className="dl-text">{item.body}</div>}
+        </>}
       </>}
       {!!meta?.extraLinks?.length && <div className="dl-links">手改正文未收录
         {meta.extraLinks.map((link, i) => <Jump key={i} url={link}>{link}</Jump>)}</div>}
@@ -180,10 +205,11 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
       {item.previousEdition && <details className="dl-more"><summary>查看上一版{changed && ' · 自动修正前'}</summary>
         <b>{item.previousEdition.title}</b><p>{item.previousEdition.body}</p></details>}
       {item.source && <details className="dl-more"><summary>对照 Slack 原文</summary><p>{item.source}</p></details>}
-      {original && <details className="dl-more"><summary>原片对照（未添加工作台字幕）</summary>
+      {original && !pack && <details className="dl-more"><summary>原片对照（未添加工作台字幕）</summary>
         {original.kind === 'video' ? <video src={fileUrl(original.id)} controls playsInline preload="none" />
           : <audio src={fileUrl(original.id)} controls preload="none" />}</details>}
       <div className="dl-links">
+        {pack && <Jump url={item.slack_url}>查看 Slack 原始素材</Jump>}
         {!internal && <DeskLink to={compare}>校对记录与 AI 改稿<ArrowUpRight /></DeskLink>}
         {item.draft_id && <Jump url={'/post?draft=' + encodeURIComponent(item.draft_id)}>帖子页保存稿</Jump>}
         {item.platform && <span>原要求 · {item.platform}</span>}
@@ -196,6 +222,7 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
       <button className="dl-btn" data-style="primary" disabled={busy || mismatch} onClick={save}>保存手改</button>
     </div></footer> :
       <Steps row={row} actions={actions} hint={internal ? '内部跟进，无需发布' : held ? row.action :
-        media && !file ? '配文可先取用，成片仍待补齐' : '按顺序取用，复制后留在本篇'} />}
+        parts.length ? '逐条复制配文，字幕可一次下载' :
+        media && !file && !pack && !item.historyOnly ? '配文可先取用，成片仍待补齐' : '按顺序取用，复制后留在本篇'} />}
   </>;
 }

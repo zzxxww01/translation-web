@@ -94,16 +94,22 @@ export function buildRows(board: ReviewBoard, destinations: Record<string, Platf
       (post.platform === '微信' ? 'wechat' : internal ? 'slack' : 'xhs');
     const steps: Row['steps'] = {};
     if (!internal) {
-      if (media) steps.media = output ? [output.key, output.job, meta?.mediaStamp].join(':') : meta?.mediaStamp || post.version;
+      if (meta?.pack) steps.media = meta.pack.sha;
+      else if (media && (output || !post.historyOnly))
+        steps.media = output ? [output.key, output.job, meta?.mediaStamp].join(':') : meta?.mediaStamp || post.version;
       else if (meta?.imageCount) steps.media = meta.mediaStamp || post.version;
       if (post.title) steps.title = meta?.titleStamp || post.version;
       steps.body = meta?.bodyStamp || post.version;
     }
-    const missing = media && (!output || output.state !== 'ready');
+    const missing = media && !meta?.pack && (!output ? !post.historyOnly : output.state !== 'ready');
+    const packed = meta?.pack?.kind === 'pictures' ? meta.pack.count + ' 张配图'
+      : meta?.pack ? (meta.pack.sets?.length || 1) + ' 条配文 · ' +
+        (meta.pack.readyClips ? meta.pack.readyClips + ' 个成片' : meta.pack.count + ' 份字幕') : '';
     const paused = ['working', 'paused'].includes(group);
     const lane = internal ? 'info' : paused || missing ? 'waiting' : !ready || post.direct ? 'attention' : 'ready';
     const action = internal ? '查看名单' : group === 'paused' ? '待补齐原稿或素材' : group === 'working' ? '正在准备译稿'
-      : !ready ? '核对版本' : missing ? '等待字幕成片' : media ? '取成片和配文' : meta?.imageCount ? meta.imageCount + ' 张配图' : '取标题和正文';
+      : !ready ? '核对版本' : missing ? '等待字幕成片' : packed || (media ? output ? '取成片和配文' : '取视频配文'
+        : meta?.imageCount ? meta.imageCount + ' 张配图' : '取标题和正文');
     return decorate({
       id: post.id, kind, title: post.title, post, meta, related, output, history: post.historyOnly, lane,
       tag: taskType(post), action, source: post.who, date: post.postedAt || post.updated,
@@ -191,6 +197,7 @@ export function buildRows(board: ReviewBoard, destinations: Record<string, Platf
 }
 
 export function filterRows(rows: Row[], opts: {
+  collection?: 'social';
   category?: string; query?: string; direct?: boolean; kind?: WorkFilter; edition?: ArchiveKind;
 }) {
   const query = opts.query?.trim().toLowerCase();
@@ -199,6 +206,7 @@ export function filterRows(rows: Row[], opts: {
     if (opts.kind && opts.kind !== 'any' && r.kind !== opts.kind && r.related?.kind !== opts.kind) return false;
     if (opts.direct && !r.direct) return false;
     if (opts.category === 'history' && !isArchive(r)) return false;
+    if (opts.category === 'history' && opts.collection && r.meta?.collection !== opts.collection) return false;
     if (opts.category === 'history' && opts.kind === 'article' && opts.edition) {
       const edition = r.supplement ? 'restored' : r.note?.archiveKind ?? 'saved';
       if (edition !== opts.edition) return false;

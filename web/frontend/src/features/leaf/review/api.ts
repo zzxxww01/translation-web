@@ -147,7 +147,13 @@ export interface Followup {
   } | null;
 }
 
+export type ReadyClip = {
+  sha: string; name: string; size: number; width: number; height: number; seconds: number; dual: boolean;
+};
 export interface Delivery {
+  collection?: 'social';
+  pack?: { sha: string; count: number; kind: 'subtitle' | 'pictures'; sets?: string[][];
+    readyClips?: number; cuts?: Record<string, ReadyClip> };
   titleStamp: string;
   bodyStamp: string;
   mediaStamp: string;

@@ -17,7 +17,7 @@ def materials(row, messages):
     """Only selected source parts, never a later discussion screenshot or alternate cut."""
     social = row.get("social") or {}
     parts = set(social.get("parts") or [row["ts"]])
-    selected = social.get("asset")
+    selected = {social.get("asset"), *social.get("videoIds", ())}
     ids = social.get("imageIds")
     chosen = {}
     quote = ""
@@ -41,7 +41,7 @@ def materials(row, messages):
                 continue
             if mime in _IMAGES and (fid in ids if ids is not None else msg["ts"] in parts):
                 kind = "image"
-            elif fid == selected and mime.startswith(("video/", "audio/")):
+            elif fid in selected and mime.startswith(("video/", "audio/")):
                 kind = mime.split("/")[0]
             else:
                 continue

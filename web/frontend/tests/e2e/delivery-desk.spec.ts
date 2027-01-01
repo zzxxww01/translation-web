@@ -76,8 +76,35 @@ async function setup(page: Page, restored = false) {
     if (path === '/wechat/articles/' + article + '/copy' && data.version === grant.version) return json(permit);
     return route.fulfill({ status: 400 });
   });
-  return { writes, usage, permit, errors };
+  return { writes, usage, permit, errors, item };
 }
+
+test('archived clips pair independent captions with their source and never mark the collection copied', async ({ page }) => {
+  const { item, writes, errors } = await setup(page);
+  const clip = { sha: 'b'.repeat(64), width: 720, height: 1280, dual: true, seconds: 35 };
+  Object.assign(item, { historyOnly: true, taskType: '视频配文', title: '两条访谈',
+    body: '【1/2】第一集\n甲的正文\n\n【2/2】第二集\n乙的正文' });
+  Object.assign(item.delivery, { collection: 'social', pack: { kind: 'subtitle', count: 2, sha: 'a'.repeat(64),
+    sets: [['F11111111'], ['F22222222']], readyClips: 2, cuts: { F11111111: clip, F22222222: { ...clip, width: 1920 } } } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/workbench?list=history&collection=social&task=p');
+  const parts = page.locator('.dl-clips section');
+  await expect(parts).toHaveCount(2);
+  await expect(parts.first()).toContainText('取竖版成片');
+  await expect(parts.last()).toContainText('取横版成片');
+  await expect(byName(page, '复制配文')).toHaveCount(0);
+  await byName(page, '复制本条配文').last().click();
+  await expect.poll(() => clipboard(page)).toBe('乙的正文');
+  await byName(page, '复制本条标题').first().click();
+  await expect.poll(() => clipboard(page)).toBe('第一集');
+  await expect(byName(page, '复制本条配文').first()).toBeEnabled();
+  item.version = '2';
+  await byName(page, '复制本条配文').first().click();
+  await expect(page.getByText(/配文或原片已变动/).first()).toBeVisible();
+  expect(await clipboard(page)).toBe('第一集');
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
 
 test('progress stays with the edited text and destination, even after leaving and reloading', async ({ page }) => {
   const { writes, errors } = await setup(page);
