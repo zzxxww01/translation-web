@@ -13,6 +13,7 @@ import { ClipSet } from './ClipSet';
 import { type ButtonStep, Guide, Heading, Jump, Status, Steps } from './DeliveryControls';
 import { useDelivery } from './useDelivery';
 import { Cut } from './MediaPane';
+import { postTiming } from './postTiming';
 
 type Picture = { id: string; name?: string; at?: number };
 function Gallery({ images, version, receipts }: { images: Picture[]; version?: string; receipts?: boolean }) {
@@ -91,6 +92,7 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
   const media = row.kind === 'media';
   const ready = canCopyDraft(item);
   const mismatch = item.version !== post.version;
+  const timing = !mismatch && !internal && postTiming(item.thread, item.source);
   const held = edit || !ready || mismatch || internal;
   const pack = item.delivery?.pack;
   const parts = captionParts(item.body, pack?.sets);
@@ -172,6 +174,12 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
             : !ready && groupOf(item) !== 'paused' ? <DeskLink to={compare}>核对版本</DeskLink>
             : <button onClick={() => show({ type: 'source', item })}>看原稿</button>}
         </Guide>}
+      {timing && <details className="dl-more dl-timing" key={item.version}>
+        <summary>Slack 排期 · {timing.label}<span>查看原话</span></summary>
+        {timing.evidence.map((m, i) => <p key={i}>
+          <b>{m.who}</b> · {displayTime(m.time)}<br />{m.text}
+        </p>)}
+      </details>}
       {row.changed.length > 0 && <p className="dl-hint">原稿已更新，底部只提示需要重新取用的部分。</p>}
       <Related row={row} />
       {media && !pack && (related && output ? <Cut note={related} output={output} row={row} /> :

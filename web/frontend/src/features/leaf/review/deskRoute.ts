@@ -13,6 +13,7 @@ type View = {
   category: Filter;
   collection?: 'social';
   edition?: ArchiveKind;
+  year?: string;
   kind: WorkFilter;
   direct: boolean;
   query: string;
@@ -22,7 +23,7 @@ type View = {
   collapsed: Group[];
 };
 const categories: Filter[] = ['mine', 'all', 'history', ...groups];
-const editions: ArchiveKind[] = ['translated', 'saved', 'restored'];
+const editions: ArchiveKind[] = ['translated', 'saved', 'restored', 'library'];
 const kinds: WorkFilter[] = ['any', 'handled', ...kindOrder];
 
 // Only stable routing choices belong in URLs. In particular, don't put Slack searches,
@@ -31,13 +32,16 @@ export function useAgendaView() {
   const { state, search, pathname, key } = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(search);
+  const edition = params.get('list') === 'history' && params.get('work') === 'article'
+    ? editions.find(k => k === params.get('edition')) : undefined;
+  const yearParam = params.get('year');
   const view: View = {
     category: categories.find(k => k === params.get('list')) ?? 'mine',
     collection: params.get('list') === 'history' && params.get('collection') === 'social' &&
       [null, 'post', 'media'].includes(params.get('work')) ? 'social' : undefined,
     kind: kinds.find(k => k === params.get('work')) ?? 'any',
-    edition: params.get('list') === 'history' && params.get('work') === 'article'
-      ? editions.find(k => k === params.get('edition')) : undefined,
+    edition,
+    year: edition === 'library' && yearParam && /^\d{4}$/.test(yearParam) ? yearParam : undefined,
     direct: params.get('direct') === '1',
     query: state?.filters?.query ?? '',
     selectedType: state?.filters?.selectedType ?? '',
@@ -47,11 +51,14 @@ export function useAgendaView() {
   };
 
   function filterBy(patch: Partial<View>, replace = false) {
-    const { category, kind, direct, edition, collection, ...filters } = { ...view, collapsed: [], ...patch };
+    const { category, kind, direct, edition, collection, year, ...filters } = { ...view, collapsed: [], ...patch };
     const next = new URLSearchParams();
     if (category !== 'mine') next.set('list', category);
     if (kind !== 'any') next.set('work', kind);
-    if (category === 'history' && kind === 'article' && edition) next.set('edition', edition);
+    if (category === 'history' && kind === 'article' && edition) {
+      next.set('edition', edition);
+      if (edition === 'library' && year) next.set('year', year);
+    }
     if (category === 'history' && collection === 'social' && ['any', 'post', 'media'].includes(kind))
       next.set('collection', collection);
     if (direct) next.set('direct', '1');

@@ -73,7 +73,7 @@ ArticleFilter = Literal["all", "not_imported", "imported", "unsent", "sent", "ar
 
 class DeskEdition(BaseModel):
     task: str = Field(pattern=r"^archive-[0-9a-f]{32}$")
-    kind: Literal["saved", "translated", "restored"]
+    kind: Literal["saved", "translated", "restored", "library"]
     title: str
     excerpt: bool
 

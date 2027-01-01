@@ -35,7 +35,7 @@ export type ArticleFilter = 'all' | 'not_imported' | 'imported' | 'unsent' | 'se
 
 export interface DeskEdition {
   task: string;
-  kind: 'translated' | 'saved' | 'restored';
+  kind: 'translated' | 'saved' | 'restored' | 'library';
   title: string;
   excerpt: boolean;
 }

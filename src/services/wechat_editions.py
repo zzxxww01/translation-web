@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -62,6 +63,9 @@ def layout(markdown):
             tag["alt"] = attrs.get("alt", "")
         if name == "a":
             link = attrs.get("href", "")
+            # Some newsletter exports store a contact address without a URI scheme.
+            if re.fullmatch(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-zA-Z]{2,63}", link, re.ASCII):
+                link = "mailto:" + link
             if urlsplit(link).scheme not in {"http", "https", "mailto"}:
                 tag.unwrap()
                 continue

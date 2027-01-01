@@ -30,6 +30,45 @@ def _render(formatter: WechatFormatter, markdown: str) -> dict:
     return formatter.format(markdown, upload_images=False, image_to_base64=False)
 
 
+def test_chinese_bold_with_punctuation_and_links(formatter):
+    text = "**成本：**已下降。我们**[测量](https://example.org/)了功耗。**没有改公式。"
+    rendered = _render(formatter, text)["html"]
+    assert "<strong>成本：</strong>已下降" in rendered
+    assert "<strong><a " in rendered and "了功耗。</strong>没有改公式" in rendered
+    assert 'href="https://example.org/"' in rendered
+    assert "**" not in rendered
+
+
+def test_adjacent_link_emphasis_stops_at_the_link(formatter):
+    text = '我们的**[模型](https://example.org/)**跟踪产能。以下称为**"计划"**。**成本 [$/GB]:**按月统计。'
+    rendered = _render(formatter, text)["html"]
+    assert "**" not in rendered
+    assert "</a></strong>跟踪产能" in rendered
+    assert "<strong>成本 [$/GB]:</strong>" in rendered
+    assert '<strong>"计划"</strong>' in rendered
+
+
+def test_ordinal_markers_in_prose_leave_code_math_and_footnotes_alone(formatter):
+    text = r"3 月 7^日^位列第 4^位^。公式 $2^n$，标注 [^1] 和 `7^日^ **示例：**文本`。"
+    rendered = _render(formatter, text)["html"]
+    assert "3 月 7日位列第 4位。" in rendered
+    assert 'data-latex="2^n"' in rendered and "[^1]" in rendered
+    assert "7^日^ **示例：**文本" in rendered
+
+
+def test_stars_are_preserved_in_literal_text_and_unmatched_spans(formatter):
+    text = r"备注 \*\*说明：\*\*文本，字面量 **保留。"
+    assert "备注 **说明：**文本，字面量 **保留。" in _render(formatter, text)["html"]
+
+
+def test_prices_per_unit_do_not_swallow_text_or_the_next_formula(formatter):
+    text = r"资本支出($/kW)和运营支出($/MWh)，电费 $/kWh，比例为 $x/y$。"
+    result = _render(formatter, text)
+    assert result["formula_count"] == 1
+    assert "资本支出($/kW)和运营支出($/MWh)，电费 $/kWh" in result["html"]
+    assert 'data-latex="x/y"' in result["html"]
+
+
 def test_block_formula_keeps_every_subscript(formatter: WechatFormatter) -> None:
     result = _render(formatter, f"正文\n\n{BLOCK_FORMULA}\n\n后文")
     html = html_lib.unescape(result["html"])

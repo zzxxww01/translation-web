@@ -113,7 +113,7 @@ export interface Output {
 export const preparing = (row: Followup) => row.state === 'open' && !!row.production?.length &&
   row.production.every(p => ['pending', 'running', 'retry'].includes(p.state));
 
-export type ArchiveKind = 'translated' | 'saved' | 'restored';
+export type ArchiveKind = 'translated' | 'saved' | 'restored' | 'library';
 export interface Followup {
   historyOnly?: boolean;
   archiveKind?: ArchiveKind;

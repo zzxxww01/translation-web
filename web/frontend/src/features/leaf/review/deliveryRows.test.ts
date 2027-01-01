@@ -18,6 +18,24 @@ const board = (items: ReviewSummary[]): ReviewBoard => ({
 });
 const stamp = (stamp: string) => ({ at: 77, stamp });
 
+it('finds an earlier edition by year or original title without moving it into the daily queue', () => {
+  const data = board([]);
+  const earlier = { kind: 'article', archiveKind: 'library', historyOnly: true } as const;
+  data.workspace!.articles = [
+    msg('archive-2025', { ...earlier, postedAt: Date.UTC(2025, 10, 4) / 1000, originalTitle: 'Older GPU' }),
+    msg('archive-2021', { ...earlier, postedAt: Date.UTC(2021, 10, 1) / 1000 }),
+    msg('archive-new', { ...earlier, archiveKind: 'translated' }),
+  ];
+  const all = buildRows(data);
+  const filter = { category: 'history', kind: 'article', edition: 'library' } as const;
+  expect(filterRows(all, {})).toEqual([]);
+  expect(filterRows(all, filter).map(r => r.lane)).toEqual(['library', 'library']);
+  expect(filterRows(all, { ...filter, year: '2021' }).map(r => r.id)).toEqual(['archive-2021']);
+  expect(filterRows(all, { ...filter, year: '2021', query: 'older' })).toEqual([]);
+  expect(filterRows(all, { ...filter, edition: 'translated' }).map(r => r.id)).toEqual(['archive-new']);
+  expect(filterRows(all, { query: 'older gpu' })[0].id).toBe('archive-2025');
+});
+
 it('keeps prepared archive files out of active media queues and distinguishes caption-only archives', () => {
   const data = board([post('new', { taskType: '视频配文' }), post('old', { historyOnly: true, taskType: '视频配文' }),
     post('caption', { historyOnly: true, taskType: '视频配文' })]);

@@ -48,7 +48,7 @@ def _index(desk, pm, mains=None, *, requested=None):
             record = article_sent.read(pm, sent)
             if not record or digest(record) != item.get("sentStamp"):
                 continue
-        elif kind not in ("saved", "translated") or "sentProject" in item or "sentStamp" in item:
+        elif kind not in ("saved", "translated", "library") or "sentProject" in item or "sentStamp" in item:
             continue
         source = folder / (rev + ".md")
         if source.is_file() and not source.is_symlink():
@@ -76,7 +76,7 @@ def _stamp(path):
     return stat.st_mtime_ns, stat.st_size, stat.st_ino
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=1024)
 def _summary(root, rev, path, source_stamp, layout_stamp, describe):
     # Polling the workbench must not load all archived HTML every few seconds.
     # Explicit preview and copy resolve membership and content again, without this cache.

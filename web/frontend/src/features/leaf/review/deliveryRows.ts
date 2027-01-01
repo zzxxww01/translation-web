@@ -5,11 +5,13 @@ export const lanes = {
   attention: '今天需跟进', resume: '继续上次取用', ready: '可直接审核', receipt: '已有回图',
   waiting: '等待素材或制作', info: '内部提醒', taken: '已取用，仍可复制', parked: '已收起',
   translated: '新补译 · 可审核', archive: '历史未确认', shelf: '本机留存长文',
-  restored: '已发长文 · 修复副本', supplement: '已发长文 · 补译与补图', handled: '本人确认已处理',
+  restored: '已发长文 · 修复副本', supplement: '已发长文 · 补译与补图', library: '往期文章', handled: '本人确认已处理',
 };
 type Lane = keyof typeof lanes;
 const fullDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric' });
 export const archiveDate = (ts: number) => ts > 0 ? fullDate.format(ts * 1000) : '';
+const yearOnly = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', year: 'numeric' });
+export const archiveYear = (ts: number) => ts > 0 ? yearOnly.format(ts * 1000) : '';
 export const platforms: Record<Platform, string> = { xhs: '小红书', wechat: '公众号', other: '其他平台', slack: 'Slack' };
 export const labels: Record<Step, string> = {
   title: '标题', body: '正文', media: '素材', reply: '回复', published: '已发', later: '暂缓', view: '查看',
@@ -60,7 +62,7 @@ function decorate(input: Input, all?: Usage): Row {
   else if (usage.later || row.post?.state === 'ignored') row.lane = 'parked';
   else if (row.history) {
     const kind = row.note?.archiveKind;
-    row.lane = kind === 'translated' || kind === 'restored' ? kind : row.id.startsWith('archive-') ? 'shelf' : 'archive';
+    row.lane = kind && kind !== 'saved' ? kind : row.id.startsWith('archive-') ? 'shelf' : 'archive';
   }
   else if (row.lane !== 'waiting' && !row.report) {
     if (keys.length && !pending.length) row.lane = 'taken';
@@ -197,7 +199,7 @@ export function buildRows(board: ReviewBoard, destinations: Record<string, Platf
 }
 
 export function filterRows(rows: Row[], opts: {
-  collection?: 'social';
+  collection?: 'social'; year?: string;
   category?: string; query?: string; direct?: boolean; kind?: WorkFilter; edition?: ArchiveKind;
 }) {
   const query = opts.query?.trim().toLowerCase();
@@ -210,6 +212,7 @@ export function filterRows(rows: Row[], opts: {
     if (opts.category === 'history' && opts.kind === 'article' && opts.edition) {
       const edition = r.supplement ? 'restored' : r.note?.archiveKind ?? 'saved';
       if (edition !== opts.edition) return false;
+      if (edition === 'library' && opts.year && archiveYear(r.date) !== opts.year) return false;
     }
     if (opts.category === 'done' && !['taken', 'handled'].includes(r.lane)) return false;
     if (opts.category && !['mine', 'all', 'done', 'history'].includes(opts.category) &&
