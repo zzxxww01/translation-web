@@ -131,6 +131,108 @@ def test_wait_for_every_reply_and_every_numbered_part(env):
     assert s.scan()[0]["id"] == r["id"]
 
 
+def test_bundled_article_is_one_slack_message_and_keeps_its_copy(env):
+    s = env
+    copy = (POST + " (1/4)\n\nThe second test was faster. (2/4)\n\n"
+            "The third result was flat. (3/4)\n\nFull data: <https://example.org/chart> (4/4)")
+    s.put(msg(0, "<!subteam^S123> Annual trends"), msg(1, copy),
+          msg(2, "Four numbered parts and a conclusion.", bot_id="B123", user="BOT"))
+    (entry,) = s.scan()
+    row = s.desk.rows[entry["id"]]
+    assert row["source"] == copy
+    assert row["social"]["parts"] == [ts(1)]
+    assert s.scan(s.make()) == [entry]
+    # A missing middle part after an edit must invalidate the old copy.
+    s.put(msg(1, copy.replace("The second test was faster. (2/4)\n\n", "")))
+    assert not s.scan()
+    s.put(msg(1, copy.replace("faster", "slower")))
+    (current,) = s.scan()
+    assert current["id"] == entry["id"]
+    assert s.desk.rows[current["id"]]["source"] == copy.replace("faster", "slower")
+
+
+@pytest.mark.parametrize("two", [
+    "First section. (1/3)\n\nSecond section. (2/3)",
+    "1/3 First section.\n2/3 Second section.",
+    "*1/3*\nFirst section. (1/3)\n\n*2/3*\nSecond section. (2/3)",
+    "First section. （1/3）\n第二段材料。 （2/3）",
+    "第一段材料。（1/3）\n第二段材料。（2/3）",
+    "1 / 3 First section.\n2 / 3 Second section.",
+    "First section. (1/3):thread:\n<https://example.org/results> (2/3)",
+])
+def test_bundled_article_can_continue_in_another_message(env, two):
+    s = env
+    s.put(msg(0, "Thread"), msg(2, "Closing remarks. (3/3)"))
+    assert not s.scan()
+    s.put(msg(1, two))
+    (row,) = s.scan()
+    assert s.desk.rows[row["id"]]["source"] == two + "\n\nClosing remarks. (3/3)"
+
+
+@pytest.mark.parametrize("copy", [
+    "One (1/3)\nThree (3/3)", "One (1/2)\nTwo (2/3)", "One (1/2)\nOne (1/2)\nTwo (2/2)",
+    "One (1/2)\n(2/2)", "1/2 First\n2/2 [insert chart]", "2/2 Second\n1/2 First",
+    "1/3 One\n3/3 Three", "1/2 First\n2/2 Copy pending", "One (1/2)\nStill writing… (2/2)",
+    "1/2 One (1/3)\n2/2 Two (2/2)", "1/2 One\n2/2 <@U11111111>",
+    "One (1/3)\nThree (3/3)[semianalysis]",
+    "第一段材料。（1/3）\n第三段材料。（3/3）",
+    "## X thread\n**1/3**\nFirst section\n**3/3**\nThird section",
+])
+def test_bundled_article_waits_on_inconsistent_or_incomplete_parts(env, copy):
+    env.put(msg(0, "Research thread"), msg(1, copy))
+    assert not env.scan()
+
+
+@pytest.mark.parametrize("copy", [
+    "## X thread\n**1/2**\nOur first set of results.\n**2/2**\nOur second set of results.",
+    "First report. (1/2)\n\nFollow-up. (2/2)[semianalysis]",
+    "First report. (1/2)\n\nThree years later the results changed. (2/2)",
+])
+def test_bundled_article_with_a_heading_or_footer_keeps_both_sections(env, copy):
+    env.put(msg(0, "Thread"), msg(1, copy))
+    (item,) = env.scan()
+    assert env.desk.rows[item["id"]]["source"] == copy
+
+
+@pytest.mark.parametrize("slot", ["[link]", "[link to newsletter]", "[insert article link]"])
+def test_bundled_article_waits_for_author_link_then_updates_in_place(env, slot):
+    copy = "One (1/2)\nRead more here " + slot + " (2/2)"
+    env.put(msg(0, "Thread"), msg(1, copy))
+    assert not env.scan()
+    env.put(msg(2, "link: <https://example.org/article>"))
+    (row,) = env.scan()
+    assert env.desk.rows[row["id"]]["source"] == copy.replace(slot, "https://example.org/article")
+    env.put(msg(3, "updated link: <https://example.org/new>"))
+    (after,) = env.scan()
+    assert after["id"] == row["id"]
+    assert env.desk.rows[row["id"]]["source"] == copy.replace(slot, "https://example.org/new")
+
+
+def test_recover_only_previously_missed_bundles_once(env, monkeypatch):
+    from src.services import social_complete
+
+    s = env
+    s.scan()
+    s.put(msg(0, "Thread"), msg(1, "One (1/2)\nTwo (2/2)"), msg(2, "Only part (2/3)", 2),
+          msg(3, "An unrelated proposal to review.", 3))
+    db = s.db._db
+    db.execute("DELETE FROM social_imports WHERE cid=? AND batch='bundled-copy-v1'", (C,))
+    db.execute("UPDATE social_topics SET checked=rev,verdict='missing_source',detail=? WHERE cid=?",
+               ('{"state":"missing_source"}', C))
+    calls = []
+    original = social_complete.assemble
+
+    def counted(raw, *args, **kwargs):
+        calls.append(raw[0]["ts"])
+        return original(raw, *args, **kwargs)
+
+    monkeypatch.setattr(social_complete, "assemble", counted)
+    (item,) = s.scan()
+    assert s.desk.rows[item["id"]]["ts"] == ts(0)
+    assert s.scan(s.make()) == [item]
+    assert calls == [ts(0)]
+
+
 def test_only_link_mentions_acknowledgement_and_incomplete_card_are_not_copy(env):
     s = env
     link = "https://x.com/semianalysis/status/123456"

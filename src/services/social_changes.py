@@ -32,7 +32,10 @@ _LINK = re.compile(
     r"(?:link|url)(?: (?:here|instead|is|updated))?$|^(?:新|更新|更正|替换|原文|最终)?链接$",
     re.I,
 )
-_SLOT = re.compile(r"\[(?:(?:insert|add) )?(?:link|url|链接)\]", re.I)
+_SLOT = re.compile(
+    r"\[(?:(?:insert|add) )?(?:(?:article|newsletter) )?(?:link|url|链接)(?: to (?:the )?(?:article|newsletter))?\](?!\()",
+    re.I,
+)
 _HANDLE = re.compile(
     r"(?<![\w@])([\w.-]+)(?:['’]s)?\s+(?:official\s+)?(?:(?:X|Twitter)\s+)?"
     r"(?:handle|tag|account)\s*(?:is|:|should be)\s*(@[a-zA-Z0-9_]{1,30})\b",
