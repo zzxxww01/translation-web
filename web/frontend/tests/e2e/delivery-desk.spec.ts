@@ -130,6 +130,35 @@ test('mobile library year, search, reload and return keep older editions separat
   expect(errors).toEqual([]);
 });
 
+test('photo sets keep the author order and reject a stale caption without changing the clipboard', async ({ page }) => {
+  const { item, writes, errors } = await setup(page);
+  Object.assign(item, { historyOnly: true, title: '两组图文',
+    body: '【1/2】测试环境\n甲的配图\n\n【2/2】测试结果\n乙的配图' });
+  Object.assign(item.delivery, { collection: 'social', pack: { kind: 'pictures', count: 3,
+    sha: 'a'.repeat(64), sets: [['1'], ['2', '3']] } });
+  await page.route('**/api/review/p/pack/pictures/**', route => route.fulfill({
+    contentType: 'image/png',
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9p8AAAAASUVORK5CYII=', 'base64'),
+  }));
+  await page.goto('/workbench?list=history&collection=social&task=p');
+  const parts = page.locator('.dl-clips section');
+  await expect(parts).toHaveCount(2);
+  await expect(parts.first().locator('.dl-gallery img')).toHaveCount(1);
+  const second = parts.last().locator('.dl-gallery img');
+  await expect(second).toHaveCount(2);
+  await expect(second.first()).toHaveAttribute('src', /\/pictures\/2\?/);
+  await expect(second.last()).toHaveAttribute('src', /\/pictures\/3\?/);
+  await byName(page, '复制本条配文').last().click();
+  await expect.poll(() => clipboard(page)).toBe('乙的配图');
+  await expect(byName(page, '复制本条配文').first()).toBeEnabled();
+  item.version = '2';
+  await byName(page, '复制本条配文').first().click();
+  await expect(page.getByText(/配文或配图已变动/).first()).toBeVisible();
+  expect(await clipboard(page)).toBe('乙的配图');
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test('archived clips pair independent captions with their source and never mark the collection copied', async ({ page }) => {
   const { item, writes, errors } = await setup(page);
   const clip = { sha: 'b'.repeat(64), width: 720, height: 1280, dual: true, seconds: 35 };

@@ -87,8 +87,11 @@ export function copyCaption(item: ReviewItem, index: number, field: 'title' | 'b
   return writeValidated(text, loadItem(item.id).then(latest => {
     const source = latest.delivery?.pack;
     if (latest.version !== item.version || !canCopyDraft(latest) || source?.sha !== pack.sha ||
-        latest.body !== item.body || JSON.stringify(source.sets) !== JSON.stringify(pack.sets))
-      throw new ApiErrorWrapper('配文或素材已变动，请重新审核', 409);
+        source.kind !== pack.kind || source.count !== pack.count || latest.body !== item.body ||
+        JSON.stringify(source.sets) !== JSON.stringify(pack.sets)) {
+      const message = pack.kind === 'pictures' ? '配文或配图已变动，请重新审核' : '配文或原片已变动，请重新审核';
+      throw new ApiErrorWrapper(message, 409);
+    }
   }));
 }
 
