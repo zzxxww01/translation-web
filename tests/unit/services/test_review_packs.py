@@ -101,6 +101,19 @@ def test_video_is_versioned_and_only_the_selected_rendition_can_be_served(export
     for fid, version, stamp in (("FSKIPPED00", "2", sha), ("F11111111", "1", sha), ("F11111111", "2", "x"*64)):
         with pytest.raises(HTTPException):
             review.download_clip("id", fid, version, stamp)
+    # A same-size overwrite in one filesystem clock tick can preserve every
+    # stat field. Reproduce that case even on high-resolution filesystems.
+    original_stat = type(output).stat
+    stamp_before = output.stat()
+
+    def unchanged_stamp(path, *args, **kwargs):
+        return stamp_before if path == output else original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(output), "stat", unchanged_stamp)
     output.write_bytes(body[:-1] + b"X")
-    with pytest.raises(HTTPException):
-        review.download_clip("id", "F11111111", "2", sha)
+    for download in (False, True):
+        with pytest.raises(HTTPException) as exc:
+            review.download_clip("id", "F11111111", "2", sha, download=download)
+        assert exc.value.status_code == 409
+    output.write_bytes(body)
+    assert review.download_clip("id", "F11111111", "2", sha, download=True).path == output

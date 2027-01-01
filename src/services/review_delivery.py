@@ -7,7 +7,6 @@ import re
 import time
 from collections import Counter, defaultdict
 from datetime import datetime
-from functools import lru_cache
 
 from src.core.file_utils import read_json, write_json_atomic
 from src.services import proof_state, social_intake
@@ -323,9 +322,12 @@ def _pack_file(desk, sha, suffix):
     return path
 
 
-@lru_cache(maxsize=64)
-def _verified_mp4(path, inode, mtime, ctime, size):
-    """A seek can issue dozens of range requests. Verify each immutable file once."""
+def _mp4_digest(path):
+    """Verify the bytes on each request, including a seek to an existing clip.
+
+    A same-length replacement can share both file timestamps with the previous
+    rendition. Streaming bounds memory without trusting a stale digest.
+    """
     h = hashlib.sha256()
     with path.open("rb") as stream:
         if stream.read(8)[4:] != b"ftyp":
@@ -341,7 +343,7 @@ def clip_path(desk, sha, size):
     st = path.stat()
     if not 0 < st.st_size <= 300 * 1024 ** 2 or st.st_size != size:
         raise ValueError("invalid video size")
-    if _verified_mp4(path, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size) != sha:
+    if _mp4_digest(path) != sha:
         raise ValueError("inconsistent video")
     return path
 
