@@ -25,6 +25,26 @@ def msg(n, text, root=0, user=AUTHOR, **kw):
     return dict(ts=ts(n), thread_ts=ts(root), user=user, text=text, **kw)
 
 
+def test_only_explicitly_reviewed_slack_archives_affect_picture_material():
+    from src.services.social_changes import attachments
+
+    f = dict(id="F12345678", mimetype="application/zip", size=120, updated=1)
+    root = msg(0, POST)
+    base = dict(messages=[ts(1)])
+    watched = dict(base, archives=[f["id"]])
+
+    def version(picks, **change):
+        return attachments([root, msg(1, "", files=[dict(f, **change)])], [root], ME, picks=picks)
+
+    original = version(watched)
+    assert original[0] == original[3] == [] and not original[2]
+    assert original != version(watched, updated=2) != version(watched, size=200)
+    assert original != version(watched, mode="tombstone")
+    assert original != version(watched, id="F98765432") == version(base)
+    assert original != version(dict(watched, messages=[]))
+    assert original != attachments([root], [root], ME, picks=watched)
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     db = SlackStore(tmp_path / "mirror.db")
@@ -751,6 +771,18 @@ def first_final(env, text=POST):
     return env.desk._save(r, state="ready", title="初始标题", body="已校对的旧正文", assessed=True)
 
 
+def test_pictures_embedded_in_documents_make_a_post_even_when_combined_copy_is_long(env):
+    from src.services.review_delivery import pack_stamp
+
+    row = dict(first_final(env), kind="文章")
+    row["social"] = dict(row["social"], historyOnly=True, imageIds=[])
+    row["deliveryPack"] = dict(kind="pictures", sha="a" * 64, source=pack_stamp(row), count=3,
+                               pictureCounts=[1, 2])
+    assert env.desk._typed_summary(row)["taskType"] == "图文帖"
+    # Don't infer a pictured post from an obsolete package.
+    assert env.desk._typed_summary(dict(row, source="replacement"))["taskType"] == "长文翻译"
+
+
 def test_user_copy_is_pulled_by_selected_version_after_slack_stops_changing(env):
     from src.services.review_actions import Conflict
 
@@ -1135,3 +1167,28 @@ def test_document_participates_in_a_curated_source_stamp():
     changed = assemble([dict(head, files=[dict(doc, updated=12)])], ME, prior, since=BASE + 100)
     assert changed["mediaStamp"] != original["mediaStamp"]
     assert changed["imageIds"] == [] and not changed.get("asset")
+
+
+def test_saved_copy_extracted_from_a_file_tracks_its_revision_separately_from_photos():
+    from src.services.social_complete import assemble, fragment
+
+    doc = dict(id="F11111111", size=60, updated=22, mimetype="application/zip")
+    head = msg(0, POST, files=[doc])
+    picks = dict(through=ts(0), messages=[ts(0)], archives=[doc["id"]],
+                 textFiles={doc["id"]: [ts(0), 22, 60]})
+    meta = dict(parts=[ts(0)], fragments={ts(0): fragment(head, None)}, historyOnly=True, savedSource=True,
+                mediaPicks=picks)
+    saved = dict(source="Full text extracted from the attachment", body="已手改", manual=True, social=meta, ts=ts(0))
+
+    def result(files):
+        return assemble([dict(head, files=files)], ME, saved, since=BASE + 100)
+
+    original = result([doc])
+    assert original["state"] == "go"
+    image = dict(id="F22222222", mimetype="image/png")
+    assert result([doc, image])["imageIds"] == [image["id"]]
+    for files in ([], [dict(doc, updated=23)], [dict(doc, size=59)], [dict(doc, mode="tombstone")],
+                  [dict(doc, id="F33333333")]):
+        assert result(files) == {"state": "gap", "documentChanged": True}
+    assert result([doc]) == original
+    assert saved["body"] == "已手改"

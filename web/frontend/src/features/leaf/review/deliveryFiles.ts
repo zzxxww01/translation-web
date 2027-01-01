@@ -87,9 +87,82 @@ export function copyCaption(item: ReviewItem, index: number, field: 'title' | 'b
   return writeValidated(text, loadItem(item.id).then(latest => {
     const source = latest.delivery?.pack;
     if (latest.version !== item.version || !canCopyDraft(latest) || source?.sha !== pack.sha ||
-        latest.body !== item.body || JSON.stringify(source.sets) !== JSON.stringify(pack.sets))
-      throw new ApiErrorWrapper('配文或原片已变动，请重新审核', 409);
+        source.kind !== pack.kind || source.count !== pack.count || latest.body !== item.body ||
+        JSON.stringify(source.sets) !== JSON.stringify(pack.sets)) {
+      const message = pack.kind === 'pictures' ? '配文或配图已变动，请重新审核' : '配文或原片已变动，请重新审核';
+      throw new ApiErrorWrapper(message, 409);
+    }
   }));
+}
+
+export function pictureUrl(item: ReviewItem, position: string) {
+  const pack = item.delivery?.pack;
+  if (pack?.kind !== 'pictures' || !/^[1-9]\d*$/.test(position) || Number(position) > pack.count ||
+      !pack.sets?.some(group => group.includes(position)))
+    throw new ApiErrorWrapper('配图已更新，请重新审核', 409);
+  return '/api/review/' + encodeURIComponent(item.id) + '/pack/pictures/' + position + '?' +
+    new URLSearchParams({ version: item.version, sha: pack.sha });
+}
+
+function selectedPicture(item: ReviewItem, id: string, packed: boolean) {
+  if (!canCopyDraft(item)) throw new ApiErrorWrapper('请重新核对配图', 409);
+  if (packed) return pictureUrl(item, id);
+  if (!item.materials?.files.some(f => f.kind === 'image' && f.id === id))
+    throw new ApiErrorWrapper('配图已变动，请刷新重新审核', 409);
+  return fileUrl(id, item.version);
+}
+
+async function readPicture(item: ReviewItem, id: string, packed: boolean) {
+  const url = selectedPicture(item, id, packed);
+  if (!packed) await check(item);
+  const res = await fetch(url, { cache: 'no-store' });
+  if (res.status === 409) throw new ApiErrorWrapper('配图已变动，请刷新重新审核', 409);
+  const mime = res.headers.get('content-type')?.split(';')[0];
+  if (!res.ok) throw new Error('暂时无法读取配图');
+  if (mime !== 'image/png' && mime !== 'image/jpeg') throw new Error('这种格式请点击「取原图」下载');
+  const blob = await res.blob();
+  if (!blob.size) throw new Error('图片内容为空');
+  const current = await loadItem(item.id);
+  if (selectedPicture(current, id, packed) !== url || current.delivery?.mediaStamp !== item.delivery?.mediaStamp ||
+      JSON.stringify(current.delivery?.pack?.sets) !== JSON.stringify(item.delivery?.pack?.sets))
+    throw new ApiErrorWrapper('配图已更新，请重新审核', 409);
+  return blob;
+}
+
+export async function takePicture(item: ReviewItem, position: string) {
+  const blob = await readPicture(item, position, true);
+  save(blob, basename(item.title) + '-配图' + position.padStart(2, '0') + (blob.type === 'image/png' ? '.png' : '.jpg'));
+}
+
+async function clipboardPng(blob: Blob) {
+  if (blob.type === 'image/png') return blob;
+  const image = await createImageBitmap(blob);
+  try {
+    if (image.width * image.height > 16_000_000) throw new Error('图片较大，请点「取原图」');
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('图片无法复制，请取原图');
+    ctx.drawImage(image, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(png => png ? resolve(png) : reject(new Error('图片无法复制，请取原图')), 'image/png');
+    });
+  } finally {
+    image.close();
+  }
+}
+
+export async function copyPicture(item: ReviewItem, id: string, packed: boolean) {
+  const png = readPicture(item, id, packed).then(clipboardPng);
+  void png.catch(() => {});
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+  } catch {
+    await png;
+    throw new Error('浏览器未允许复制图片，请点「取原图」');
+  }
+  await png;
 }
 
 export function clipUrl(item: ReviewItem, fid: string) {

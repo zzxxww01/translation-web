@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import re
+import stat
 import time
+import zipfile
+import zlib
 from collections import Counter, defaultdict
 from datetime import datetime
 
@@ -283,7 +287,7 @@ def sync(desk, allowed, only=None):
 
 
 def pack_stamp(row):
-    """A reviewed subtitle file can survive a caption edit, but not a source replacement."""
+    """A reviewed media package can survive a caption edit, but not a source replacement."""
     s = row["social"]
     return digest([row["source"], s.get("material"), s.get("mediaStamp"), s.get("asset"),
                    s.get("imageIds"), s.get("videoIds")])
@@ -298,6 +302,15 @@ def _pack(row, *, detail=False):
             or not isinstance(data.get("count"), int) or not 1 <= data["count"] <= 100):
         return None
     result = {k: data[k] for k in ("sha", "kind", "count")}
+    if data["kind"] == "pictures":
+        # Only explicit, complete groups can pair individual pictures to copy.
+        # Older archives still support the original whole-package download.
+        counts = data.get("pictureCounts")
+        if (isinstance(counts, list) and counts and all(type(n) is int and n > 0 for n in counts)
+                and sum(counts) == data["count"]):
+            positions = iter(map(str, range(1, data["count"] + 1)))
+            result["sets"] = [[next(positions) for _ in range(n)] for n in counts]
+        return result
     sets = data.get("sets")
     if sets and all(isinstance(group, list) and group for group in sets):
         clips = [fid for group in sets for fid in group]
@@ -358,6 +371,33 @@ def pack_bytes(desk, sha):
     if len(data) > limit or not data.startswith(b"PK\x03\x04") or hashlib.sha256(data).hexdigest() != sha:
         raise ValueError("inconsistent package")
     return data
+
+
+def pack_picture(desk, pack, position):
+    """Read one numbered image in the verified archive's order, without extracting any paths."""
+    if (pack.get("kind") != "pictures" or not pack.get("sets")
+            or not 1 <= position <= pack["count"]):
+        raise ValueError("unmatched picture")
+    data = pack_bytes(desk, pack["sha"])
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = archive.infolist()
+            if len(members) != pack["count"] or len(set(archive.namelist())) != len(members):
+                raise ValueError("wrong picture count")
+            entry = members[position - 1]
+            if (not re.fullmatch(r"[^/\\:\x00-\x1f]+\.(?:png|jpg|jpeg)", entry.filename, re.I)
+                    or stat.S_ISLNK(entry.external_attr >> 16) or entry.flag_bits & 1
+                    or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    or not 0 < entry.file_size <= 16 * 1024 ** 2):
+                raise ValueError("invalid picture entry")
+            image = archive.read(entry)
+    except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
+        raise ValueError("damaged archive") from exc
+    if image.startswith(b"\x89PNG\r\n\x1a\n"):
+        return image, "image/png"
+    if image.startswith(b"\xff\xd8\xff"):
+        return image, "image/jpeg"
+    raise ValueError("invalid picture format")
 
 
 def info(row, shots, *, detail=False):

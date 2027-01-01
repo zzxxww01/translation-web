@@ -233,6 +233,7 @@ def attachments(raw, snippets, owner, *, picks=None):
     # Carry over the reviewed messages, never a detached list of file URLs.
     # Re-read their current files. An edit, removal or newer correction still wins.
     chosen = set((picks or {}).get("messages", ()))
+    archives = set((picks or {}).get("archives", ()))
     order = (picks or {}).get("order", ())
     through = float((picks or {}).get("through", 0))
     images, videos, documents = [], [], {}
@@ -268,6 +269,8 @@ def attachments(raw, snippets, owner, *, picks=None):
                 if not missing(f):
                     clips.append(f)
             elif selected and (mime == "application/msword" or mime.endswith(".wordprocessingml.document")):
+                documents[f["id"]] = f
+            elif selected and f["id"] in archives and (f.get("filetype") == "zip" or mime == "application/zip"):
                 documents[f["id"]] = f
             elif not mime or mime.startswith("image/") or missing(f):
                 new.append(f)

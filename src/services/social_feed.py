@@ -628,6 +628,8 @@ def reconcile(desk, allowed, c, sources, folder, skipped, busy, mentions, proact
             note = reasons.get(status, "等正式发布或补齐素材")
             if desk.complete_only:
                 note = "等待 Slack 同步完整讨论串" if status == "gap" else "等待补齐 Slack 原稿"
+                if current.get("documentChanged"):
+                    note = "Slack 原文附件已变动，旧稿已保留，等待核对新附件"
                 if current.get("repostLinks"):
                     note = "只收到转发链接，等待可翻译的正文"
                 if status == "noise":

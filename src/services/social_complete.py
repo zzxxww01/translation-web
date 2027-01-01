@@ -246,6 +246,17 @@ def assemble(raw, owner, prior, *, since, referral=False):
     t = raw[0]["ts"]
     old = prior.get("social", {})
     messages = {m["ts"]: m for m in raw}
+    # Copy extracted from a particular file is no longer verified if that file
+    # disappears or changes in place, even when its Slack message is unchanged.
+    picks = old.get("mediaPicks")
+    if old.get("savedSource") and (expected := (picks or {}).get("textFiles")):
+        observed = {
+            f["id"]: [m["ts"], f.get("updated"), f.get("size")]
+            for m in raw if m["ts"] in picks["messages"] and m.get("user") not in (None, owner)
+            for f in gate.files(m) if f["id"] in expected and not delta.missing(f)
+        }
+        if observed != expected:
+            return dict(state="gap", documentChanged=True)
     tags = [
         m
         for m in raw
@@ -301,7 +312,6 @@ def assemble(raw, owner, prior, *, since, referral=False):
     if changes is None:
         return dict(state="gap")
     fragments = {m["ts"]: fragment(m, card) for m in snippets}
-    picks = old.get("mediaPicks")
     images, media_stamp, missing, videos = delta.attachments(raw, snippets, owner, picks=picks)
     # Deleted Slack media must not erase an existing, complete text translation.
     if (

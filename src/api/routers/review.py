@@ -377,6 +377,21 @@ def download_pack(key: str, version: str, sha: str):
     })
 
 
+@router.get("/{key}/pack/pictures/{position}")
+def download_picture(key: str, position: int, version: str, sha: str):
+    desk, _ = _current()
+    pack = _current_pack(key, version, sha)
+    try:
+        data, mime = review_delivery.pack_picture(desk, pack, position)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(409, "配图已变动，请刷新后重试") from exc
+    if _current()[0].path != desk.path or _current_pack(key, version, sha) != pack:
+        raise HTTPException(409, "工作台或配图已更新，请刷新后重试")
+    return Response(data, media_type=mime, headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
+
+
 @router.get("/{key}/clips/{fid}")
 def download_clip(key: str, fid: str, version: str, sha: str, download: bool = False):
     desk, _ = _current()

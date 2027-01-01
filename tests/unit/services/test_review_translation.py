@@ -197,6 +197,37 @@ def test_ranges_do_not_change_signs_scales_models_or_unrelated_counts():
         assert expand_ranges(raw) == raw
 
 
+def test_positive_growth_range_with_shared_percentage():
+    from src.services.proof_guard import defects
+    from src.services.review_numbers import expand_ranges
+
+    source = "Expected growth +15–20%."
+    body = "预计增长 15% 至 20%。"
+    assert not review._inspect(source, body)[1]
+    assert not defects(source, body, body, "增长预期")
+    for bad in ("预计增长 15 至 21%。", "预计增长 -15% 至 20%。", "预计增长 15 到 20 个百分点。"):
+        assert review._inspect(source, bad)[1]
+        assert defects(source, body, bad, "增长预期")
+    for raw in ("AB+15-20%", "1+15-20%", "-15–20%", "+15 to -20%", "15+20%"):
+        assert expand_ranges(raw) == raw
+
+
+@pytest.mark.parametrize("prefix", ["RMB 29.5bn", "CNY29.5bn", "RMB 29.5 bn"])
+def test_bn_is_billion_only_for_an_explicit_currency(prefix):
+    from src.services.proof_guard import defects
+    from src.services.review_numbers import expand_ranges
+
+    source = f"Expected size {prefix} (~$4.3bn)."
+    body = "规模为 295 亿元人民币（约 43 亿美元）。"
+    assert not review._inspect(source, body)[1]
+    assert not defects(source, body, body, "发行规模")
+    for bad in [body.replace("295", "29.5"), body.replace("美元", "欧元"), body.replace("43 亿", "43 万")]:
+        assert review._inspect(source, bad)[1]
+        assert defects(source, body, bad, "发行规模")
+    for raw in ("AT4bn", "4bn", "USD4bnAccelerator", "GBP4bnp", "4 kW", "ABUSD4bn"):
+        assert expand_ranges(raw) == raw
+
+
 def test_equivalent_model_sizes_and_reciprocal_but_not_a_different_divisor():
     from src.services.proof_guard import defects
 

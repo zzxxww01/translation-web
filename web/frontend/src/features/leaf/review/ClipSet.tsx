@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Copy, Download, Play, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ReviewItem } from './api';
@@ -29,16 +29,22 @@ function Clip({ item, fid, single }: { item: ReviewItem; fid: string; single: bo
   </div>;
 }
 
-export function ClipSet({ item, parts }: { item: ReviewItem; parts: ReturnType<typeof captionParts> }) {
+export function ClipSet({ item, parts, pictures }: {
+  item: ReviewItem; parts: ReturnType<typeof captionParts>; pictures: (positions: string[]) => ReactNode;
+}) {
   const { run, busy } = useDelivery();
   const pack = item.delivery?.pack;
   if (!pack?.sets) return null;
-  if (!parts.length) return <>{pack.sets.flat().map(fid =>
-    <Clip key={fid} item={item} fid={fid} single={pack.count === 1} />)}</>;
+  function materials(files: string[]) {
+    return pack?.kind === 'pictures' ? pictures(files) :
+      files.map(fid => <Clip key={fid} item={item} fid={fid} single={pack?.count === 1} />);
+  }
+  if (!parts.length) return <>{materials(pack.sets.flat())}</>;
   function copy(index: number, field: 'title' | 'body') {
     run(async () => {
       await copyCaption(item, index, field);
-      toast.success('已复制第 ' + (index + 1) + ' 条' + (field === 'title' ? '标题' : '配文'));
+      toast.success('已复制第 ' + (index + 1) + ' 条' + (field === 'title' ? '标题' : '配文'),
+        { id: 'copy-caption', duration: 1500 });
     });
   }
   return <div className="dl-clips">{parts.map((part, i) =>
@@ -50,7 +56,7 @@ export function ClipSet({ item, parts }: { item: ReviewItem; parts: ReturnType<t
           <button className="dl-btn" data-style="primary" disabled={busy} onClick={() => copy(i, 'body')}><Copy />复制本条配文</button>
         </div>
       </header>
-      {part.files.map(fid => <Clip key={fid} item={item} fid={fid} single={false} />)}
+      {materials(part.files)}
       <div className="dl-text">{part.body.split(/\r?\n\r?\n/).map((p, n) => <p key={n}>{p}</p>)}</div>
     </section>)}</div>;
 }

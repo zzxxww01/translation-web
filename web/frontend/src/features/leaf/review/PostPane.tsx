@@ -8,7 +8,8 @@ import { canCopyDraft, confirmCopy, detailKey, displayTime, loadItem, updateItem
   type Platform, type ReviewItem, type ReviewSummary } from './api';
 import { groupOf, promptFor, taskType } from './taskGroups';
 import { platforms, type Row } from './deliveryRows';
-import { captionParts, cutFile, fileUrl, takeCut, takeImages, takePack, takeVideo } from './deliveryFiles';
+import { captionParts, copyPicture, cutFile, fileUrl, pictureUrl, takeCut, takeImages, takePack, takePicture,
+  takeVideo } from './deliveryFiles';
 import { ClipSet } from './ClipSet';
 import { type ButtonStep, Guide, Heading, Jump, Status, Steps } from './DeliveryControls';
 import { useDelivery } from './useDelivery';
@@ -16,35 +17,61 @@ import { Cut } from './MediaPane';
 import { postTiming } from './postTiming';
 
 type Picture = { id: string; name?: string; at?: number };
-function Gallery({ images, version, receipts }: { images: Picture[]; version?: string; receipts?: boolean }) {
+function Gallery({ images, version, receipts, item, packed = false }: {
+  images: Picture[]; version?: string; receipts?: boolean; item?: ReviewItem; packed?: boolean;
+}) {
+  const { run, busy } = useDelivery();
   const [index, select] = useState(0);
+  const [failed, fail] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const current = images[index] || images[0];
+  const url = (image: Picture) => packed && item ? pictureUrl(item, image.id) : fileUrl(image.id, version);
   if (!images.length) return null;
   function shift(by: number) {
+    setFeedback('');
     select(old => (old + by + images.length) % images.length);
   }
   return <>
     <div className="dl-gallery">
       {images.map((image, i) => <button key={image.id} title={image.name} onClick={() => {
         select(i);
+        setFeedback('');
+        setOpen(true);
         dialog.current?.showModal();
       }}>
-        <img src={fileUrl(image.id, version)} alt={(receipts ? '回图 ' : '配图 ') + (i + 1)} loading="lazy"/>
+        <img src={url(image)} alt={(receipts ? '回图 ' : '配图 ') + (i + 1)} loading="lazy"
+          onError={() => fail(true)} />
         <span>{image.at ? displayTime(image.at) : i + 1}</span>
       </button>)}
     </div>
-    <dialog className="dl-zoom" ref={dialog} aria-label={receipts ? '回传截图' : '配图大图'} onKeyDown={e => {
+    {failed && <p className="dl-hint" role="alert">有图片未能加载，请刷新核对素材。</p>}
+    <dialog className="dl-zoom" ref={dialog} aria-label={receipts ? '回传截图' : '配图大图'}
+      onClose={() => setOpen(false)} onKeyDown={e => {
       if (e.key === 'ArrowRight') shift(1);
       if (e.key === 'ArrowLeft') shift(-1);
     }} onClick={e => { if (e.target === dialog.current) dialog.current?.close(); }}>
       <div><button disabled={images.length === 1} onClick={() => shift(-1)} aria-label="上一张"><ChevronLeft /></button>
         <span>{index + 1} / {images.length}</span>
         <button disabled={images.length === 1} onClick={() => shift(1)} aria-label="下一张"><ChevronRight /></button>
-        <a href={fileUrl(current.id, version)} download={current.name || current.id}><Download />取原图</a>
+        {item && typeof navigator.clipboard?.write === 'function' && typeof ClipboardItem !== 'undefined' &&
+          <button disabled={busy} className="dl-duplicate" onClick={() => run(async () => {
+            try {
+              await copyPicture(item, current.id, packed);
+              setFeedback('已复制图片');
+            } catch (error) {
+              setFeedback(error instanceof Error ? error.message : '请点击「取原图」');
+              throw error;
+            }
+          })}>复制图片</button>}
+        {packed && item ? <button disabled={busy} className="dl-original" onClick={() => run(() => takePicture(item, current.id))}>
+          <Download />取原图</button> :
+          <a href={url(current)} download={current.name || current.id}><Download />取原图</a>}
         <button onClick={() => dialog.current?.close()} aria-label="关闭图片"><X /></button>
       </div>
-      <img key={current.id} alt={current.name || '放大查看'} src={fileUrl(current.id, version)} />
+      {feedback && <p className="dl-hint" role="status">{feedback}</p>}
+      {open && <img key={current.id} alt={current.name || '放大查看'} src={url(current)} />}
     </dialog>
   </>;
 }
@@ -129,7 +156,9 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
   const note = meta?.note || (meta?.origin === '帖子页保存稿' ? '已与帖子页保存稿对齐，保留选定的标题和正文。'
     : meta?.origin === '回图核对稿' ? '已按你的回图核对文案。'
     : item.manual ? '保留了你改过的版本。' : '已翻译并润色。');
-  const status = pack?.kind === 'pictures' ? '图片包包含 ' + pack.count + ' 张原图。'
+  const status = pack?.kind === 'pictures' ? (parts.length
+    ? parts.length + ' 条配文已配好 ' + pack.count + ' 张原图。点图可单独下载。'
+    : '图片包包含 ' + pack.count + ' 张原图。')
     : media && file ? '默认取带字幕的成片，原片仅供对照。'
     : images.length ? '已按原帖顺序整理 ' + images.length + ' 张图。' : '';
   function take(key: 'title' | 'body') {
@@ -184,7 +213,8 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
       <Related row={row} />
       {media && !pack && (related && output ? <Cut note={related} output={output} row={row} /> :
         !item.historyOnly && <Guide warning>字幕成片尚未就绪，配文可单独取用。<Jump url={item.assetUrl}>核对视频来源</Jump></Guide>)}
-      {!!images.length && <Gallery key={item.version} images={images} version={item.version} />}
+      {!!images.length && (held || pack?.kind !== 'pictures' || !pack.sets) &&
+        <Gallery key={item.version} images={images} version={item.version} item={held ? undefined : item} />}
       {item.materials?.quote && <div className="dl-links"><Jump url={item.materials.quote}>查看引用原帖</Jump></div>}
       {edit ? <div className="dl-editing" onKeyDown={e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); save(); }
@@ -193,8 +223,10 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
         <label>正文<textarea value={edit.draft.body} disabled={busy} rows={14}
           onChange={e => set({ ...edit, draft: { ...edit.draft, body: e.target.value } })} /></label>
       </div> : <>
-        {!held && pack?.kind === 'subtitle' && <>
-          <ClipSet key={item.version + pack.sha} item={item} parts={parts} />
+        {!held && pack?.sets && <>
+          <ClipSet key={item.version + pack.sha} item={item} parts={parts}
+            pictures={positions => <Gallery item={item} packed
+              images={positions.map(id => ({ id, name: item.title + '-配图' + id }))} />} />
           {clip && <div className="dl-links">
             <button disabled={busy} onClick={() => run(() => takePack(item))}>
               <Download />{images.length ? '取配图和字幕文件' : '取可编辑字幕'}</button>
@@ -230,7 +262,7 @@ export function PostPane({ row, post }: { row: Row; post: ReviewSummary }) {
       <button className="dl-btn" data-style="primary" disabled={busy || mismatch} onClick={save}>保存手改</button>
     </div></footer> :
       <Steps row={row} actions={actions} hint={internal ? '内部跟进，无需发布' : held ? row.action :
-        parts.length ? '逐条复制配文，字幕可一次下载' :
+        parts.length ? (pack?.kind === 'pictures' ? '逐条复制配文，配图可一次下载' : '逐条复制配文，字幕可一次下载') :
         media && !file && !pack && !item.historyOnly ? '配文可先取用，成片仍待补齐' : '按顺序取用，复制后留在本篇'} />}
   </>;
 }

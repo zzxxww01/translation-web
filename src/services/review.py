@@ -148,6 +148,10 @@ class Desk:
         summary = _summary(row)
         if row.get("social", {}).get("asset") or row.get("social", {}).get("videoIds"):
             return dict(summary, taskType="视频配文")
+        if row.get("deliveryPack") and row.get("social"):
+            pack = review_delivery._pack(row)
+            if pack and pack["kind"] == "pictures" and pack.get("sets"):
+                return dict(summary, taskType="图文帖")
         stamp = (row.get("fingerprint"), row["kind"])
         with self.lock:
             cached = self._task_types.get(row["id"])

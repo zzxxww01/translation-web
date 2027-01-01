@@ -67,7 +67,7 @@ export function Steps({ row, actions, hint, children }: {
   const completed = actions.filter(done).length;
   const text = row.changed.length ? row.changed.map(k => labels[k]).join('、') + '已更新，请重新取用'
     : completed && completed === actions.length && row.meta?.pack?.sets && row.meta.pack.sets.length > 1
-      ? '已下载字幕，配文可在每条下方复制'
+      ? (row.meta.pack.kind === 'pictures' ? '已下载配图' : '已下载字幕') + '，配文可逐条复制'
     : completed && completed === actions.length ? '已全部取用，可再次复制'
     : completed ? '已取 ' + completed + ' / ' + actions.length + ' 项，稍后可继续' : hint;
   return <footer className="dl-steps">
