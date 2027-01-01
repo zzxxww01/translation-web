@@ -12,6 +12,7 @@ from pathlib import Path
 
 try:
     from markdown_it import MarkdownIt
+    from markdown_it.rules_inline import emphasis
     from pygments import highlight
     from pygments.lexers import get_lexer_by_name, guess_lexer
     from pygments.formatters import HtmlFormatter
@@ -101,6 +102,38 @@ def _repair_math_fragment(raw: str) -> str:
     return normalize_math_fragment(raw)
 
 
+def _chinese_emphasis(state, silent):
+    """Keep the normal Markdown parser, including its code and escape handling."""
+    pos = state.pos
+    if not emphasis.tokenize(state, silent):
+        return False
+    if state.pos - pos == 2 and state.src[pos] == "*":
+        left = state.src[pos - 1] if pos else ""
+        right = state.src[state.pos:state.pos + 1]
+        # Chinese prose has no space after punctuation. CommonMark would open
+        # another span after a full stop or fail to open before a link.
+        if left and right:
+            for delim in state.delimiters[-2:]:
+                if (left in "。，：；、？！）》】」』”’" and right.isalnum()
+                        or left in ':)]"' and "\u3400" <= right <= "\u9fff"):
+                    delim.close = True
+                if "\u3400" <= left <= "\u9fff" and right in '[（《【「『“‘"':
+                    delim.open = True
+    return True
+
+
+def _ordinal_marker(state, silent):
+    # Imported ordinal superscripts such as 7^th^ sometimes become 7^日^.
+    pos = state.pos
+    if (not pos or state.src[pos] != "^" or not state.src[pos - 1].isdigit()
+            or state.src[pos:pos + 3] not in ("^日^", "^位^", "^名^")):
+        return False
+    if not silent:
+        state.pending += state.src[pos + 1]
+    state.pos += 3
+    return True
+
+
 class WechatFormatter:
     """微信公众号格式转换器"""
 
@@ -118,6 +151,8 @@ class WechatFormatter:
             raise ImportError("markdown-it-py is required. Install: pip install markdown-it-py")
 
         self.md = MarkdownIt("commonmark", {"html": True})
+        self.md.inline.ruler.at("emphasis", _chinese_emphasis)
+        self.md.inline.ruler.before("text", "chinese_ordinal", _ordinal_marker)
         self.md.enable(["table", "strikethrough"])
         self._executor_finalizer = weakref.finalize(
             self,
@@ -207,10 +242,10 @@ class WechatFormatter:
 
     # 数学公式。块级在前，避免 `$$` 被行内规则拆成两个空公式。
     # 行内 `$...$` 用 Pandoc 规则：开定界符后非空白、闭定界符前非空白、闭定界符后
-    # 不跟数字——否则「$100 到 $200」这类价格会被当成公式。
+    # 不跟数字。单价的货币单位（$/kW、$/MWh）也不能当开闭定界符。
     _MATH_PATTERN = re.compile(
         r"(?P<block>\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])"
-        r"|(?P<inline>\\\([\s\S]*?\\\)|\$(?![\s$])[^$\n]*[^\s$]\$(?![\d$]))"
+        r"|(?P<inline>\\\([\s\S]*?\\\)|\$(?![\s$/])[^$\n]*[^\s$]\$(?![\d$/]))"
     )
     # 占位符必须是纯小写字母数字：任何标点都可能被 CommonMark 解释掉。
     _MATH_TOKEN = "xxmathxx{index}xx"

@@ -116,6 +116,7 @@ export function ArticlePane({ row, note, output }: { row: Row; note: Followup; o
     <div className={'dl-scroll' + (ready ? ' dl-article' : '')}>
       <div className="dl-paper">
         <Heading row={row} label={restored ? '已发稿修复副本 · ' + row.tag
+          : note.archiveKind === 'library' ? '往期 · ' + row.tag
           : archived ? '历史长文 · ' + row.tag : row.history ? '公众号 · 历史未确认' : '公众号图文'} title={title} />
         {ready ? <>
           <Guide>

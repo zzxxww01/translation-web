@@ -11,7 +11,7 @@ import { boardKey, CopyFailure, detailKey, displayTime, type Platform, type Revi
 import { useAgendaView } from './deskRoute';
 import { localProgress } from './localProgress';
 import { kindOrder, workNames, type WorkFilter } from './taskGroups';
-import { archiveDate, buildRows, filterRows, lanes, type Row } from './deliveryRows';
+import { archiveDate, archiveYear, buildRows, filterRows, lanes, type Row } from './deliveryRows';
 import { Panels, type Modal } from './Panels';
 import { DeliveryContext } from './useDelivery';
 import { Jump } from './DeliveryControls';
@@ -42,7 +42,7 @@ type Props = { board: ReviewBoard; fetching: boolean; failed: boolean };
 export function DeliveryDesk(props: Props) {
   const filters = useAgendaView();
   const { category, kind, direct } = filters;
-  return <Desk key={JSON.stringify([category, kind, direct, filters.edition, filters.collection])} {...props} filters={filters} />;
+  return <Desk key={JSON.stringify([category, kind, direct, filters.edition, filters.year, filters.collection])} {...props} filters={filters} />;
 }
 
 function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnType<typeof useAgendaView> }) {
@@ -51,7 +51,7 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
   const navigate = useNavigate();
   const params = new URLSearchParams(search);
   const requested = params.get('review') || params.get('task');
-  const { category, kind, direct, query, filterBy, edition, collection } = filters;
+  const { category, kind, direct, query, filterBy, edition, year, collection } = filters;
   const [modal, show] = useState<Modal | null>(null);
   const [busy, wait] = useState(false);
   const lock = useRef(false);
@@ -62,6 +62,14 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
   const inCollection = (type: WorkFilter) => !collection || type === 'post' || type === 'media';
   const recovered = filterRows(rows, { category: 'history', collection: 'social' }).length;
   const translated = filterRows(rows, { category: 'history', kind: 'article', edition: 'translated' }).length;
+  const years = new Map<string, number>();
+  if (category === 'history' && kind === 'article') {
+    for (const row of rows) {
+      if (row.note?.archiveKind !== 'library' || !row.date) continue;
+      const y = archiveYear(row.date);
+      years.set(y, 1 + (years.get(y) || 0));
+    }
+  }
   const [first] = useState(matching[0]?.id);
   const current = requested ? rows.find(r => r.id === requested || r.related?.id === requested ||
     (r.addendum && 'patch-' + r.addendum.version === requested))
@@ -69,9 +77,10 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
   const outside = current && !matching.includes(current);
   const listed = outside ? [current, ...matching] : matching;
   const at = listed.findIndex(r => r.id === current?.id);
-  const [originalOrder] = useState(listed.map(r => r.id));
-  const ordered = originalOrder.map(id => listed.find(r => r.id === id)).filter((r): r is Row => !!r);
-  for (const row of listed) if (!originalOrder.includes(row.id)) ordered.push(row);
+  const [originalOrder] = useState(() => new Set(listed.map(r => r.id)));
+  const byId = new Map(listed.map(row => [row.id, row]));
+  const ordered = Array.from(originalOrder, id => byId.get(id)).filter((r): r is Row => !!r);
+  for (const row of listed) if (!originalOrder.has(row.id)) ordered.push(row);
   const position = ordered.findIndex(r => r.id === current?.id);
   const prev = ordered[position - 1];
   const next = ordered[position + 1];
@@ -219,11 +228,20 @@ function Desk({ board, fetching, failed, filters }: Props & { filters: ReturnTyp
               </button>
             </div>}
           {history && kind === 'article' && <div className="dl-kinds dl-editions" role="group" aria-label="历史长文分类">
-            {([[undefined, '全部'], ['translated', '新补译'], ['saved', '留存稿'], ['restored', '已发修复']] as const)
+            {([[undefined, '全部'], ['translated', '新补译'], ['saved', '留存稿'], ['restored', '已发修复'], ['library', '往期']] as const)
+              .filter(([value]) => value !== 'library' || years.size || edition === value)
               .map(([value, label]) => <button key={label} aria-pressed={edition === value}
-                onClick={() => filterBy({ edition: value })}>
-                {label}<span>{filterRows(rows, { ...filters, edition: value }).length}</span>
+                onClick={() => filterBy({ edition: value, year: undefined })}>
+                {label}<span>{filterRows(rows, { ...filters, edition: value, year: undefined }).length}</span>
               </button>)}
+          </div>}
+          {edition === 'library' && <div className="dl-filters dl-years">
+            <select aria-label="往期原文年份" value={year || ''} onChange={e => filterBy({ year: e.target.value || undefined })}>
+              <option value="">全部年份</option>
+              {year && !years.has(year) && <option value={year}>{year} 年 · 0</option>}
+              {[...years.keys()].sort().reverse().map(y => <option value={y} key={y}>{y} 年 · {years.get(y)}</option>)}
+            </select>
+            <span>按原文日期归档 · 不占今日待办</span>
           </div>}
           {outside && <button className="dl-warning" onClick={() => choose()}>当前稿件在筛选范围外 · 返回原列表</button>}
           <div ref={list} className="dl-list">

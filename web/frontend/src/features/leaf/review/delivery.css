@@ -75,8 +75,10 @@
 .dl-kinds span { font-size: 11px; color: var(--muted); }
 .dl-kinds [aria-pressed=true],.dl-kinds [aria-pressed=true] span { background: var(--mint); color: var(--green); font-weight: 650; }
 .dl-count { flex-wrap: wrap; }
-.dl-editions { margin-top: 4px; }
+.dl-editions { margin-top: 4px; flex-wrap: wrap; }
 .dl-editions button { font-size: 12px; gap: 3px; }
+.dl-years { margin: 5px 3px; color: var(--muted); flex-wrap: wrap; }
+.dl-years span { font-size: 11.5px; min-height: auto; padding: 0; color: inherit; }
 .dl-list { padding: 0 3px 6px; }
 .dl-list h3 { margin: 14px 6px 6px; font-size: 12px; color: #53675e; font-weight: 650; letter-spacing: .4px; }
 .dl-list h3 span { font-size: 12px; font-weight: 500; }
@@ -144,6 +146,9 @@
 .dl-more { border-top: 1px solid #e6ece7; padding: 12px 0; margin: 0; color: #3d4944; }
 .dl-more summary { color: var(--green); font-size: 13.5px; }
 .dl-more[open] summary { margin-bottom: 12px; }
+.dl-timing { border: 0; border-radius: 6px; padding: 9px 14px; background: #fff8ec; font-size: 13px; overflow-wrap: anywhere; }
+.dl-timing summary { color: #80451a; font-weight: 600; line-height: 1.65; }
+.dl-timing summary span { margin-left: 12px; color: #785527; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
 .dl-more p,.dl-timeline p { white-space: pre-wrap; margin: 7px 0; line-height: 1.78; }
 .dl-more video,.dl-more audio { max-width: 100%; max-height: 400px; }
 .dl-clip { margin: 10px 0; border-radius: 8px; background: #f5f7f5; }

@@ -220,6 +220,12 @@ def test_private_archive_is_copyable_only_with_owner_and_current_markdown(monkey
     assert not q.items() and article.read_text(encoding="utf-8") == text
     write_json_atomic(shelf / "index.json", [dict(item, archiveKind="translated")])
     assert wa.history(q, [], desk=desk)[0]["archiveKind"] == "translated"
+    write_json_atomic(shelf / "index.json", [dict(item, archiveKind="library")])
+    edition, = wa.history(q, [], desk=desk)
+    assert edition["archiveKind"] == "library" and edition["historyOnly"]
+    assert client.get(base, params=params).status_code == 200
+    write_json_atomic(shelf / "index.json", [dict(item, archiveKind="library", sentProject="my-article")])
+    assert not wa.history(q, [], desk=desk)
     published = {"at": "2026-12-01T00:00:00+00:00", "digest": "old"}
     restored = dict(item, archiveKind="restored", sentProject="my-article", sentStamp=semianalysis.digest(published))
     main = NS(id="my-article", original_url=item["url"], variant_of=None, primary_target=None)
@@ -309,6 +315,13 @@ def test_quoted_post_uses_identical_media_id_only_for_missing_newsletter_thumbna
         with pytest.raises(UnsafeResourceError):
             wi._source(None, "project", url)
         assert seen == [url]
+
+
+def test_bare_contact_address_is_kept_as_mail_not_a_relative_web_page():
+    soup = ed.layout("[联系销售](Sales@example.com) 和 [联系](mailto:ops@example.org) "
+                     "[相对链接](internal/doc.pdf) [假地址](admin@example.org/foo)")
+    assert [link["href"] for link in soup.select("a[href]")] == ["mailto:Sales@example.com", "mailto:ops@example.org"]
+    assert "相对链接" in soup.get_text() and "假地址" in soup.get_text()
 
 
 def test_renaming_a_frozen_article_keeps_the_same_polished_body_and_embedded_gallery(tmp_path, monkeypatch):

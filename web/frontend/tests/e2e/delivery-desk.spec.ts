@@ -11,7 +11,7 @@ async function setup(page: Page, restored = false) {
     titleStamp: 'title', bodyStamp: 'body', mediaStamp: '', screens: [] };
   const item = { id: 'p', version: '1', title: '气象周报', body: '周五有雨', state: 'ready', kind: '帖子',
     taskType: '图文帖', platform: '小红书', postedAt: 44, chars: 4, delivery: meta, completeOnly: true, manual: true,
-    who: 'A', warnings: [], checks: [], thread: [], reason: '', materials: { files: [] } };
+    who: 'A', warnings: [], checks: [], thread: [] as { time: number; who: string; text: string }[], reason: '', materials: { files: [] } };
   const note = { version: '1', state: 'open', author: 'B', postedAt: 40, draft: '', note: 'Any news?' };
   const usage: Record<string, Record<string, Record<string, unknown>>> = {};
   const workspace = {
@@ -76,8 +76,59 @@ async function setup(page: Page, restored = false) {
     if (path === '/wechat/articles/' + article + '/copy' && data.version === grant.version) return json(permit);
     return route.fulfill({ status: 400 });
   });
-  return { writes, usage, permit, errors, item };
+  return { writes, usage, permit, errors, item, workspace };
 }
+
+test('Slack timing stays with its platform and outside the copied caption', async ({ page }) => {
+  const { item, writes, errors } = await setup(page);
+  item.thread.push(
+    { who: 'Editor', time: 100, text: 'Please schedule for posting around 6/7 Jan, delay it for X' },
+    { who: 'Colleague', time: 200, text: 'Sure will post it around 7th Jan' },
+  );
+  await page.goto('/workbench?review=p');
+  await page.getByText(/Slack 排期 · X/).click();
+  await expect(page.locator('.dl-timing')).toContainText('6 日或 7 日');
+  await expect(page.locator('.dl-timing')).toContainText('Colleague');
+  expect(writes).toEqual([]);
+  await byName(page, '复制正文').click();
+  await expect.poll(() => clipboard(page)).toBe('周五有雨');
+  expect(writes.join(' ')).not.toContain('published');
+  expect(errors).toEqual([]);
+});
+
+test('mobile library year, search, reload and return keep older editions separate', async ({ page }) => {
+  const { workspace, errors, writes } = await setup(page);
+  for (const year of [2021, 2025]) {
+    const id = 'archive-' + year;
+    const title = year + ' 年周报';
+    workspace.articles.push({ ...workspace.articles[0], id, title, archiveKind: 'library',
+      postedAt: Date.UTC(year, 6, 1) / 1000,
+      production: [{ ...workspace.articles[0].production[0], project: id }] });
+  }
+  await page.setViewportSize({ width: 360, height: 730 });
+  await page.goto('/workbench?list=history&work=article&edition=library');
+  const year = page.getByLabel('往期原文年份');
+  await expect(page.locator('.dl-row')).toHaveCount(2);
+  await year.selectOption('2021');
+  await expect(page).toHaveURL(/edition=library&year=2021/);
+  await page.reload();
+  await expect(year).toHaveValue('2021');
+  await expect(page.locator('.dl-row')).toHaveCount(1);
+  await expect(page.locator('.dl-row')).toContainText('2021 年周报');
+  const search = page.getByLabel('搜索全部任务');
+  await search.fill('2025 年周报');
+  await expect(page.locator('.dl-row')).toHaveCount(0);
+  await year.selectOption('');
+  await expect(page.locator('.dl-row')).toContainText('2025 年周报');
+  await search.clear();
+  await page.locator('.dl-editions button').filter({ hasText: '新补译' }).click();
+  await expect(year).toHaveCount(0);
+  await expect(page.locator('.dl-row')).toHaveCount(1);
+  await byName(page, '回今日').click();
+  await expect(page.locator('.dl-row')).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
 
 test('archived clips pair independent captions with their source and never mark the collection copied', async ({ page }) => {
   const { item, writes, errors } = await setup(page);
