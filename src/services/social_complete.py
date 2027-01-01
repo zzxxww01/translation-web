@@ -153,7 +153,9 @@ def body(raw, owner, focus):
             author = user
         if not label and (CHAT.match(line) or gate.RELEASE.match(line) or gate.FUTURE.match(line)
                           or delta.correction(text) or delta.internal(text)
-                          or (m is not raw[0] and gate.files(m) and delta._GRAPHIC.search(line) and len(line) < 68)):
+                          or (m is not raw[0] and gate.files(m) and (
+                              delta.artwork_part(text) or (delta._GRAPHIC.search(line) and len(line) < 68)
+                          ))):
             continue
         bundled = _bundled_numbers(LABEL.sub("", text))
         if bundled is not None:

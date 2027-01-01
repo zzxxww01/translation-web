@@ -66,6 +66,39 @@ _POST_GRAPHIC = re.compile(
     r"(?:(?:additional |more |extra )?(?:images?|pictures?|charts?|graphics?|figures?|pics?|配图|补图|图)"
     r"(?: for (?:the |this )?(?:post|thread|tweet|article|carousel))?|这张图配正文|这(?:张|些)是配图)[.! :：]*", re.I,
 )
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+_PART_ART = re.compile(
+    r"(?:source: [\w& .-]{1,40},\s*)?(?:updated |corrected |replacement |new )?"
+    r"(?:pictures?|pics?|images?|charts?|graphics?|figures?) for (?:the )?"
+    r"(?:(?:tweet|post|message|thread|part) #?([1-9]\d?)|"
+    r"([1-9]\d?(?:st|nd|rd|th)?|" + "|".join(_ORDINALS) + r") (?:tweet|post|message|thread|part))"
+    r"|(?:更新|更正)?(?:第\s*([1-9]\d?)\s*[条段]的?配图|图配第\s*([1-9]\d?)\s*[条段])", re.I,
+)
+
+
+def artwork_part(text):
+    """Only a whole instruction assigns an image to a particular part."""
+    match = _PART_ART.fullmatch(text.strip(" .*:：。!"))
+    if not match:
+        return None
+    token = next(x for x in match.groups() if x).lower()
+    return _ORDINALS.index(token) + 1 if token in _ORDINALS else int(re.match(r"\d+", token)[0])
+
+
+def _place(images, positions, number, new, replace):
+    insert = len(images)
+    if replace:
+        for i in reversed(range(len(images))):
+            if positions.get(images[i]["id"]) == number:
+                insert = i
+                del images[i]
+    images[insert:insert] = new
+    positions.update({f["id"]: number for f in new})
+    # A cover or any other unnumbered graphic keeps its place.
+    slots = [i for i, f in enumerate(images) if f["id"] in positions]
+    ordered = sorted((images[i] for i in slots), key=lambda f: positions[f["id"]])
+    for i, file in zip(slots, ordered):
+        images[i] = file
 
 
 def audit(text):
@@ -200,8 +233,10 @@ def attachments(raw, snippets, owner, *, picks=None):
     # Carry over the reviewed messages, never a detached list of file URLs.
     # Re-read their current files. An edit, removal or newer correction still wins.
     chosen = set((picks or {}).get("messages", ()))
+    order = (picks or {}).get("order", ())
     through = float((picks or {}).get("through", 0))
     images, videos, documents = [], [], {}
+    positions = {}
     superseded = redistributed(snippets) | set((picks or {}).get("exclude", ()))
     replacement = None
     for m in raw:
@@ -244,11 +279,15 @@ def attachments(raw, snippets, owner, *, picks=None):
             videos.extend(clips)
         if not new:
             continue
-        if not primary and _GRAPHIC.search(text):
+        if m is not raw[0] and m["ts"] not in parts and (number := artwork_part(text)):
+            _place(images, positions, number, new, _GRAPHIC.search(text))
+        elif not primary and _GRAPHIC.search(text):
             match = _INDEX.search(text)
             if match:
                 slot = int(match[1] or match[2]) - 1
                 if 0 <= slot < len(images):
+                    if slot_number := positions.get(images[slot]["id"]):
+                        positions.update({f["id"]: slot_number for f in new})
                     images[slot : slot + 1] = new
                 else:
                     images.extend(new)
@@ -258,6 +297,12 @@ def attachments(raw, snippets, owner, *, picks=None):
                 images = new
         elif primary or not text or _POST_GRAPHIC.fullmatch(text):
             images.extend(new)
+        # A later upload may replace the first graphic. Order only files still
+        # present in the selected messages, before processing newer corrections.
+        if selected and order and len(images) == len(order):
+            available = {f["id"]: f for f in images}
+            if len(available) == len(order) and available.keys() == set(order):
+                images[:] = [available[fid] for fid in order]
     photos = {f["id"]: f for f in images}
     cuts = {f["id"]: f for f in videos}
     stamp = gate.digest([

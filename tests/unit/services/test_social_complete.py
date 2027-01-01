@@ -1028,6 +1028,67 @@ def test_author_captioned_graphic_is_distinct_from_reference_and_receipt():
     assert attachments(raw, raw[:1], ME)[0] == ["F12345671"]
 
 
+def test_images_for_numbered_replies_follow_the_requested_order_not_upload_time(env):
+    from src.services.review_materials import materials
+
+    def art(n):
+        return dict(id=f"F1234567{n}", mimetype="image/png", size=n)
+
+    copy = "First item. (1/3)\nSecond item. (2/3)\nLast item. (3/3)"
+    env.put(msg(0, "Research thread"), msg(1, copy),
+            msg(2, "Source: Nature, image for 3rd thread", files=[art(3)]),
+            msg(3, "Pic for tweet 2", files=[art(2)]),
+            msg(4, "image for the first message", files=[art(1)]))
+    (item,) = env.scan()
+    row = env.desk.rows[item["id"]]
+    assert row["source"] == copy
+    assert row["social"]["imageIds"] == [art(n)["id"] for n in (1, 2, 3)]
+    old = env.desk._save(row, state="ready", body="保留这一版", manual=True)
+    env.put(msg(5, "Updated picture for tweet 2", files=[art(4)]),
+            msg(6, "Pic for tweet 3", user=ME, files=[art(5)]),
+            msg(7, "Pic for tweet 1", user="SOMEONE", files=[art(6)]))
+    (current,) = env.scan()
+    row = env.desk.rows[item["id"]]
+    assert old["version"] != current["version"] and row["body"] == old["body"]
+    assert [v["size"] for v in materials(row, env.db.thread(C, ts(0)))["files"]] == [1, 4, 3]
+    assert env.scan(env.make()) == [current]
+
+
+def test_artwork_instructions_cannot_become_copy_or_include_reference_screens():
+    from src.services.social_changes import attachments
+    from src.services.social_complete import body
+
+    raw = [msg(0, POST, files=[dict(id="F12345670", mimetype="image/png")])]
+    captions = ["Pic for tweet 3", "第 2 条的配图", "image for the first message",
+                "Screenshot for tweet 1", "Pic for tweet 1 for reference", "Picture for tweet 2?", "图配第2段"]
+    for i, text in enumerate(captions, 1):
+        raw.append(msg(i, text, files=[dict(id=f"F1234567{i}", mimetype="image/png")]))
+    assert body(raw[:4], ME, False)[0] == raw[:1]
+    assert attachments(raw, raw[:1], ME)[0] == [f"F1234567{n}" for n in (0, 3, 2, 7, 1)]
+
+
+def test_replacing_a_section_image_does_not_move_an_untagged_chart():
+    from src.services.social_changes import attachments
+
+    raw = [msg(0, POST)]
+    for i, label in enumerate(["Image for post 1", "", "Pic for post 3", "New pic for post 1"], 1):
+        raw.append(msg(i, label, files=[dict(id=f"F1234567{i}", mimetype="image/png")]))
+    assert attachments(raw, raw[:1], ME)[0] == ["F12345674", "F12345672", "F12345673"]
+
+
+def test_reviewed_picture_order_can_put_a_late_correction_first_but_not_restore_removed_files():
+    from src.services.social_changes import attachments
+
+    raw = [msg(0, POST)]
+    for i in (1, 2, 3):
+        raw.append(msg(i, "", files=[dict(id=f"F1234567{i}", mimetype="image/png")]))
+    picks = dict(messages=[ts(2), ts(3)], through=float(ts(3)), order=["F12345673", "F12345672"])
+    assert attachments(raw, raw[:1], ME, picks=picks)[0] == picks["order"]
+    assert attachments(raw[:3], raw[:1], ME, picks=picks)[0] == ["F12345672"]
+    raw.append(msg(4, "Updated image 1", files=[dict(id="F12345674", mimetype="image/png")]))
+    assert attachments(raw, raw[:1], ME, picks=picks)[0] == ["F12345674", "F12345672"]
+
+
 def test_update_sentence_can_arrive_immediately_before_the_authors_new_video():
     from src.services.social_complete import assemble
 
