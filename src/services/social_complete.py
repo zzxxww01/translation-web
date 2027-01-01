@@ -26,7 +26,8 @@ TRUNCATED = re.compile(r"(?:…|\.\.\.|[（(]待续[)）])\s*$")
 PLACEHOLDER = re.compile(r"\[(?:insert |add )?(?:image|link|chart|text|copy|tbd|待补|链接)\]", re.I)
 
 
-END_NUMBER = re.compile(r"(?:^|\s)[（(]?(\d{1,2})/(\d{1,2})[）)]?\s*$")
+_PART = r"[（(]?(\d{1,2})[ \t]*/[ \t]*(\d{1,2})[)）]?"
+END_NUMBER = re.compile(r"(?:(?<!\S)|(?=[（(]))" + _PART + r"\s*$")
 # An operator's scheduling line can end in the same digits as a numbered post.
 SCHEDULE = re.compile(
     r"^(?:(?:this |the )?(?:post|repost|tweet|thread) (?:is )?)?"
@@ -74,6 +75,49 @@ def _relay(raw, owner):
     return {m["ts"] for m in candidates}
 
 
+_PART_START = re.compile(r"^[ \t]*" + _PART + r"(?=$|[ \t.:：-])", re.M)
+_PART_END = re.compile(r"(?:(?<!\S)|(?=[（(]))" + _PART + r"[ \t]*$", re.M)
+_BUNDLE_HEADER = re.compile(r"^(?:#{1,6}[ \t]*)?(?:(?:X|Twitter)[ \t]+)?thread[:：]?[ \t]*\n", re.I)
+_BUNDLE_FOOTER = re.compile(r"(?<=[）)])\[semianalysis\]$", re.I)
+
+
+def _bundled_numbers(text):
+    """Read line-edge counters without splitting the original Slack message or its assets."""
+    if "\n" not in text or text.count("/") < 2:
+        return None
+    # Keep the line boundaries that plain() removes. A linked slide can stand on its own.
+    clean = gate.MENTION.sub(" ", gate.LINK.sub(" URL ", text)).replace("*", "").replace("\r", "").strip()
+    clean = _BUNDLE_HEADER.sub("", _BUNDLE_FOOTER.sub("", clean)).strip()
+    starts = list(_PART_START.finditer(clean))
+    prefix = len(starts) >= 2 and starts[0].start() == 0
+    marks = starts if prefix else list(_PART_END.finditer(clean))
+    if len(marks) < 2:
+        return None
+    if not prefix and marks[-1].end() != len(clean):
+        return []
+    numbers = []
+    for i, mark in enumerate(marks):
+        n, total = map(int, mark.groups())
+        if not 1 <= n <= total or (numbers and (n != numbers[-1][0] + 1 or total != numbers[-1][1])):
+            return []
+        if prefix:
+            end = marks[i + 1].start() if i + 1 < len(marks) else len(clean)
+            part = clean[mark.end():end].strip()
+            # Some authors put the same counter on both ends of each part.
+            if tail := END_NUMBER.search(part):
+                if tail.groups() != mark.groups():
+                    return []
+                part = part[:tail.start()].strip()
+        else:
+            part = clean[marks[i - 1].end() if i else 0:mark.start()].strip()
+        # Link slots are resolved (or deferred) against the author's follow-up in supplement().
+        if (not part.strip("().* :：-") or PENDING.search(part) or PLACEHOLDER.search(delta._SLOT.sub("", part))
+                or TRUNCATED.search(part)):
+            return []
+        numbers.append((n, total))
+    return numbers
+
+
 def body(raw, owner, focus):
     """Collect the author's copy or an explicit numbered series, never requiring release signals."""
     snippets = []
@@ -110,6 +154,12 @@ def body(raw, owner, focus):
         if not label and (CHAT.match(line) or gate.RELEASE.match(line) or gate.FUTURE.match(line)
                           or delta.correction(text) or delta.internal(text)
                           or (m is not raw[0] and gate.files(m) and delta._GRAPHIC.search(line) and len(line) < 68)):
+            continue
+        bundled = _bundled_numbers(LABEL.sub("", text))
+        if bundled is not None:
+            if not bundled:
+                return [], None
+            numbered.extend((n, total, m) for n, total in bundled)
             continue
         full = NUMBER.match(line) or END_NUMBER.search(line)
         short = OPEN_NUMBER.match(line)
@@ -170,7 +220,8 @@ def body(raw, owner, focus):
         expected = next(iter(totals), len(numbered))
         if sorted(n for n, _, _ in numbered) != list(range(1, expected + 1)):
             return [], None
-        snippets = [m for _, _, m in sorted(numbered, key=lambda v: v[0])]
+        # The same Slack message may own several consecutive numbers. Include it only once.
+        snippets = list({m["ts"]: m for _, _, m in sorted(numbered, key=lambda v: v[0])}.values())
         pending = False
     if pending:
         return [], None
@@ -369,6 +420,7 @@ def scan(desk, allowed, channel, linked, folder, owner, rules, since):
         roots = [t for cid, t in existing if cid == c]
         # Once per existing desk. Keep the incremental index for all other threads.
         db.seed_topics(c, {"source-attachments-v3:" + owner: roots})
+        db.seed_bundled_misses(c, since)
         # Repair only previously parked drafts, once. Do not invalidate the channel's index.
         parked = [t for t in roots if existing[c, t].get("parked") == "等待补齐 Slack 原稿"]
         if parked:

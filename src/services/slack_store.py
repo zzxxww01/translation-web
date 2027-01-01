@@ -270,6 +270,22 @@ class SlackStore:
                     self._db.execute("ROLLBACK")
                     raise
 
+    def seed_bundled_misses(self, cid, since):
+        """Recheck only cached misses with multiple counters. Consume once in seed_topics' transaction."""
+        def candidates():
+            for row in self._db.execute("""
+                SELECT t.root FROM social_topics t
+                WHERE t.cid=? AND t.checked=t.rev AND t.verdict='missing_source'
+                AND EXISTS (
+                    SELECT 1 FROM messages m WHERE m.channel_id=t.cid AND m.deleted=0
+                    AND (m.thread_ts=t.root OR m.ts=t.root) AND m.ts_num>=?
+                    AND instr(json_extract(m.raw,'$.text'), char(10))>0
+                    AND replace(json_extract(m.raw,'$.text'),' ','') GLOB '*[0-9]/[0-9]*[0-9]/[0-9]*'
+                )""", (cid, since)):
+                yield row[0]
+
+        self.seed_topics(cid, {"bundled-copy-v1": candidates()})
+
     def social_jobs(self, cid, now):
         with self._lock:
             return [(cid, root, rev, json.loads(detail)) for root, rev, detail in self._db.execute(
