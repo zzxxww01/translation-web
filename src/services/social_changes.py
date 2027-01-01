@@ -233,6 +233,7 @@ def attachments(raw, snippets, owner, *, picks=None):
     # Carry over the reviewed messages, never a detached list of file URLs.
     # Re-read their current files. An edit, removal or newer correction still wins.
     chosen = set((picks or {}).get("messages", ()))
+    order = (picks or {}).get("order", ())
     through = float((picks or {}).get("through", 0))
     images, videos, documents = [], [], {}
     positions = {}
@@ -296,6 +297,12 @@ def attachments(raw, snippets, owner, *, picks=None):
                 images = new
         elif primary or not text or _POST_GRAPHIC.fullmatch(text):
             images.extend(new)
+        # A later upload may replace the first graphic. Order only files still
+        # present in the selected messages, before processing newer corrections.
+        if selected and order and len(images) == len(order):
+            available = {f["id"]: f for f in images}
+            if len(available) == len(order) and available.keys() == set(order):
+                images[:] = [available[fid] for fid in order]
     photos = {f["id"]: f for f in images}
     cuts = {f["id"]: f for f in videos}
     stamp = gate.digest([

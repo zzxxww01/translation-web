@@ -1076,6 +1076,19 @@ def test_replacing_a_section_image_does_not_move_an_untagged_chart():
     assert attachments(raw, raw[:1], ME)[0] == ["F12345674", "F12345672", "F12345673"]
 
 
+def test_reviewed_picture_order_can_put_a_late_correction_first_but_not_restore_removed_files():
+    from src.services.social_changes import attachments
+
+    raw = [msg(0, POST)]
+    for i in (1, 2, 3):
+        raw.append(msg(i, "", files=[dict(id=f"F1234567{i}", mimetype="image/png")]))
+    picks = dict(messages=[ts(2), ts(3)], through=float(ts(3)), order=["F12345673", "F12345672"])
+    assert attachments(raw, raw[:1], ME, picks=picks)[0] == picks["order"]
+    assert attachments(raw[:3], raw[:1], ME, picks=picks)[0] == ["F12345672"]
+    raw.append(msg(4, "Updated image 1", files=[dict(id="F12345674", mimetype="image/png")]))
+    assert attachments(raw, raw[:1], ME, picks=picks)[0] == ["F12345674", "F12345672"]
+
+
 def test_update_sentence_can_arrive_immediately_before_the_authors_new_video():
     from src.services.social_complete import assemble
 
